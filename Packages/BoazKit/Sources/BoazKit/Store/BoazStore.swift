@@ -314,6 +314,18 @@ public final class BoazStore: Sendable {
             }
             try createSyncTriggers(for: .spaceRoute, in: db)
         }
+        // Page memory (PLAN-21): what the user read, kept on this device only. No sync triggers, never uploaded.
+        migrator.registerMigration("v11-page-memory") { db in
+            try db.create(table: "pageMemory") { t in
+                t.primaryKey("id", .text)
+                t.column("spaceID", .text).notNull().indexed()
+                t.column("url", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("excerpt", .text).notNull()
+                t.column("embedding", .blob)
+                t.column("capturedAt", .datetime).notNull().indexed()
+            }
+        }
         return migrator
     }
 

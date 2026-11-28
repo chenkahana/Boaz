@@ -17,7 +17,7 @@ struct StoreMigrationTests {
         let tables = try store.writer.read { db in
             try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-        for expected in ["profile", "space", "sidebarItem", "archiveItem", "historyVisit",
+        for expected in ["profile", "space", "sidebarItem", "archiveItem", "historyVisit", "pageMemory",
                          "syncState", "syncPending", "syncRecordMeta", "syncFieldState", "syncPeer",
                          "device", "tabEngineChoice", "siteEngineRule", "siteEngineRuleRecord",
                          "protectedEngineSeed", "liveFolderState", "spaceRoute", "tabSpaceOverride"] {
