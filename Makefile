@@ -72,11 +72,9 @@ device: project ## Install a signed Release build on a connected iPhone, syncing
 	$(XCB) -scheme Boaz-iOS -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates build
 	xcrun devicectl device install app --device $(DEVICE) $(DERIVED)/Build/Products/Release-iphoneos/Boaz.app
 
-archive: project ## Signed Release archives for App Store Connect, in build/archives
+archive: project ## Signed iPhone Release archive for App Store Connect, in build/archives (Mac is DMG only, no Mac archive)
 	xcodebuild archive -project $(PROJECT) -scheme Boaz-iOS -configuration Release \
 		-destination 'generic/platform=iOS' -archivePath $(ARCHIVES)/Boaz-iOS.xcarchive -allowProvisioningUpdates
-	xcodebuild archive -project $(PROJECT) -scheme Boaz-macOS -configuration Release \
-		-destination 'generic/platform=macOS' -archivePath $(ARCHIVES)/Boaz-macOS.xcarchive -allowProvisioningUpdates
 
 dmg: ## Prepare an unpublished Chromium DMG: VERSION and RELEASE_ARGS required (docs/release.md)
 	Tools/release-mac.sh $(VERSION) $(RELEASE_ARGS)

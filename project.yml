@@ -149,7 +149,7 @@ targets:
     postBuildScripts: *recordCommit
     settings:
       base:
-        # Same bundle ID as the iPhone app: one App Store record (universal purchase) and one iCloud App ID.
+        # Same bundle ID as the iPhone app: one iCloud App ID, so the DMG and the iPhone app sync. The Mac app is not on the App Store (decided 2026-11-29); this target feeds the DMG only.
         # Indirected through BOAZ_BUNDLE_ID (default below) so `make uitest` can override just this target's
         # identifier on the command line, without touching BoazUITests' own id or this one for `make mac`/`archive`:
         # a sandboxed app's container (Application Support, defaults, Keychain) is keyed by bundle id, so a test
