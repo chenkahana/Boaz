@@ -47,7 +47,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sim"
           xcrun simctl list devices available | grep -i iphone | head -5
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if "iPhone" in x["name"]))')
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if "iPhone" in x["name"] and "Duo" not in x["name"] and "Fold" not in x["name"]]; print(next((x["udid"] for x in c if x["name"]=="iPhone 17"), c[0]["udid"]))')
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           APP=$(find build/SimDerived/Build/Products -maxdepth 2 -name 'Boaz.app' | head -1)
