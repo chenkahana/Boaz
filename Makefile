@@ -50,8 +50,6 @@ tab-snapshots-test: ## Check that a tab's saved page shows once and a newer save
 		Tests/TabSnapshotsTests/main.swift -o build/tab-snapshots-tests
 	build/tab-snapshots-tests
 
-# Unsigned, so it builds the AutoFill extension too, whose App ID doesn't exist yet (autofill.yml).
-ios: export BOAZ_AUTOFILL := YES
 ios: project ## Build the iPhone app and extensions (unsigned)
 	$(XCB) -scheme Boaz-iOS -configuration Debug -destination 'generic/platform=iOS' $(UNSIGNED) build
 

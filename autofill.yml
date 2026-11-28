@@ -1,9 +1,7 @@
 # Boaz passwords in AutoFill on iPhone: the AutoFill Credential Provider extension, which lists and fills Boaz's saved
 # passwords in Safari and other apps, and Settings › Passwords' "Use Boaz Passwords in Other Apps" (AUTOFILL_EXTENSION).
-# Signing it needs an App ID for com.chenkahana.boaz.autofill with the AutoFill Credential Provider capability and its
-# profiles, which don't exist yet. Until they do, project.yml includes this file only when BOAZ_AUTOFILL is set:
-# `make ios` (unsigned, CI) and simulator builds set it; `make device`, `make archive` and Xcode Cloud don't, so their
-# signed builds are unchanged. Once the App ID and profiles exist, set `enable: true` on the include in project.yml.
+# Its App ID (com.chenkahana.boaz.autofill, AutoFill Credential Provider capability) was registered 2026-11-28 and
+# project.yml now includes this file always; signing is Automatic, so Xcode creates the profiles.
 # The extension reads the app's own Keychain items through keychain-access-groups, listing the app's identifier, which
 # is the group those items are in today. The app itself must not get a keychain-access-groups entitlement: its first
 # entry would become the group new saves go to.
