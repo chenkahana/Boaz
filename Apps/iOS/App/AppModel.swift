@@ -888,13 +888,17 @@ final class AppModel {
 
     /// Called once a browser's WebView has left the screen, or the browser itself went away.
     func releasePage(_ tabID: String, host: UUID) {
-        // A gone tab's stand-in leaves with the last browser showing it (no entry exists for live tabs).
-        goneTabPages.release(tabID)
         if pageClaims[tabID] == host { pageClaims[tabID] = nil }
         if pageOwners[tabID] == host { pageOwners[tabID] = nil }
         if pageReleasing[tabID] == host { pageReleasing[tabID] = nil }
         if pageReleasing[tabID] == nil, pageOwners[tabID] == nil, let next = pageClaims.removeValue(forKey: tabID) {
             pageOwners[tabID] = next
+        }
+        // A gone tab's stand-in leaves with the last browser showing it (no entry exists for live tabs). Not while
+        // another host still claims, owns or is releasing it (a posture change: the old browser releases as the new
+        // one shows the stand-in), or the new one would build a second stand-in.
+        if pageClaims[tabID] == nil, pageOwners[tabID] == nil, pageReleasing[tabID] == nil {
+            goneTabPages.release(tabID)
         }
     }
 
