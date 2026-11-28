@@ -58,7 +58,8 @@ jobs:
           http.server.ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()
           PYEOF
           nohup python3 "$RUNNER_TEMP/web/server.py" > "$RUNNER_TEMP/web/server.log" 2>&1 &
-          sleep 1; curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8765/fast
+          for i in 1 2 3 4 5 6 7 8 9 10; do curl -sf -o /dev/null http://127.0.0.1:8765/fast && break; sleep 1; done
+          curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8765/fast
 
       - name: Drive the flows in an iPhone 17 simulator
         run: |
