@@ -230,7 +230,27 @@ targets:
         # XCTestCase's own members aren't actor-isolated; the project-wide MainActor default isolation
         # (base settings) would otherwise conflict with overrides like `tearDownWithError()`.
         SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
+  Boaz-iOSFlowTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/BoazIOSUITests
+    settings:
+      base:
+        TEST_TARGET_NAME: Boaz-iOS
+        PRODUCT_NAME: BoazIOSFlowTests
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz.iosflowtests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
 schemes:
+  Boaz-iOSFlows:
+    build:
+      targets:
+        Boaz-iOS: all
+        Boaz-iOSFlowTests: [test]
+    test:
+      config: Debug
+      targets: [Boaz-iOSFlowTests]
+      preferredScreenCaptureFormat: screenshots
   Boaz-macOS:
     build:
       targets:
