@@ -64,10 +64,13 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/sim"
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if "iPhone" in x["name"] and "Duo" not in x["name"] and "Fold" not in x["name"]]; print(next((x["udid"] for x in c if x["name"]=="iPhone 17"), c[0]["udid"]))')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b > "$RUNNER_TEMP/sim/bootstatus.log" 2>&1 || true
+          sleep 20
           xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOSFlows -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/SimDerived \
             -resultBundlePath "$RUNNER_TEMP/sim/flows.xcresult" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test 2>&1 | tail -40 || true
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test 2>&1 | tail -60 || true
           xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/final.png" || true
 
       - name: Export the screenshots
