@@ -46,7 +46,7 @@ something else. Each one is Chen's call, with the date he made it.
 
 ## Privacy and data
 
-12. **AI runs only on Apple's on-device model.** Nothing is sent to a server.
+12. **AI runs on Apple's on-device model by default.** For requests too big for the device, Boaz can use Apple's Private Cloud Compute, shown to the user as such. No subscription or API cost either way. *(updated 2026-11-29: Chen, WhatsApp 12:48 AM "We could use Apple cloud ai, I prefer local and we should default to that but the idea is free ai for the user", and 12:49:57 AM "Cool" to the proposed wording. Today's features are still on-device only; README and privacy copy stay accurate until an escalation path ships.)*
 13. **The user's library is never lost.** Spaces, tabs, folders, history, passwords and signed-in sites survive every
     update, migration and fix, on the Mac and the iPhone.
 
