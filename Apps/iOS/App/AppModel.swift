@@ -83,7 +83,7 @@ final class AppModel {
     /// Stand-ins for tabs that are already gone: a browser still leaving the screen asks for its tab's page
     /// once more, and building it a real one reloads a closed - worst, private - tab (#189). One stable page
     /// per tab id, never loaded, so it stays out of the residency ledger.
-    @ObservationIgnored private var goneTabPages: [String: WebPage] = [:]
+    @ObservationIgnored private var goneTabPages = GonePageStandIns<WebPage>()
     @ObservationIgnored private var pageRecency: [String] = []
     @ObservationIgnored private var isClosingIdlePages = false
     @ObservationIgnored private(set) var store: BoazStore?
@@ -468,10 +468,7 @@ final class AppModel {
     /// A gone tab's stand-in: one stable page per tab id (a new one every body pass would re-render forever),
     /// never loaded, so a closed tab neither reloads nor gains a history visit.
     private func goneTabPage(for tabID: String) -> WebPage {
-        if let page = goneTabPages[tabID] { return page }
-        let page = WebPage()
-        goneTabPages[tabID] = page
-        return page
+        goneTabPages.standIn(for: tabID) { WebPage() }
     }
 
     /// Over the limit, the least recently used pages close, except those in a pane, those playing, recording or
@@ -892,7 +889,7 @@ final class AppModel {
     /// Called once a browser's WebView has left the screen, or the browser itself went away.
     func releasePage(_ tabID: String, host: UUID) {
         // A gone tab's stand-in leaves with the last browser showing it (no entry exists for live tabs).
-        goneTabPages[tabID] = nil
+        goneTabPages.release(tabID)
         if pageClaims[tabID] == host { pageClaims[tabID] = nil }
         if pageOwners[tabID] == host { pageOwners[tabID] = nil }
         if pageReleasing[tabID] == host { pageReleasing[tabID] = nil }
