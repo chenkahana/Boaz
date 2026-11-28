@@ -37,6 +37,8 @@ final class FlowScreenshots: XCTestCase {
         opener?.tap()
         let field = firstExisting([app.textFields.firstMatch, app.searchFields.firstMatch], timeout: 5)
         field?.tap()
+        // The keyboard's first-run "slide to type" card covers the screen until dismissed.
+        if app.buttons["Continue"].waitForExistence(timeout: 2) { app.buttons["Continue"].tap() }
         field?.typeText(text + "\n")
     }
 

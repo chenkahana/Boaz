@@ -66,6 +66,8 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if "iPhone" in x["name"] and "Duo" not in x["name"] and "Fold" not in x["name"]]; print(next((x["udid"] for x in c if x["name"]=="iPhone 17"), c[0]["udid"]))')
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b > "$RUNNER_TEMP/sim/bootstatus.log" 2>&1 || true
+          xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true || true
+          xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences KeyboardAutocorrection -bool false || true
           sleep 20
           xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOSFlows -configuration Debug \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/SimDerived \
