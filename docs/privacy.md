@@ -44,6 +44,10 @@ collect, see or sell any of it.
 - What you type in the address bar goes to the search engine you choose in Settings (DuckDuckGo by default) only
   when you search. Suggestions while typing come from your own history on the device.
 - Site icons are fetched directly from each site, not through a third-party icon service.
+- On iPhone, Boaz uses the same fraudulent-website warning Safari uses, built into iOS. It checks addresses against
+  a list of known phishing and malware sites using partial fingerprints of the address, never the address itself.
+  Depending on your region the check goes to Apple or Google, which see your IP address. Boaz adds no provider of its
+  own and sends nothing about the pages you visit to the developer.
 - On Mac, Boaz is built on Chromium. Like other Chromium browsers, it checks with Google's component update
   service shortly after it starts and every few hours after that. It downloads the security data a browser needs
   (lists of revoked certificates, certificate-transparency logs, lists of lookalike and abusive sites) and a few
