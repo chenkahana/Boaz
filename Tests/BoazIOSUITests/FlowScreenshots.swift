@@ -84,13 +84,6 @@ final class FlowScreenshots: XCTestCase {
         open("http://127.0.0.1:8765/fast"); sleep(3); shot("05-private-tab-page")
         dump("controls-private-page")
         if let tabs = firstExisting([app.buttons["Tabs"]], timeout: 3) { tabs.tap(); sleep(1); shot("06-private-carousel") }
-        // Close the private tab from the carousel (swipe its card up), which returns to the private empty page.
-        if app.buttons["Page"].exists { app.buttons["Page"].swipeUp() } else { app.swipeUp() }
-        sleep(2); shot("06b-after-closing-private-tab")
-        if let done = firstExisting([app.buttons["Done"]], timeout: 2) { done.tap(); sleep(1) }
-        // PLAN-17 teardown: leave incognito, then open a normal page.
-        openMenu("Leave Incognito"); sleep(2); shot("06c-after-leave-incognito")
-        open("http://127.0.0.1:8765/fast"); sleep(3); shot("06d-normal-page-after-leaving-incognito")
         app.terminate(); app.launch(); sleep(3); shot("07-relaunch-after-private-session")
 
         // PLAN-19: delayed spinner against a page that takes 4 s.
@@ -100,6 +93,17 @@ final class FlowScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8); shot("10-slow-page-at-1.5s")
         Thread.sleep(forTimeInterval: 2.0); shot("11-slow-page-at-3.5s")
         Thread.sleep(forTimeInterval: 4.0); shot("12-slow-page-at-7.5s")
+        // Teardown pass last, so a crash here cannot hide the earlier shots.
+        openMenu("Incognito"); sleep(1)
+        open("http://127.0.0.1:8765/fast"); sleep(3); shot("13-private-page-again")
+        if let tabs = firstExisting([app.buttons["Tabs"]], timeout: 3) { tabs.tap(); sleep(1) }
+        // Close the private tab from the carousel (swipe its card up), which returns to the private empty page.
+        if app.buttons["Page"].exists { app.buttons["Page"].swipeUp() } else { app.swipeUp() }
+        sleep(2); shot("06b-after-closing-private-tab")
+        if let done = firstExisting([app.buttons["Done"]], timeout: 2) { done.tap(); sleep(1) }
+        // PLAN-17 teardown: leave incognito, then open a normal page.
+        openMenu("Leave Incognito"); sleep(2); shot("06c-after-leave-incognito")
+        open("http://127.0.0.1:8765/fast"); sleep(3); shot("06d-normal-page-after-leaving-incognito")
         XCTAssertTrue(app.state == .runningForeground, "the app is still running after the flows")
     }
 }
