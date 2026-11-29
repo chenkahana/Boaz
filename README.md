@@ -16,7 +16,9 @@ within thumb reach and a layout that follows every posture of iPhone Duo. On the
 [![CI](https://github.com/chenkahana/Boaz/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/chenkahana/Boaz/actions/workflows/ci.yml)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen)](CONTRIBUTING.md)
 
-[![Download on the App Store](https://img.shields.io/badge/App_Store-iPhone_%26_Mac-6E4BFF?style=for-the-badge&logo=appstore&logoColor=white)](https://apps.apple.com/app/boaz-browser/id6832646304) [![Download for Mac](https://img.shields.io/badge/Download-Boaz.dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/chenkahana/Boaz/releases/latest/download/Boaz.dmg) [![Website](https://img.shields.io/badge/Website-chenkahana.com%2Fboaz-111111?style=for-the-badge&logo=safari&logoColor=white)](https://chenkahana.com/boaz)
+[![Download on the App Store](https://img.shields.io/badge/App_Store-iPhone-6E4BFF?style=for-the-badge&logo=appstore&logoColor=white)](https://apps.apple.com/app/boaz-browser/id6832646304) [![Download for Mac](https://img.shields.io/badge/Download-Boaz.dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/chenkahana/Boaz/releases/latest/download/Boaz.dmg) [![Website](https://img.shields.io/badge/Website-chenkahana.com%2Fboaz-111111?style=for-the-badge&logo=safari&logoColor=white)](https://chenkahana.com/boaz)
+
+On the Mac, the DMG from GitHub is the current Boaz and gets every update. The Mac App Store 1.0 stays as it is, and new Mac builds ship in the DMG.
 
 [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Getting started](#getting-started) · [Privacy](#privacy) · [Contributing](#contributing)
 
