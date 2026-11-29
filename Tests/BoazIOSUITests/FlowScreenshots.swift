@@ -57,6 +57,11 @@ final class FlowScreenshots: XCTestCase {
         else { app.typeText("\n") }
     }
 
+    private func closeSheet() {
+        if let close = firstExisting([app.buttons["Close"], app.buttons["Done"]], timeout: 3) { close.tap() }
+        sleep(1)
+    }
+
     private func openMenu(_ item: String) {
         if let menu = firstExisting([app.buttons["Menu"]]) {
             menu.tap()
@@ -70,9 +75,9 @@ final class FlowScreenshots: XCTestCase {
 
         // The Menu button lives on the empty page, so Library, Settings and Incognito come first.
         openMenu("Library"); sleep(2); shot("02-library")
-        app.swipeDown(); sleep(1)
+        closeSheet()
         openMenu("Settings"); sleep(2); shot("03-settings")
-        app.swipeDown(); sleep(1)
+        closeSheet()
 
         // PLAN-17: private tab, then leave incognito (teardown).
         openMenu("Incognito"); sleep(1); shot("04-incognito-on-empty")
@@ -86,7 +91,8 @@ final class FlowScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 0.1); shot("08-slow-page-at-0.1s")
         Thread.sleep(forTimeInterval: 0.6); shot("09-slow-page-at-0.7s")
         Thread.sleep(forTimeInterval: 0.8); shot("10-slow-page-at-1.5s")
-        Thread.sleep(forTimeInterval: 4.0); shot("11-slow-page-loaded")
+        Thread.sleep(forTimeInterval: 2.0); shot("11-slow-page-at-3.5s")
+        Thread.sleep(forTimeInterval: 4.0); shot("12-slow-page-at-7.5s")
         XCTAssertTrue(app.state == .runningForeground, "the app is still running after the flows")
     }
 }
