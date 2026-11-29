@@ -28,7 +28,7 @@ struct HomeBar: View {
                     Button(action: search) {
                         HStack {
                             Image(systemName: model.isIncognito ? "eyeglasses" : "magnifyingglass")
-                            Text(model.isIncognito ? "Private search" : "Search or enter address")
+                            Text(model.isIncognito ? "Incognito search" : "Search or enter address")
                             Spacer()
                             Image(systemName: "plus")
                         }

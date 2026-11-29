@@ -308,7 +308,7 @@ private struct EmptyBrowser: View {
             Image(systemName: incognito ? "eyeglasses" : "square.on.square")
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(style.tint.gradient)
-            Text(incognito ? "Incognito" : "No tab open").font(.system(.title2, design: .rounded, weight: .bold))
+            Text(incognito ? "Incognito" : "No Tab Open").font(.system(.title2, design: .rounded, weight: .bold))
             Text(incognito ? "Pages you open here leave no history on this iPhone, and close when you leave Incognito."
                  : "Search or enter an address to open one.")
                 .font(.callout).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
