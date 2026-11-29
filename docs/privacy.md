@@ -42,7 +42,9 @@ collect, see or sell any of it.
 
 - Pages you open are loaded directly from those websites, which have their own privacy policies.
 - What you type in the address bar goes to the search engine you choose in Settings (DuckDuckGo by default) only
-  when you search. Suggestions while typing come from your own history on the device.
+  when you search. With Search Engine Suggestions on (the default), what you have typed so far is also sent to that
+  search engine as you type, to suggest searches. This never happens in Incognito, for web addresses, or when you turn
+  suggestions off.
 - Site icons are fetched directly from each site, not through a third-party icon service.
 - On iPhone, Boaz uses the same fraudulent-website warning Safari uses, built into iOS. It checks addresses against
   a list of known phishing and malware sites using partial fingerprints of the address, never the address itself.
