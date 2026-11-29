@@ -143,3 +143,4 @@ volume guard's logs.
 | C full build | 2026-11-26 18:13:45 | 2026-11-29 18:59:12 | 3.5 h compile | `build.py --build --jobs 6`, 50,109 steps across 3 segments (57 m + 25 m on Nov 26; 2 h 08 m for remaining 25,501 steps on Nov 29, peak sampled RSS 5.8 GiB) |
 | C Swift UI + dev sign | 2026-11-29 18:59:35 | 19:02:19 | 2.4 min | `build-application.py --build --jobs 2` (116 s), `stage-application.py` (2.5 s), `sign-development-application.py` (23 s) |
 | S dev smoke | 2026-11-29 19:04:00 | 19:04:12 | 12 s | isolated HOME; DevTools `Chrome/159.0.8154.34`, HTTPS load, tab switch, 2x Incognito window, clean quit (exit 0, 0.39 s, 0 helpers, no `SingletonLock`) |
+| C pack and upload | 2026-11-29 19:06:22 | 19:07:01 | 39 s | `chromium-base-3b1969196ce25f6d` prerelease uploaded |
