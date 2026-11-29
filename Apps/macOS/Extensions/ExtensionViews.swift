@@ -198,15 +198,16 @@ struct ExtensionsManagerView: View {
 
 /// The enabled extensions' toolbar buttons, beside the address field: icon and badge; a click opens the popup.
 struct ExtensionActionsBar: View {
+    let availableWidth: CGFloat
     @Environment(BrowserState.self) private var browser
     var body: some View {
         #if BOAZ_CHROMIUM
         if let model = browser.chromiumExtensions {
             // Each profile has its own toolbar; the current space's shows.
-            ChromiumExtensionActionsBar(model: model).id(ObjectIdentifier(model))
+            ChromiumExtensionActionsBar(model: model, availableWidth: availableWidth).id(ObjectIdentifier(model))
         }
         #else
-        WebKitExtensionActionsBar()
+        WebKitExtensionActionsBar(availableWidth: availableWidth)
         #endif
     }
 }
@@ -214,15 +215,18 @@ struct ExtensionActionsBar: View {
 #if !BOAZ_CHROMIUM
 
 private struct WebKitExtensionActionsBar: View {
+    let availableWidth: CGFloat
     @Environment(BrowserState.self) private var browser
     private let extensions = Extensions.shared
 
     var body: some View {
         let _ = extensions.actionsVersion
         let actions = browser.isIncognito ? [] : extensions.actions(profileID: browser.currentSpace?.profileID)
-        if !actions.isEmpty {
+        let maxVisible = max(0, Int((availableWidth + 4) / 32))
+        let visible = actions.prefix(maxVisible)
+        if !visible.isEmpty {
             HStack(spacing: 4) {
-                ForEach(actions, id: \.installed.id) { installed, context in
+                ForEach(visible, id: \.installed.id) { installed, context in
                     let action = context.action(for: browser.activeTabID.map { extensions.tabRef($0, in: browser) })
                     Button { extensions.performAction(context, in: browser) } label: {
                         Group {

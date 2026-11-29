@@ -105,10 +105,15 @@ struct SidebarView: View {
         let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance)
         VStack(alignment: .leading, spacing: 8) {
             SidebarTopBar()
-            HStack(spacing: 4) {
-                AddressPill()
-                ExtensionActionsBar()
+            GeometryReader { proxy in
+                HStack(spacing: 4) {
+                    AddressPill()
+                        .frame(minWidth: 56, maxWidth: .infinity)
+                    ExtensionActionsBar(availableWidth: max(0, proxy.size.width - 104))
+                }
+                .frame(width: proxy.size.width, height: SidebarStyle.rowHeight)
             }
+            .frame(height: SidebarStyle.rowHeight)
             if !browser.isIncognito { FavoritesGrid(tint: style.tint) }
             ZStack(alignment: .top) {
                 if browser.isIncognito {

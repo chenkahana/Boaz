@@ -71,6 +71,8 @@ All notable changes to Boaz are recorded here. The format follows
   Quitting again, or logging out, restarting, or shutting down, closes windows without waiting on open prompts.
 - Mac (DMG): Opening a new Incognito window after closing the previous one now starts a fresh private session
   every time instead of reporting an error.
+- Mac: Pinning many extensions in the sidebar now keeps the address field readable and the Extensions button
+  inside the sidebar and clickable.
 - Mac: Settings › General › About no longer shows a "WebKit internals" row in the Boaz download from GitHub, which
   runs on Chromium. The iPhone and Mac App Store versions keep it. (#190)
 - iPhone: leaving Incognito - or closing any tab - no longer rebuilds and reloads the closed tab's page as its
