@@ -141,15 +141,15 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 Measure a Release build. Write down the number for each row and compare it with the previous cycle. Anything worse
 than the previous cycle is a bug.
 
-| What | How | Baseline (Mac, Debug, before #12) |
-|---|---|---|
-| Launch to first window | Time from launch until the window is drawn, warm | 1.7–2.9 s |
-| New tab to page title | `open -a <copy> <url>` (the 150-tabs row's own mechanism), until the title shows | 0.7–3.1 s, depending on the site |
-| Typing in the command bar with a large history | Import or load about 50,000 visits, then type; each keystroke must feel instant | ~14 ms of main-thread time per keystroke |
-| Many tabs | Open 150 tabs. The time to open the next one must stay flat | Grew from 1.1 s to 1.8 s |
-| Archive Today's Tabs with 150+ tabs | Time until the sidebar settles | 2.9 s |
-| Memory | `footprint -p Boaz` with 10 and with 150 tabs | 85–150 MB for the app process, peak 273 MB |
-| Memory (iPhone, simulator trend only) | `footprint` on Release iOS Simulator (`Boaz` + `WebContent`) with 1, 10, and 15 live tabs | 1 tab: app 78 MB / 1 WebContent 48 MB; 10 tabs: app 193 MB (peak 203 MB) / 10 WebContent 501 MB; 15 tabs: app 246 MB (peak 256 MB) / 15 WebContent 754 MB (~+10.6 MB app, ~+50 MB WebContent per live tab; Mac-host simulator trend until device numbers exist, 2026-11-29) |
+| What | How | Baseline (Mac, Debug, before #12) | iPhone, Release simulator, trend only (49ff770, 2026-11-29) |
+|---|---|---|---|
+| Launch to first window | Time from launch until the window is drawn, warm | 1.7–2.9 s | 3.39 s (3.10–3.78, n=7): terminated app, `boaz://open` deep link until the page's load event |
+| New tab to page title | `open -a <copy> <url>` (the 150-tabs row's own mechanism), until the title shows | 0.7–3.1 s, depending on the site | 0.67 s (0.63–0.76, n=7), local page, deep link until load |
+| Typing in the command bar with a large history | Import or load about 50,000 visits, then type; each keystroke must feel instant | ~14 ms of main-thread time per keystroke | not run: no iOS history fixture |
+| Many tabs | Open 150 tabs. The time to open the next one must stay flat | Grew from 1.1 s to 1.8 s | 150 tabs, pass (no crash, same pid, 16 live pages): first 10 median 0.68 s, last 10 0.64 s |
+| Archive Today's Tabs with 150+ tabs | Time until the sidebar settles | 2.9 s | iPhone has no Archive Today's Tabs; the stale-tab sweep archived 150 aged tabs (1 kept as on screen) in 0.37 s (0.32–0.39, n=3), pass |
+| Memory | `footprint -p Boaz` with 10 and with 150 tabs | 85–150 MB for the app process, peak 273 MB | 10 local pages: app 147 MB (peak 158 MB), 10 WebContent 192 MB |
+| Memory (iPhone, simulator trend only) | `footprint` on Release iOS Simulator (`Boaz` + `WebContent`) with 1, 10, and 15 live tabs | 1 tab: app 78 MB / 1 WebContent 48 MB; 10 tabs: app 193 MB (peak 203 MB) / 10 WebContent 501 MB; 15 tabs: app 246 MB (peak 256 MB) / 15 WebContent 754 MB (~+10.6 MB app, ~+50 MB WebContent per live tab; Mac-host simulator trend until device numbers exist, 2026-11-29) | see column |
 
 These numbers were taken by hand on WebKit Debug builds before #12 (PR #22 added the table; no method, machine or
 run count was recorded), on an engine this product no longer ships. They are kept only for reference, one cycle,
@@ -195,13 +195,23 @@ than by hoping the isolation holds.
   "needs Accessibility grant (Chen)" otherwise).
 - **What needs Chen first:** typing/archive need an Accessibility grant for whatever runs the harness, per above.
   `Tools/perf/perf.py guard-check` reports whether the isolation guards currently pass without launching anything.
-  The iPhone columns stay "not measured (needs device)" until Chen picks a spare or disposable device.
+  Real-device iPhone numbers wait until Chen picks a spare or disposable device; the table's simulator column is
+  trend only.
+- **iPhone column (trend only, never a baseline):** Release `Boaz-iOS` built for the simulator at the commit in the
+  header, on a fresh iPhone Duo simulator (iOS 27.1) on an M3 Pro Mac (macOS 26.6.2). Tabs open with
+  `xcrun simctl openurl <udid> 'boaz://open?url=…'`, timed to an `onload` beacon from a local page server; memory is
+  `footprint` on `Boaz` plus its WebContent processes 30 s after the last load; the archive row ages every Today tab
+  past the 7-day setting in the store, then brings the app back to the foreground and times the sweep until the
+  store shows 1 live Today tab. Simulator numbers run on the Mac's CPU with no jetsam, so they only show trends.
+  Typing isn't run (no iOS history fixture). Real-device numbers are optional and need Chen.
 - **Status:** tooling built and self-tested without launching any GUI app (`swift build` on the seed tool with a
   verified store at the dev-identity path, `window-wait.swift` against a window-less pid, `perf.py`'s guards —
   including a live run that correctly caught a real PLAN-16 dev build already running — isolation staging
   (download, verify, mount, re-brand, re-sign, verify) and the page server exercised for real; see
-  plan/items/04-performance-baselines.md's Progress log). No GUI row has been run yet — this table's baseline
-  column is unchanged until a live session produces one.
+  plan/items/04-performance-baselines.md's Progress log). The first live Mac run (2026-11-29) stopped after one
+  launch sample: the library guard saw Chen's running production Boaz write its own cookie file, which the guard
+  can't tell apart from a leak. The `Mac, Chromium DMG 0.4.48 Release` column waits for that guard to be revised or
+  for a run with production Boaz quit.
 
 To see where main-thread time goes, run `sample Boaz 5 -file out.txt` while doing the slow thing, or use Instruments
 (Time Profiler, plus Allocations for memory).

@@ -522,12 +522,15 @@ def machine_context() -> dict:
 def measure_launch(app_path: Path, run_root: Path, n: int) -> dict:
     home = run_root / "homes" / "launch"
     seed_home(home, today_tabs=10)
+    # Compiled once up front: `swift <script>` would add its own compile time to every sample.
+    window_wait = run_root / "window-wait"
+    subprocess.run(["swiftc", "-O", str(WINDOW_WAIT), "-o", str(window_wait)], check=True)
     samples = []
     for i in range(n + 1):
         before, dev_prefs_backup = run_precheck_guards(app_path)
         t0 = time.monotonic()
         pid = launch_app(app_path, home)
-        result = subprocess.run(["swift", str(WINDOW_WAIT), str(pid), "30"], capture_output=True, text=True)
+        result = subprocess.run([str(window_wait), str(pid), "30"], capture_output=True, text=True)
         elapsed = time.monotonic() - t0
         if result.returncode != 0:
             raise Abort(f"launch sample {i}: {result.stderr.strip()}")
