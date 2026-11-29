@@ -102,7 +102,9 @@ final class FlowScreenshots: XCTestCase {
         sleep(2); shot("06b-after-closing-private-tab")
         if let done = firstExisting([app.buttons["Done"]], timeout: 2) { done.tap(); sleep(1) }
         // PLAN-17 teardown: leave incognito, then open a normal page.
-        openMenu("Leave Incognito"); sleep(2); shot("06c-after-leave-incognito")
+        // Leave Incognito lives in the Tabs button's press-and-hold menu once a page is open.
+        if app.buttons["Tabs"].exists { app.buttons["Tabs"].press(forDuration: 1.2); sleep(1); shot("06c1-tabs-hold-menu"); if app.buttons["Leave Incognito"].exists { app.buttons["Leave Incognito"].tap() } }
+        sleep(2); shot("06c-after-leave-incognito")
         open("http://127.0.0.1:8765/fast"); sleep(3); shot("06d-normal-page-after-leaving-incognito")
         XCTAssertTrue(app.state == .runningForeground, "the app is still running after the flows")
     }
