@@ -77,6 +77,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/sim/flows.xcresult" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test 2>&1 | tail -60 || true
           xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/final.png" || true
+          cp ~/Library/Logs/DiagnosticReports/*Boaz* "$RUNNER_TEMP/sim/" 2>/dev/null || true
 
       - name: Export the screenshots
         if: always()
@@ -94,4 +95,6 @@ jobs:
             ${{ runner.temp }}/sim/shots
             ${{ runner.temp }}/sim/final.png
             ${{ runner.temp }}/sim/server.log
+            ${{ runner.temp }}/sim/*.ips
+            ${{ runner.temp }}/sim/*.crash
           if-no-files-found: warn
