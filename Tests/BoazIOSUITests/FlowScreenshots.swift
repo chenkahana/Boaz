@@ -39,7 +39,14 @@ final class FlowScreenshots: XCTestCase {
         field?.tap()
         // The keyboard's first-run "slide to type" card covers the screen until dismissed.
         if app.buttons["Continue"].waitForExistence(timeout: 2) { app.buttons["Continue"].tap() }
-        field?.typeText(text + "\n")
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+        // Typing goes to whatever has focus. Retry once if nothing took.
+        app.typeText(text)
+        Thread.sleep(forTimeInterval: 0.3)
+        if app.keyboards.buttons["Go"].exists { app.keyboards.buttons["Go"].tap() }
+        else if app.keyboards.buttons["go"].exists { app.keyboards.buttons["go"].tap() }
+        else if app.keyboards.buttons["Return"].exists { app.keyboards.buttons["Return"].tap() }
+        else { app.typeText("\n") }
     }
 
     private func openMenu(_ item: String) {
