@@ -149,6 +149,7 @@ than the previous cycle is a bug.
 | Many tabs | Open 150 tabs. The time to open the next one must stay flat | Grew from 1.1 s to 1.8 s |
 | Archive Today's Tabs with 150+ tabs | Time until the sidebar settles | 2.9 s |
 | Memory | `footprint -p Boaz` with 10 and with 150 tabs | 85–150 MB for the app process, peak 273 MB |
+| Memory (iPhone, simulator trend only) | `footprint` on Release iOS Simulator (`Boaz` + `WebContent`) with 1, 10, and 15 live tabs | 1 tab: app 78 MB / 1 WebContent 48 MB; 10 tabs: app 193 MB (peak 203 MB) / 10 WebContent 501 MB; 15 tabs: app 246 MB (peak 256 MB) / 15 WebContent 754 MB (~+10.6 MB app, ~+50 MB WebContent per live tab; Mac-host simulator trend until device numbers exist, 2026-11-29) |
 
 These numbers were taken by hand on WebKit Debug builds before #12 (PR #22 added the table; no method, machine or
 run count was recorded), on an engine this product no longer ships. They are kept only for reference, one cycle,
