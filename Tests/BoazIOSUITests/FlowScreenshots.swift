@@ -68,31 +68,25 @@ final class FlowScreenshots: XCTestCase {
         sleep(3)
         shot("01-launch-empty")
 
-        // PLAN-19: delayed spinner. The page is served by the workflow after a 4 s delay.
-        open("http://127.0.0.1:8765/slow")
-        Thread.sleep(forTimeInterval: 0.1); shot("02-slow-page-at-0.1s-no-spinner-expected")
-        Thread.sleep(forTimeInterval: 0.6); shot("03-slow-page-at-0.7s-spinner-allowed")
-        Thread.sleep(forTimeInterval: 4.5); shot("04-slow-page-loaded")
-
-        // A fast page: no spinner flash expected.
-        open("http://127.0.0.1:8765/fast")
-        Thread.sleep(forTimeInterval: 0.15); shot("05-fast-page-at-0.15s")
-        Thread.sleep(forTimeInterval: 1.5); shot("06-fast-page-loaded")
-
-        // The tab carousel: the tab fan at the bottom-left of the toolbar.
-        dump("controls-on-page")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.96)).tap()
-        sleep(1); shot("07-tab-carousel"); dump("controls-in-carousel")
+        // The Menu button lives on the empty page, so Library, Settings and Incognito come first.
+        openMenu("Library"); sleep(2); shot("02-library")
+        app.swipeDown(); sleep(1)
+        openMenu("Settings"); sleep(2); shot("03-settings")
+        app.swipeDown(); sleep(1)
 
         // PLAN-17: private tab, then leave incognito (teardown).
-        openMenu("Incognito"); sleep(1); shot("08-incognito-on-empty")
-        open("http://127.0.0.1:8765/fast"); sleep(2); shot("09-private-tab-page")
-        openMenu("Leave Incognito"); sleep(2); shot("10-after-leaving-incognito")
+        openMenu("Incognito"); sleep(1); shot("04-incognito-on-empty")
+        open("http://127.0.0.1:8765/fast"); sleep(3); shot("05-private-tab-page")
+        dump("controls-private-page")
+        if let tabs = firstExisting([app.buttons["Tabs"]], timeout: 3) { tabs.tap(); sleep(1); shot("06-private-carousel") }
+        app.terminate(); app.launch(); sleep(3); shot("07-relaunch-after-private-session")
 
-        // Library and Settings.
-        openMenu("Library"); sleep(2); shot("11-library")
-        app.swipeDown(); sleep(1)
-        openMenu("Settings"); sleep(2); shot("12-settings")
+        // PLAN-19: delayed spinner against a page that takes 4 s.
+        open("http://127.0.0.1:8765/slow")
+        Thread.sleep(forTimeInterval: 0.1); shot("08-slow-page-at-0.1s")
+        Thread.sleep(forTimeInterval: 0.6); shot("09-slow-page-at-0.7s")
+        Thread.sleep(forTimeInterval: 0.8); shot("10-slow-page-at-1.5s")
+        Thread.sleep(forTimeInterval: 4.0); shot("11-slow-page-loaded")
         XCTAssertTrue(app.state == .runningForeground, "the app is still running after the flows")
     }
 }
