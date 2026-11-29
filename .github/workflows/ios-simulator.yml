@@ -50,7 +50,7 @@ jobs:
           import http.server, time
           class H(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
-                  self.log_message('START %s', self.path)
+                  self.log_message('START %s ua=%s accept=%s', self.path, self.headers.get('User-Agent','')[:60], self.headers.get('Accept','')[:40])
                   if self.path.startswith("/slow"):
                       time.sleep(4)
                   body = b"<html><head><meta name=viewport content='width=device-width'><title>Page</title></head><body style='font:28px -apple-system'><h1>Hello from the test page</h1><p>Visits: 1,234 &middot; 5,678 &middot; 90.12</p></body></html>"
