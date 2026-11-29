@@ -48,6 +48,7 @@ private struct RoutedWebKitPane: View {
 
 private struct ChromiumTabPane: View {
     @Environment(BrowserState.self) private var browser
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tab: SidebarItem
     let inSplit: Bool
     @State private var engine: EnginePage?
@@ -121,7 +122,7 @@ private struct ChromiumTabPane: View {
                         if let snapshot = browser.chromiumSnapshots[tab.id]?.page {
                             ChromiumPageView(adapter: snapshot)
                                 .opacity(snapshot.state.isLoading ? 0 : 1)
-                                .transition(.opacity)
+                                .transition(reduceMotion ? .identity : .opacity)
                         }
                     }
                     .overlay {

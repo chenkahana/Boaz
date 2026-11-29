@@ -1435,12 +1435,18 @@ final class BrowserState {
         closeChromiumSnapshot(tabID)
     }
 
-    /// The saved page fades out and closes, and its file goes (the one taken for this showing, never a newer save).
+    /// The saved page fades out and closes (instant with Reduce Motion), and its file goes (the one taken for this
+    /// showing, never a newer save).
     func closeChromiumSnapshot(_ tabID: String) {
         guard let entry = chromiumSnapshots[tabID] else { return }
-        withMotion(.standard) { chromiumSnapshots[tabID] = nil }
+        let instant = Motion.reduceMotion
+        if instant {
+            chromiumSnapshots[tabID] = nil
+        } else {
+            withMotion(.standard) { chromiumSnapshots[tabID] = nil }
+        }
         Task {
-            try? await Task.sleep(for: .milliseconds(400))
+            if !instant { try? await Task.sleep(for: .milliseconds(400)) }
             try? entry.page.close()
             TabSnapshots.dropClaimed(entry.file)
         }
