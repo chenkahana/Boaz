@@ -59,7 +59,8 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: tabs you haven't looked at in a while freeze instead of closing, so going back to one is instant and exactly
   where you left it. Past 20 open pages, or when the Mac runs low on memory, the oldest close. A tab whose page
   closed shows the page as you last saw it, at the same spot, while it reloads underneath. You can scroll, select
-  and copy, and a link you click opens in the tab. Never for Incognito tabs.
+  and copy, and a link you click opens in the tab. With Reduce Motion on, the live page takes its place at once,
+  with no fade. Never for Incognito tabs.
 - Dev tooling: `Tools/perf/` re-measures docs/qa.md §4's speed baselines against the published release DMG, under
   guarded isolation that never touches the installed Boaz or Chen's real library. Launch, new-tab, many-tabs and
   memory drive the app through the automation channel or `open -a <copy> <url>`, with no Accessibility grant
