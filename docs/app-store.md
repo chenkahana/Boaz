@@ -1,7 +1,9 @@
 # Boaz on the App Store
 
-Everything needed to submit Boaz for iPhone. The Mac app was retired from the App Store on 2026-11-27; the Mac
-browser is the Chromium DMG from GitHub. Facts here match the code as of version 1.0 (build 1).
+Everything needed to submit Boaz for iPhone. New Mac builds no longer go to the App Store: the Mac browser is the
+Chromium DMG from GitHub. The Mac 1.0 listing stays on the Store, frozen, because App Store Connect holds one
+universal record (iPhone and Mac) and pulling the Mac listing would pull iPhone too. Facts here match the code as of
+version 1.0.2 (build 9).
 
 ## App record
 
@@ -13,7 +15,7 @@ browser is the Chromium DMG from GitHub. Facts here match the code as of version
 | SKU | `boaz` |
 | Primary / secondary category | Productivity / Utilities |
 | Minimum OS | iOS 27.1 |
-| Version / build | 1.0.1 / 6 (iPhone 1.0 is approved; the Mac build was retired 2026-11-27) (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `project.yml`) |
+| Version / build | 1.0.2 / 9 (Mac 1.0 stays on the Store, frozen; no new Mac builds) (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `project.yml`) |
 | Price | Free |
 | Support URL | https://github.com/chenkahana/Boaz/issues |
 | Privacy Policy URL | https://github.com/chenkahana/Boaz/blob/master/docs/privacy.md |
@@ -146,7 +148,7 @@ iPad screenshots aren't needed for an iPhone-only app.
   `Packages/BoazKit/Package.resolved` into it (Xcode Cloud never resolves packages on its own).
 - `ci_post_xcodebuild.sh` fills TestFlight's "What to Test" with the last five commit subjects after an App Store archive.
 
-The `Boaz-iOS` and `Boaz-macOS` schemes are shared (`scheme: {}` in `project.yml`), which Xcode Cloud requires.
+The `Boaz-iOS` scheme is shared (`scheme: {}` in `project.yml`), which Xcode Cloud requires.
 Create the workflows once in Xcode (Product › Xcode Cloud › Create Workflow): Archive `Boaz-iOS`
 on pushes to `master`, with TestFlight (Internal Testing) as the post-action, on the newest Xcode 27 environment.
 
