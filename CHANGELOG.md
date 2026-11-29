@@ -64,6 +64,8 @@ All notable changes to Boaz are recorded here. The format follows
   guarded isolation that never touches the installed Boaz or Chen's real library. Launch, new-tab, many-tabs and
   memory drive the app through the automation channel or `open -a <copy> <url>`, with no Accessibility grant
   needed; only typing and archive still need one and are skipped by default.
+- Mac: Boaz runs on Chromium 159.0.8154.34, up from 157.0.8103.51. That brings in the security fixes Google shipped
+  in Chrome 157.0.8103.78, 158 and 159, including several rated Critical.
 
 ### Fixed
 
