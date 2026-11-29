@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define BOAZ_HOST_ABI_VERSION 57u
+#define BOAZ_HOST_ABI_VERSION 58u
 
 typedef enum BoazHostDevToolsAction {
   BOAZ_DEVTOOLS_SHOW, BOAZ_DEVTOOLS_CONSOLE, BOAZ_DEVTOOLS_INSPECT,
@@ -489,6 +489,8 @@ typedef struct BoazHostAPI {
    * archive (scripts off). Accepted requests complete once on the UI thread, 5-second deadline. */
   BoazHostResult (*read_scroll_position)(BoazHostPage page, uint64_t request,
       BoazHostScrollCompletion completion, void* context);
+  /* Exits without waiting on before-unload, downloads, or a prompt. */
+  BoazHostResult (*force_shutdown)(void);
 } BoazHostAPI;
 
 /* Called once by the prototype host after its isolated profile is ready.

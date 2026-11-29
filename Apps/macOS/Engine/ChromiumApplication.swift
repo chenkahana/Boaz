@@ -187,7 +187,10 @@ private final class ChromiumApplication: NSObject {
                 ChromiumPasswordSuggestions.shared.dismiss(page: handle)
             }
             self?.windows.forEach { $0.browser.chromiumPageEvent(handle, event: event) }
-            if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED { self?.model.isQuitting = false }
+            if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED, self?.forcingQuit != true {
+                self?.model.isQuitting = false
+                self?.quitWaiting = false
+            }
         }
         runtime.shutdownReady = { [self] in
             ChromiumPasswordSuggestions.shared.dismiss()
@@ -443,9 +446,14 @@ private final class ChromiumApplication: NSObject {
                 guard !finished else { return }
                 let profile = try await runtime.prepareProfile(.init(id: profileID, isPrivate: false))
                 await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
-                guard !finished else { return }
-                let window = try ChromiumQuickWindow(runtime: runtime, profile: profile, url: url, model: model)
-                quickWindows.append(window)
+                guard !finished else { releaseProfileIfUnused(profile); return }
+                do {
+                    let window = try ChromiumQuickWindow(runtime: runtime, profile: profile, url: url, model: model)
+                    quickWindows.append(window)
+                } catch {
+                    releaseProfileIfUnused(profile)
+                    throw error
+                }
             } catch { showError(error.localizedDescription) }
         default:
             let isPrivate = id == "incognito"
@@ -473,25 +481,42 @@ private final class ChromiumApplication: NSObject {
             do {
                 try await runtime.prepareBlockingAssets()
                 guard !finished else { return }
-                if isPrivate { _ = try await runtime.prepareProfile(.init(id: profileID, isPrivate: false)) }
-                let profile = try await runtime.prepareProfile(identity)
+                let parentProfile = isPrivate ? try await runtime.prepareProfile(.init(id: profileID, isPrivate: false)) : nil
+                let profile: ChromiumProfile
+                do {
+                    profile = try await runtime.prepareProfile(identity)
+                } catch {
+                    if let parentProfile { releaseProfileIfUnused(parentProfile) }
+                    throw error
+                }
                 if !isPrivate, model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) {
                     await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
                 }
-                guard !finished else { return }
+                guard !finished else {
+                    releaseProfileIfUnused(profile)
+                    if let parentProfile { releaseProfileIfUnused(parentProfile) }
+                    return
+                }
                 if let tabID {
                     guard let tab = model.item(tabID), tab.kind == .tab, (tab.profileID ?? "default") == profile.identity.id,
                           model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) else {
+                        releaseProfileIfUnused(profile)
                         showError("This tab or its profile is no longer available.")
                         return
                     }
                 }
-                let window = try ChromiumAppWindow(runtime: runtime, profile: profile, model: model,
-                                                    restoration: restoration, initialTabID: tabID)
-                windows.append(window)
-                adopt(window)
-                created = true
-                if let url { window.browser.openTab(url) }
+                do {
+                    let window = try ChromiumAppWindow(runtime: runtime, profile: profile, model: model,
+                                                        restoration: restoration, initialTabID: tabID)
+                    windows.append(window)
+                    adopt(window)
+                    created = true
+                    if let url { window.browser.openTab(url) }
+                } catch {
+                    releaseProfileIfUnused(profile)
+                    if let parentProfile { releaseProfileIfUnused(parentProfile) }
+                    throw error
+                }
             } catch { showError(error.localizedDescription) }
         }
     }
@@ -538,6 +563,11 @@ private final class ChromiumApplication: NSObject {
     }
 
     private func showError(_ message: String) {
+        guard !finished, !model.isQuitting else { return }
+        if windows.contains(where: { $0.window.isVisible }) {
+            model.showToast(message)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Boaz could not open this window"
         alert.informativeText = message
@@ -550,7 +580,7 @@ private final class ChromiumApplication: NSObject {
             self?.windows.first(where: { $0.window.isKeyWindow })?.browser
         }, openScene: { [weak self] id in
             Task { @MainActor in await self?.openScene(id, url: nil) }
-        }, quit: { [weak self] in self?.quit() })
+        }, quit: { [weak self] sessionEnding in self?.quit(sessionEnding: sessionEnding) })
         applicationMenu = menu
         menu.install()
     }
@@ -639,17 +669,63 @@ private final class ChromiumApplication: NSObject {
         legacyDelegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
     }
     private var confirmingQuit = false
-    @objc private func quit() {
-        guard !confirmingQuit else { return }
+    private var forcingQuit = false
+    private var quitWaiting = false
+    private func quit(sessionEnding: Bool = false) {
+        // Abort any app-modal loop (e.g. NSAlert.runModal) so Quit cannot deadlock inside it.
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        if sessionEnding || confirmingQuit || model.isQuitting {
+            forceQuit()
+            return
+        }
+        revealWindowsForQuit()
+        // A dialog on a window that stayed off this desktop cannot be answered.
+        if NSApp.windows.contains(where: { ($0.isVisible || $0.isMiniaturized) && !$0.isOnActiveSpace }) {
+            forceQuit()
+            return
+        }
+        if NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+            if quitWaiting { forceQuit() } else { quitWaiting = true }
+            return
+        }
+        quitWaiting = false
         confirmingQuit = true
         Task {
             defer { confirmingQuit = false }
             for window in windows {
+                guard !forcingQuit else { return }
                 guard await window.confirmWebKitClose() else { return }
             }
+            guard !forcingQuit else { return }
             model.isQuitting = true
             do { try runtime.requestShutdown() }
             catch { model.isQuitting = false; showError(error.localizedDescription) }
+        }
+    }
+    private func revealWindowsForQuit() {
+        NSApp.activate()
+        for window in NSApp.windows {
+            guard window.isVisible || window.isMiniaturized else { continue }
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            guard !window.isOnActiveSpace else { continue }
+            window.collectionBehavior.insert([.moveToActiveSpace, .canJoinAllSpaces])
+            window.orderOut(nil)
+            window.orderFrontRegardless()
+        }
+    }
+    private func forceQuit() {
+        forcingQuit = true
+        quitWaiting = false
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
+        model.isQuitting = true
+        do { try runtime.forceShutdown() }
+        catch {
+            forcingQuit = false
+            model.isQuitting = false
+            showError(error.localizedDescription)
         }
     }
 

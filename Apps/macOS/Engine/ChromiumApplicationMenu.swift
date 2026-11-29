@@ -13,18 +13,32 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
     }
     private let activeBrowser: () -> BrowserState?
     private let openScene: (String) -> Void
-    private let quit: () -> Void
+    private let quit: (Bool) -> Void
     private var entries: [Int: Entry] = [:]
 
     init(activeBrowser: @escaping () -> BrowserState?, openScene: @escaping (String) -> Void,
-         quit: @escaping () -> Void) {
+         quit: @escaping (Bool) -> Void) {
         self.activeBrowser = activeBrowser
         self.openScene = openScene
         self.quit = quit
         super.init()
     }
 
-    @objc private func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) { quit() }
+    @objc private func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        quit(Self.sessionIsEnding(event))
+    }
+    private static func sessionIsEnding(_ event: NSAppleEventDescriptor) -> Bool {
+        let keyword = AEKeyword(kAEQuitReason)
+        guard let reason = event.paramDescriptor(forKeyword: keyword) ?? event.attributeDescriptor(forKeyword: keyword) else {
+            return false
+        }
+        switch reason.enumCodeValue {
+        case OSType(kAELogOut), OSType(kAEReallyLogOut), OSType(kAERestart), OSType(kAEShutDown), OSType(kAEQuitAll):
+            return true
+        default:
+            return false
+        }
+    }
 
     func install() {
         entries.removeAll()
@@ -65,7 +79,7 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         responder(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option])
         responder(app, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
         app.addItem(.separator())
-        add(app, "Quit Boaz", enabled: { _ in true }, perform: { [weak self] _ in self?.quit() }, key: "q")
+        add(app, "Quit Boaz", enabled: { _ in true }, perform: { [weak self] _ in self?.quit(false) }, key: "q")
 
         let hasEnginePage: (BrowserState?) -> Bool = {
             $0?.activeEnginePage?.state.lifecycle == .active
