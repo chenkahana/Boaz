@@ -93,19 +93,20 @@ final class FlowScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 0.8); shot("10-slow-page-at-1.5s")
         Thread.sleep(forTimeInterval: 2.0); shot("11-slow-page-at-3.5s")
         Thread.sleep(forTimeInterval: 4.0); shot("12-slow-page-at-7.5s")
-        // Teardown pass last, so a crash here cannot hide the earlier shots.
-        openMenu("Incognito"); sleep(1)
-        open("http://127.0.0.1:8765/fast"); sleep(3); shot("13-private-page-again")
-        if let tabs = firstExisting([app.buttons["Tabs"]], timeout: 3) { tabs.tap(); sleep(1) }
-        // Close the private tab from the carousel (swipe its card up), which returns to the private empty page.
-        if app.buttons["Page"].exists { app.buttons["Page"].swipeUp() } else { app.swipeUp() }
-        sleep(2); shot("06b-after-closing-private-tab")
-        if let done = firstExisting([app.buttons["Done"]], timeout: 2) { done.tap(); sleep(1) }
-        // PLAN-17 teardown: leave incognito, then open a normal page.
-        // Leave Incognito lives in the Tabs button's press-and-hold menu once a page is open.
-        if app.buttons["Tabs"].exists { app.buttons["Tabs"].press(forDuration: 1.2); sleep(1); shot("06c1-tabs-hold-menu"); if app.buttons["Leave Incognito"].exists { app.buttons["Leave Incognito"].tap() } }
-        sleep(2); shot("06c-after-leave-incognito")
-        open("http://127.0.0.1:8765/fast"); sleep(3); shot("06d-normal-page-after-leaving-incognito")
+        // PLAN-17 teardown, last so a failure cannot hide the earlier shots. A normal tab is open now, so use the
+        // Tabs button's press-and-hold menu for both steps: Incognito, a private page, then Leave Incognito.
+        func holdTabs(_ item: String, _ name: String) {
+            guard app.buttons["Tabs"].waitForExistence(timeout: 5) else { return }
+            app.buttons["Tabs"].press(forDuration: 1.2); sleep(1); shot(name)
+            if app.buttons[item].exists { app.buttons[item].tap() }
+            sleep(2)
+        }
+        holdTabs("Incognito", "13a-hold-menu-in-normal-mode")
+        shot("13b-after-entering-incognito")
+        open("http://127.0.0.1:8765/fast"); sleep(4); shot("13c-private-page")
+        holdTabs("Leave Incognito", "13d-hold-menu-in-incognito")
+        shot("13e-after-leave-incognito")
+        open("http://127.0.0.1:8765/fast"); sleep(4); shot("13f-normal-page-after-leaving")
         XCTAssertTrue(app.state == .runningForeground, "the app is still running after the flows")
     }
 }
