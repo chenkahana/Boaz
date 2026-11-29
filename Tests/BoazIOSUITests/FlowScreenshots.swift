@@ -19,6 +19,14 @@ final class FlowScreenshots: XCTestCase {
         add(a)
     }
 
+    /// The visible controls, so the next iteration of this driver can name them.
+    private func dump(_ name: String) {
+        let labels = (app.buttons.allElementsBoundByIndex.prefix(40).map { "button: \($0.label) | \($0.identifier)" }
+            + app.otherElements.allElementsBoundByIndex.prefix(0).map { $0.label })
+        let a = XCTAttachment(string: labels.joined(separator: "\n"))
+        a.name = name; a.lifetime = .keepAlways; add(a)
+    }
+
     private func firstExisting(_ queries: [XCUIElement], timeout: TimeInterval = 5) -> XCUIElement? {
         let end = Date().addingTimeInterval(timeout)
         while Date() < end {
@@ -71,9 +79,10 @@ final class FlowScreenshots: XCTestCase {
         Thread.sleep(forTimeInterval: 0.15); shot("05-fast-page-at-0.15s")
         Thread.sleep(forTimeInterval: 1.5); shot("06-fast-page-loaded")
 
-        // The tab carousel and status chrome (PLAN-18 numbers).
-        if let tabs = firstExisting([app.buttons["Tabs"]]) { tabs.tap(); sleep(1); shot("07-tab-carousel") }
-        app.swipeDown(); sleep(1)
+        // The tab carousel: the tab fan at the bottom-left of the toolbar.
+        dump("controls-on-page")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.96)).tap()
+        sleep(1); shot("07-tab-carousel"); dump("controls-in-carousel")
 
         // PLAN-17: private tab, then leave incognito (teardown).
         openMenu("Incognito"); sleep(1); shot("08-incognito-on-empty")
