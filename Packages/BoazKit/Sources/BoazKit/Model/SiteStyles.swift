@@ -89,6 +89,9 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
+    /// Editor buttons; Dark waits for the host InsertStyleSheet follow-up (white flash before it applies).
+    public static let offered: [SiteStylePreset] = [.hideCookieBanners, .biggerText]
+
     public var title: String {
         switch self {
         case .dark: "Dark"

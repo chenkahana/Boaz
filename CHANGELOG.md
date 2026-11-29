@@ -9,7 +9,7 @@ All notable changes to Boaz are recorded here. The format follows
 ### Added
 
 - Mac: Site Styles: change how a site looks with your own CSS, saved for that site. Choose View › Edit Site Style…
-  on any web page, type CSS or start from Dark, Hide Cookie Banners or Bigger Text, and see it on the page as you
+  on any web page, type CSS or start from Hide Cookie Banners or Bigger Text, and see it on the page as you
   type. It applies every time the site loads, in that profile only, and stays on this Mac. Settings › Site Styles
   lists them to edit or delete.
 - iPhone: Boaz passwords fill in Safari and other apps. Turn it on in Settings › Passwords › Use Boaz Passwords in

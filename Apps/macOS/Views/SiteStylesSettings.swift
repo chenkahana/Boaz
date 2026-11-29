@@ -187,7 +187,7 @@ struct SiteStyleEditor: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
             HStack(spacing: Spacing.m) {
-                ForEach(SiteStylePreset.allCases) { preset in
+                ForEach(SiteStylePreset.offered) { preset in
                     Button(preset.title) { draft.add(preset) }
                         .buttonStyle(.bordered)
                         .disabled(preset.isApplied(in: draft.text))
