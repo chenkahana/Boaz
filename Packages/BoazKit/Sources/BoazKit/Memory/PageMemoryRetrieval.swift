@@ -36,6 +36,11 @@ public struct PageMemoryHit: Sendable, Hashable {
     public let snippet: String    // ~320 chars around the passage richest in query terms, else the lead
 }
 
+public struct PageStateHit: Sendable, Hashable {
+    public let state: PageMemoryState   // vector stripped
+    public let score: Double
+}
+
 /// All page-memory writes go through here, so the in-memory vector cache stays right.
 public actor PageMemoryRetrieval {
     private let store: BoazStore
@@ -138,6 +143,86 @@ public actor PageMemoryRetrieval {
         return Array(hits.sorted { $0.score > $1.score }.prefix(limit))
     }
 
+    // MARK: Page states
+
+    /// The page shows what its latest state showed (`PageMemoryStateFingerprint.isSameState`): that state's
+    /// `lastSeenAt` moves to `date` and this returns true, so nothing is summarized. False when it's new content.
+    public func touchState(profileID: String, url: URL, fingerprint: PageMemoryStateFingerprint,
+                           at date: Date = .now) async throws -> Bool {
+        try await store.touchPageState(profileID: profileID, url: url, fingerprint: fingerprint, at: date)
+    }
+
+    /// Appends a state of the page (its summary, never its text), embedding title + summary. Writes nothing once a
+    /// forget started since the caller read `forgetCount` (`expected`), or when the page's latest state is the
+    /// same content (then only its `lastSeenAt` moves). Returns whether a state was added.
+    @discardableResult
+    public func rememberState(profileID: String, spaceID: String?, url: URL, title: String, host: String,
+                              summary: String, fingerprint: PageMemoryStateFingerprint, capturedAt: Date,
+                              unlessForgottenSince expected: Int? = nil) async throws -> Bool {
+        if let expected, expected != forgetCount { return false }
+        let embedded = embedder.embed(title + "\n" + summary)
+        let state = PageMemoryState(profileID: profileID, spaceID: spaceID, url: url, host: host, title: title,
+                                    summary: summary, fingerprint: fingerprint, language: embedded?.language,
+                                    vector: embedded.map { Self.encode($0.vector) }, capturedAt: capturedAt)
+        return try await store.appendPageState(state)
+    }
+
+    /// States matching `query`, scored as `search` scores pages (title 3, address 2, summary 1; cosine over the
+    /// summaries' embeddings, for the most recently seen `maxVectorsSearched`; recency by `lastSeenAt`).
+    public func searchStates(_ query: String, profileID: String, limit: Int = 5,
+                             now: Date = .now) async throws -> [PageStateHit] {
+        let terms = Self.terms(from: query)
+        guard !terms.isEmpty else { return [] }
+        var byID: [String: PageMemoryState] = [:]
+        for state in try await store.pageStateCandidates(profileID: profileID, terms: terms, limit: 200) {
+            byID[state.id] = state
+        }
+        var cosineByID: [String: Double] = [:]
+        var hasUsableEmbedding = false
+        if let queryEmbedding = embedder.embed(query) {
+            let candidateVectors = try await store.pageStateVectors(profileID: profileID,
+                                                                    language: queryEmbedding.language)
+                .map { (id: $0.id, vector: Self.decode($0.vector)) }
+            if !candidateVectors.isEmpty {
+                hasUsableEmbedding = true
+                for (id, vector) in candidateVectors {
+                    let cos = Self.cosineSimilarity(vector, queryEmbedding.vector)
+                    cosineByID[id] = cos.isFinite ? Double(max(0, min(1, cos))) : 0
+                }
+                let topIDs = candidateVectors.map(\.id).sorted { (cosineByID[$0] ?? 0) > (cosineByID[$1] ?? 0) }
+                    .prefix(50).filter { byID[$0] == nil }
+                for state in try await store.pageStates(ids: Array(topIDs), profileID: profileID) {
+                    byID[state.id] = state
+                }
+            }
+        }
+        let hits: [PageStateHit] = byID.values.compactMap { state in
+            let kw = Self.keywordScore(state: state, terms: terms)
+            let cos = cosineByID[state.id] ?? 0
+            let ageDays = max(0, now.timeIntervalSince(state.lastSeenAt)) / 86_400
+            let recency = 0.10 * exp(-ageDays / 30)
+            let score = hasUsableEmbedding ? (0.55 * cos + 0.45 * kw + recency) : (kw + recency)
+            guard score >= 0.15 else { return nil }
+            var state = state
+            state.vector = nil
+            return PageStateHit(state: state, score: score)
+        }
+        return Array(hits.sorted { $0.score != $1.score ? $0.score > $1.score : $0.state.lastSeenAt > $1.state.lastSeenAt }
+            .prefix(limit))
+    }
+
+    /// Forgets, here, the states of pages on a host just added to Never Remember.
+    public func forgetStates(onHost host: String) async throws {
+        forgetCount += 1
+        try await store.forgetPageStates { url in
+            !PageMemoryPolicy.shouldCapture(url: url, isPrivate: false, profileID: "", memoryEnabled: true,
+                                            aiFeaturesShown: true, excludedHosts: [host])
+        }
+        invalidateAll()
+    }
+
+    // MARK: Forgetting
+
     public func forget(spaceID: String) async throws {
         forgetCount += 1
         try await store.forgetPageMemory(spaceID: spaceID)
@@ -154,6 +239,7 @@ public actor PageMemoryRetrieval {
     public func purge(retentionDays: Int, now: Date = .now) async throws {
         let cutoff = now.addingTimeInterval(-Double(retentionDays) * 86_400)
         _ = try await store.purgePageMemory(before: cutoff)
+        _ = try await store.purgePageStates(before: cutoff)
         _ = try await store.purgePageSummaries(before: cutoff)
         invalidateAll()
     }
@@ -321,6 +407,19 @@ public actor PageMemoryRetrieval {
                 || page.host.localizedCaseInsensitiveContains(term) { hits += 2 }
             if page.text.localizedCaseInsensitiveContains(term)
                 || page.summary?.localizedCaseInsensitiveContains(term) == true { hits += 1 }
+        }
+        return min(1, hits / (3 * Double(terms.count)))
+    }
+
+    /// `keywordScore(page:terms:)` for a state: its summary is its text.
+    static func keywordScore(state: PageMemoryState, terms: [String]) -> Double {
+        guard !terms.isEmpty else { return 0 }
+        var hits = 0.0
+        for term in terms {
+            if state.title.localizedCaseInsensitiveContains(term) { hits += 3 }
+            if state.url.absoluteString.localizedCaseInsensitiveContains(term)
+                || state.host.localizedCaseInsensitiveContains(term) { hits += 2 }
+            if state.summary.localizedCaseInsensitiveContains(term) { hits += 1 }
         }
         return min(1, hits / (3 * Double(terms.count)))
     }

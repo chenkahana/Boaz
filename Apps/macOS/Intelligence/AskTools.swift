@@ -76,6 +76,9 @@ final class AskToolContext {
         let profileID = space.profileID
         let memory = await PageMemoryCapture.shared.search(query, in: space, limit: limit)
             .filter { $0.page.profileID == profileID }
+        // States of pages the person stayed on, even one still open: what it showed earlier is the point.
+        let states = await PageMemoryCapture.shared.searchStates(query, in: space, limit: limit)
+            .filter { $0.state.profileID == profileID }
         // An open hotel booking answers "the hotel's check-in time" from its remembered text.
         var snippets: [String: String] = [:]
         var remembered: [SidebarItem] = []
@@ -99,7 +102,7 @@ final class AskToolContext {
         }
         return AskCandidates(tabs: Array(tabs.prefix(limit)), memory: memory.filter { hit in
             !allTabs.contains { $0.url?.isSamePage(as: hit.page.url) == true }
-        }, history: history, snippets: snippets)
+        }, history: history, states: states, snippets: snippets)
     }
 
     /// Tabs whose title or address contains a term, best first: a title hit counts 3, an address hit 2.
@@ -147,7 +150,7 @@ final class AskToolContext {
         return false
     }
 
-    func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit]) -> String {
+    func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit], states: [PageStateHit] = []) -> String {
         let pages = memory.map { hit in
             // The summary says what the page is; the matched passage keeps the fact asked about (a check-in time), so
             // it comes first: a listing field holds 400 characters, and a summary first would push the passage out.
@@ -166,7 +169,13 @@ final class AskToolContext {
             AskMemoryItem(source: .history, title: visit.title ?? visit.url.absoluteString,
                           host: visit.url.host() ?? "", url: visit.url, snippet: nil, date: visit.visitedAt)
         }
-        return AskToolOutput.memory(pages + visits, ledger: &ledger, now: .now)
+        // Each state's summary, labeled with when it was seen ("Seen 14:05 — …").
+        let seen = states.map { hit in
+            AskMemoryItem(source: .pageState, title: hit.state.title, host: hit.state.host, url: hit.state.url,
+                          snippet: readable(hit.state.summary), date: hit.state.capturedAt,
+                          until: hit.state.lastSeenAt)
+        }
+        return AskToolOutput.memory(pages + seen + visits, ledger: &ledger, now: .now)
     }
 
     /// `snippet`, unless this turn goes without snippets or Apple Intelligence doesn't read its language: one
@@ -243,6 +252,7 @@ final class AskToolContext {
     func ids(of found: AskCandidates) -> [String] {
         found.tabs.map { ledger.issue(.tab(id: $0.id)) }
             + found.memory.map { ledger.issue(.page(url: $0.page.url, title: $0.page.title)) }
+            + found.states.map { ledger.issue(.page(url: $0.state.url, title: $0.state.title)) }
             + found.history.map { ledger.issue(.page(url: $0.url, title: $0.title ?? $0.url.absoluteString)) }
     }
 
@@ -293,8 +303,9 @@ final class AskToolContext {
             }
             parts.append("Open tabs with matching text:\n\(tabs)")
         }
-        parts.append(await Self.fitting(max(found.memory.count, found.history.count), tokens: AIFeatures.contextSize / 5) {
-            pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)))
+        parts.append(await Self.fitting(found.pageCount, tokens: AIFeatures.contextSize / 5) {
+            pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)),
+                        states: Array(found.states.prefix($0)))
         })
         return record(parts.joined(separator: "\n"))
     }
@@ -395,9 +406,13 @@ struct AskCandidates {
     var tabs: [SidebarItem] = []
     var memory: [PageMemoryHit] = []
     var history: [HistoryVisit] = []
+    /// States of pages the person stayed on, best first; they open as their page.
+    var states: [PageStateHit] = []
     /// Remembered text of open tabs whose page memory matched, by tab id.
     var snippets: [String: String] = [:]
-    var isEmpty: Bool { tabs.isEmpty && memory.isEmpty && history.isEmpty }
+    var isEmpty: Bool { tabs.isEmpty && memory.isEmpty && history.isEmpty && states.isEmpty }
+    /// The longest of the page lists, which `AskToolContext.fitting` halves together.
+    var pageCount: Int { max(memory.count, history.count, states.count) }
 }
 
 enum AskTools {

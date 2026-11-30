@@ -368,6 +368,27 @@ public final class BoazStore: Sendable {
                 """)
             try createSyncTriggers(for: .pageSummary, in: db)
         }
+        // States of pages the user stayed on (`PageMemoryState`): a summary per change, appended, never overwritten.
+        // Local only, like v11: no sync triggers. Only adds: no existing row changes.
+        migrator.registerMigration("v14-page-memory-states") { db in
+            try db.create(table: "pageMemoryState") { t in
+                t.primaryKey("id", .text)
+                t.column("profileID", .text).notNull()
+                t.column("spaceID", .text).indexed()
+                t.column("url", .text).notNull()
+                t.column("host", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("summary", .text).notNull()
+                t.column("contentHash", .text).notNull()
+                t.column("factHash", .text).notNull()
+                t.column("wordSignature", .blob).notNull()
+                t.column("language", .text)
+                t.column("vector", .blob)
+                t.column("capturedAt", .datetime).notNull()
+                t.column("lastSeenAt", .datetime).notNull().indexed()
+                t.uniqueKey(["profileID", "url", "capturedAt"])
+            }
+        }
         return migrator
     }
 

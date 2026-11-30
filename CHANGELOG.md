@@ -22,6 +22,13 @@ All notable changes to Boaz are recorded here. The format follows
   synced, and never remembers Incognito windows. Turn it off, or change how long pages are kept, in Settings ›
   General › Page Memory. Never Remember skips sites, and Forget Pages From… and Forget All Pages delete what it
   kept.
+- Mac: Page Memory keeps every state of a page you stay on. Once a page has been in view for 4 seconds, Boaz keeps
+  an on-device summary of what it shows (the names, prices, times, dates and numbers on it), and a new one each
+  time its content really changes while you're on it, never overwriting the earlier ones. The same content seen
+  again, then or on a later visit, adds nothing; clocks, "5 minutes ago" and view counters don't count as changes.
+  Ask uses them with their times, so "the cheapest price I saw for Paris this morning" has an answer. Only the
+  summaries are kept, never the page's text, on this Mac only, never for Incognito, and Forget Pages From…, Forget
+  All Pages and Never Remember delete them.
 - iPhone: Remember Pages I Read, on by default where Apple Intelligence runs. For each page you read for 8 seconds,
   the iPhone keeps a short on-device summary and syncs it, encrypted, through your iCloud, so Ask on the Mac finds
   pages you read on the iPhone too, from any space, labeled "on your iPhone". Never the page itself, never

@@ -105,6 +105,23 @@ public enum PageMemoryExtractiveSummary {
         return "\(title). \(body)"
     }
 
+    /// How long a page state's extractive summary may get.
+    public static let stateLength = 700
+
+    /// For a page state: `make`, then the excerpt's other lines holding numbers (prices, times, dates, scores) in
+    /// page order, up to `stateLength` characters, so the details a later question asks about survive without the
+    /// model.
+    public static func makeState(title: String, excerpt: String) -> String {
+        var summary = make(title: title, excerpt: excerpt)
+        for line in excerpt.components(separatedBy: .newlines) {
+            let line = line.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard line.contains(where: \.isNumber), !summary.contains(line) else { continue }
+            guard summary.count + line.count + 3 <= stateLength else { continue }
+            summary += " · " + line
+        }
+        return summary
+    }
+
     static func trimmedBody(_ text: String) -> String {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.count > bodyLength else { return text }
@@ -237,21 +254,25 @@ extension BoazStore {
         }
     }
 
-    /// Callers should prefer `PageMemoryRetrieval.forget(spaceID:)`, which also drops this space's rows from the
-    /// actor's vector cache; calling this directly leaves that cache stale until the next full invalidation.
+    /// Forgets the pages read in a space and their states. Callers should prefer `PageMemoryRetrieval.forget(spaceID:)`,
+    /// which also drops this space's rows from the actor's vector cache; calling this directly leaves that cache stale until the next full invalidation.
     public func forgetPageMemory(spaceID: String) async throws {
-        _ = try await writer.write { db in try PageMemory.filter(Column("spaceID") == spaceID).deleteAll(db) }
+        _ = try await writer.write { db in
+            _ = try PageMemoryState.filter(Column("spaceID") == spaceID).deleteAll(db)
+            try PageMemory.filter(Column("spaceID") == spaceID).deleteAll(db)
+        }
         // Truncate the WAL so deleted page text doesn't linger in `boaz.sqlite-wal` past this checkpoint.
         try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
     }
 
-    /// Deletes every row and every synced page summary (so pages read on the iPhone are forgotten everywhere), then
+    /// Deletes every row, every page state and every synced page summary (so pages read on the iPhone are forgotten everywhere), then
     /// VACUUM and checkpoints the WAL, so deleted text doesn't linger in free pages or in `boaz.sqlite-wal`. Callers
     /// should prefer `PageMemoryRetrieval.forgetAll()`, which also clears the actor's vector cache; calling this
     /// directly leaves that cache stale.
     public func forgetAllPageMemory() async throws {
         _ = try await writer.write { db in
             _ = try PageSummary.deleteAll(db)
+            _ = try PageMemoryState.deleteAll(db)
             try PageMemory.deleteAll(db)
         }
         try await writer.writeWithoutTransaction { db in
@@ -313,7 +334,7 @@ extension BoazStore {
     }
 
     /// A LIKE pattern for text containing `term`, with `%` and `_` matched as themselves.
-    private static func pageMemoryLikePattern(_ term: String) -> String {
+    static func pageMemoryLikePattern(_ term: String) -> String {
         let escaped = term.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")
             .replacingOccurrences(of: "_", with: "\\_")

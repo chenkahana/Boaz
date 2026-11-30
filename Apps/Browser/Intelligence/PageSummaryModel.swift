@@ -30,16 +30,45 @@ enum PageSummaryModel {
         \(AIFeatures.untrustedContentRule)
         """
 
+    /// For one state of a page the person stayed on (`PageMemoryState`): what it showed at that moment, so a later
+    /// question ("the cheapest price I saw") can be answered from the summary alone.
+    private static let stateInstructions = """
+        You write a short summary of what a web page showed at one moment, for someone's own notes about pages \
+        they've read. Use only facts stated in the page. Keep the relevant details exactly as written: names, \
+        prices, times, dates, numbers and places (for example, each flight's price and times). When an earlier \
+        summary of the same page is given, say what changed. Write three to five plain sentences. Don't add \
+        opinions or outside knowledge.
+        \(AIFeatures.untrustedContentRule)
+        """
+
     /// The model's summary, or the extractive fallback when the model can't or may not write one now, or returns
     /// nothing.
     static func summary(title: String, excerpt: String) async -> String {
-        let fallback = PageMemoryExtractiveSummary.make(title: title, excerpt: excerpt)
-        guard canRunNow(), budget.take() else { return fallback }
         let prompt = """
             \(AIFeatures.delimited("Title: \(title)\n\n\(excerpt)"))
 
             Write a two to three sentence summary of the page above.
             """
+        return await respond(prompt, instructions: instructions,
+                             fallback: PageMemoryExtractiveSummary.make(title: title, excerpt: excerpt))
+    }
+
+    /// A page state's 3-5 sentence summary, saying what changed since `previous` (the page's last state's summary)
+    /// when there is one. Same rate limit and fallback as `summary`.
+    static func stateSummary(title: String, excerpt: String, previous: String?) async -> String {
+        let earlier = previous.map { "Earlier summary of this page:\n\(AIFeatures.delimited($0))\n\n" } ?? ""
+        let prompt = """
+            \(earlier)The page now:
+            \(AIFeatures.delimited("Title: \(title)\n\n\(excerpt)"))
+
+            Write a three to five sentence summary of what the page shows now.
+            """
+        return await respond(prompt, instructions: stateInstructions,
+                             fallback: PageMemoryExtractiveSummary.makeState(title: title, excerpt: excerpt))
+    }
+
+    private static func respond(_ prompt: String, instructions: String, fallback: String) async -> String {
+        guard canRunNow(), budget.take() else { return fallback }
         do {
             let session = LanguageModelSession(model: AIFeatures.pageModel, instructions: instructions)
             let reply = try await withTimeout(perPageTimeout) { try await session.respond(to: prompt).content }

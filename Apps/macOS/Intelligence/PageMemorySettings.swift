@@ -79,7 +79,7 @@ struct PageMemorySettingsSection: View {
             } header: {
                 Text("Page Memory")
             } footer: {
-                Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. Never in Incognito windows, and never synced. Summaries of pages you read on your iPhone come here through iCloud and are kept for up to 90 days. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
+                Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. A page you stay on for 4 seconds also keeps a summary of each state it shows, like a price that changes. Never in Incognito windows, and never synced. Summaries of pages you read on your iPhone come here through iCloud and are kept for up to 90 days. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
                     .foregroundStyle(.secondary)
             }
             .task {
@@ -113,7 +113,7 @@ struct PageMemorySettingsSection: View {
         if !excludedHosts.contains(host) { excludedHosts.append(host) }
         newHost = ""
         saveHosts()
-        PageMemoryCapture.shared.forgetIPhonePages(onHost: host)
+        PageMemoryCapture.shared.forgetPages(onHost: host)
     }
 
     private func saveHosts() {

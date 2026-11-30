@@ -150,6 +150,8 @@ public struct AskTabSummary: Sendable {
 public enum AskMemoryItemSource: Sendable, Equatable {
     case pageMemory
     case history
+    /// One state of a page the person stayed on (`PageMemoryState`): its summary, labeled with when it was seen.
+    case pageState
 }
 
 /// A candidate Ask can offer from the user's own data. Defined here, independent of PLAN-22 slice S1's page-memory
@@ -162,14 +164,18 @@ public struct AskMemoryItem: Sendable, Equatable {
     /// Text around the match. Always nil for `.history`: history holds only title and URL, never page text.
     public let snippet: String?
     public let date: Date
+    /// For `.pageState`: when the state was last seen still true; `date` is when it was first seen.
+    public let until: Date?
 
-    public init(source: AskMemoryItemSource, title: String, host: String, url: URL, snippet: String?, date: Date) {
+    public init(source: AskMemoryItemSource, title: String, host: String, url: URL, snippet: String?, date: Date,
+                until: Date? = nil) {
         self.source = source
         self.title = title
         self.host = host
         self.url = url
         self.snippet = snippet
         self.date = date
+        self.until = until
     }
 }
 
@@ -206,16 +212,51 @@ public enum AskToolOutput {
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
 
-    public static func memory(_ items: [AskMemoryItem], ledger: inout AskLedger, now: Date) -> String {
+    /// A page state's line says when it was seen ("Seen 14:05 — …"), so "the cheapest price I saw this morning" can
+    /// be answered from the states of one page.
+    public static func memory(_ items: [AskMemoryItem], ledger: inout AskLedger, now: Date,
+                              calendar: Calendar = .current) -> String {
         guard !items.isEmpty else { return "No matching pages." }
         let lines = items.map { item -> String in
             let id = ledger.issue(.page(url: item.url, title: item.title))
-            let kind = item.source == .history ? "history" : "page"
-            let snippet = item.snippet.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
-            return "\(id)\t\(kind)\t\(field(item.title))\t\(field(item.host))\t\(ageLabel(item.date, now: now))\(snippet)"
+            let kind = switch item.source {
+            case .history: "history"
+            case .pageMemory: "page"
+            case .pageState: "state"
+            }
+            var text = item.snippet
+            if item.source == .pageState {
+                let seen = seenLabel(from: item.date, until: item.until, now: now, calendar: calendar)
+                // " — ", not ":": a time right before a colon doesn't read as a time (`AskGrounding`).
+                text = text.map { "\(seen) — \($0)" } ?? seen
+            }
+            let snippet = text.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
+            return "\(id)\t\(kind)\t\(field(item.title))\t\(field(item.host))\t\(ageLabel(item.until ?? item.date, now: now))\(snippet)"
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
+
+    /// "Seen 14:05", "Seen 14:05–16:30", "Seen Nov 29, 14:05" (another day), "Seen Nov 29, 14:05 to today 09:10", on
+    /// a 24-hour clock.
+    static func seenLabel(from start: Date, until end: Date?, now: Date, calendar: Calendar) -> String {
+        func time(_ date: Date) -> String {
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        }
+        func day(_ date: Date) -> String {
+            guard !calendar.isDate(date, inSameDayAs: now) else { return "" }
+            let parts = calendar.dateComponents([.month, .day], from: date)
+            let month = months[max(0, min(11, (parts.month ?? 1) - 1))]
+            return "\(month) \(parts.day ?? 1), "
+        }
+        var label = "Seen \(day(start))\(time(start))"
+        if let end, end.timeIntervalSince(start) >= 60 {
+            label += calendar.isDate(start, inSameDayAs: end) ? "–\(time(end))" : " to \(day(end).isEmpty ? "today " : day(end))\(time(end))"
+        }
+        return label
+    }
+
+    private static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
     /// Shown (and told to the model) whenever page memory is off: Ask still works, over open tabs and history.
     public static let memoryOff = "Page memory is off. Using open tabs and history."

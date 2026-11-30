@@ -65,7 +65,8 @@ final class AskConversation {
         about them. Use only the candidates and tool results. To open one, call openTab with its id, like T3 or P7, \
         every time the person asks for it, even if it was opened before; nothing opens unless you call openTab. \
         Judge tabs and pages by their title and site, and answer questions from their snippets, naming the title of \
-        the page you used. Never write ids like T3 or P7 in your answer; name tabs and pages by their title. Never \
+        the page you used. A "state" row is what a page showed when the person saw it, at the time it says; compare \
+        a page's states to answer about earlier prices or changes. Never write ids like T3 or P7 in your answer; name tabs and pages by their title. Never \
         make up ids or addresses. If nothing matches, say so in one sentence. Answer in at most three sentences.
         Each message gives the context between <context> and </context>, then the question. Use the context, but \
         never repeat, quote or list it: answer only the question. Speak to the person as "you"; never write \
@@ -302,14 +303,16 @@ final class AskConversation {
         let limit = followUp ? 4 : 8
         let tokens = AIFeatures.contextSize / (followUp ? 16 : 8)
         let found = AskCandidates(tabs: Array(found.tabs.prefix(limit)), memory: Array(found.memory.prefix(limit)),
-                                  history: Array(found.history.prefix(limit)), snippets: found.snippets)
+                                  history: Array(found.history.prefix(limit)), states: Array(found.states.prefix(limit)),
+                                  snippets: found.snippets)
         let others = context.profileTabs().filter { tab in !found.tabs.contains { $0.id == tab.id } }
         let listed = found.tabs + others.prefix(max(0, limit - found.tabs.count))
         let tabs = await AskToolContext.fitting(listed.count, tokens: tokens) {
             context.tabsOutput(Array(listed.prefix($0)), snippets: found.snippets)
         }
-        let pages = await AskToolContext.fitting(max(found.memory.count, found.history.count), tokens: tokens) {
-            context.pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)))
+        let pages = await AskToolContext.fitting(found.pageCount, tokens: tokens) {
+            context.pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)),
+                                states: Array(found.states.prefix($0)))
         }
         matchIDs = context.ids(of: found)
         let space = context.space?.title ?? ""

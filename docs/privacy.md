@@ -35,6 +35,13 @@ collect, see or sell any of it.
   Pages From… and Forget All Pages delete what was kept. Ask, in the ⌘T new-tab bar and the Ask Boaz panel, uses
   Apple's on-device model and reads only the current profile's open tabs, its local history and, when it's on, its
   Page Memory. Its conversations are kept in memory only and end when you close the window.
+- **Page states (Mac).** With Page Memory on, a page that has been in view for 4 seconds also gets a state: a three
+  to five sentence summary of what it showed, made on-device, with its title, address, when you first and last saw
+  it, an embedding of the summary, and a fingerprint of its text (hashes from which the text can't be read back).
+  A new state is added only when the page's content changes while you're on it; the page's text and HTML are never
+  kept. States are kept on this Mac only, never synced or uploaded, never for Incognito windows, for as long as
+  Page Memory keeps pages (the newest 50,000 per profile at most). Forget Pages From… deletes a space's states,
+  Forget All Pages deletes them all, and adding a site to Never Remember deletes its states.
 - **Pages read on the iPhone.** Remember Pages I Read is on by default where Apple Intelligence runs; turn it off in
   Settings › Page Memory on the iPhone. For each page you read there for a few seconds, the iPhone keeps a short
   summary (the page's address, title, two or three sentences made on-device and when you read it) and syncs it

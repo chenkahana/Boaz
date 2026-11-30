@@ -49,7 +49,7 @@ final class PageMemoryCapture {
         let retrieval = PageMemoryRetrieval(store: store)
         self.retrieval = retrieval
         guard !UITestMode.isActive else { return }
-        PageMemorySummarizer.shared.start(store)
+        PageMemorySummarizer.shared.start(store, retrieval: retrieval)
         purge()
         watchSyncedSummaries(store)
     }
@@ -97,6 +97,13 @@ final class PageMemoryCapture {
         return (try? await retrieval.search(query, profileID: space.profileID, preferSpaceID: space.id, limit: limit)) ?? []
     }
 
+    /// States of pages the user stayed on (`PageMemoryState`) for the current space's profile, for Ask; none while
+    /// memory is off.
+    func searchStates(_ query: String, in space: Space?, limit: Int = 5) async -> [PageStateHit] {
+        guard isEnabled, let retrieval, let space, query.count >= 3 else { return [] }
+        return (try? await retrieval.searchStates(query, profileID: space.profileID, limit: limit)) ?? []
+    }
+
     func count() async -> Int {
         guard let store else { return 0 }
         return (try? await store.pageMemoryCount()) ?? 0
@@ -125,17 +132,20 @@ final class PageMemoryCapture {
         // A page of that space still in its dwell would be read right after the forget.
         pending.removeAll { $0.browser?.tab($0.tabID)?.spaceID == spaceID }
         #endif
+        PageStateCapture.shared.reset()
         return Task {
             try? await retrieval.forget(spaceID: spaceID)
             Self.postChange()
         }
     }
 
-    /// A host just added to Never Remember: its pages already copied from the iPhone are forgotten everywhere.
-    func forgetIPhonePages(onHost host: String) {
+    /// A host just added to Never Remember: its pages already copied from the iPhone are forgotten everywhere, and
+    /// the states kept of its pages here.
+    func forgetPages(onHost host: String) {
         guard let retrieval else { return }
         Task {
             try? await retrieval.forgetSyncedSummaries(onHost: host)
+            try? await retrieval.forgetStates(onHost: host)
             Self.postChange()
         }
     }
@@ -148,11 +158,13 @@ final class PageMemoryCapture {
         #if BOAZ_CHROMIUM
         pending.removeAll()
         #endif
+        PageStateCapture.shared.reset()
+        PageMemorySummarizer.shared.dropStates()
         try? await retrieval.forgetAll()
         Self.postChange()
     }
 
-    private static func postChange() {
+    static func postChange() {
         NotificationCenter.default.post(name: didChange, object: nil)
     }
 
@@ -177,6 +189,7 @@ final class PageMemoryCapture {
     /// A tab's page settled (`BrowserState.followChromiumPage`). Queues its document for reading after the dwell.
     func pageSettled(tabID: String, page: ChromiumEnginePageAdapter, in browser: BrowserState) {
         guard retrieval != nil, canCapture(tabID: tabID, page: page, in: browser) else { return }
+        PageStateCapture.shared.pageSettled(tabID: tabID, page: page, in: browser)
         let document = "\(page.handle):\(page.state.navigationID)"
         guard documents[tabID] != document else { return }
         documents[tabID] = document
@@ -189,7 +202,7 @@ final class PageMemoryCapture {
         }
     }
 
-    private func canCapture(tabID: String, page: ChromiumEnginePageAdapter, in browser: BrowserState) -> Bool {
+    func canCapture(tabID: String, page: ChromiumEnginePageAdapter, in browser: BrowserState) -> Bool {
         guard !UITestMode.isActive, let tab = browser.tab(tabID) else { return false }
         return PageMemoryPolicy.shouldCapture(
             url: page.state.url, isPrivate: page.profile.isPrivate || browser.isIncognito || browser.isPrivate(tab),
