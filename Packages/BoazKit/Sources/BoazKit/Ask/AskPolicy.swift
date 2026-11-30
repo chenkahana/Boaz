@@ -102,12 +102,18 @@ public struct AskLedger: Sendable {
 
 public enum UntrustedContent {
     /// Wraps untrusted text (page text, tab titles, anything that came from a website) in `<content>…</content>`
-    /// markers, stripping any such markers the text already contains so there is always exactly one pair.
+    /// markers, so there is always exactly one pair.
+    ///
+    /// Neutralizes rather than strips: every `<` and `>` in the text is replaced with a lookalike character, so no
+    /// marker — any case, any spacing, nested inside another one so a single-pass strip would reconstruct it
+    /// (`"<con<content>tent>"` stripping `<content>` once leaves `<content>` again) — can ever survive or be
+    /// rebuilt in the body. The only real `<content>`/`</content>` pair in the output is the one this function
+    /// adds.
     public static func delimited(_ text: String) -> String {
-        let clean = text
-            .replacingOccurrences(of: "<content>", with: "")
-            .replacingOccurrences(of: "</content>", with: "")
-        return "<content>\n\(clean)\n</content>"
+        let neutralized = text
+            .replacingOccurrences(of: "<", with: "‹")
+            .replacingOccurrences(of: ">", with: "›")
+        return "<content>\n\(neutralized)\n</content>"
     }
 }
 

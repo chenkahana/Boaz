@@ -57,11 +57,24 @@ public enum PageMemoryPolicy {
         guard url.user(percentEncoded: false) == nil, url.password(percentEncoded: false) == nil else { return false }
         guard let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return false }
         for excluded in excludedHosts {
-            let excludedLower = excluded.lowercased()
-            guard !excludedLower.isEmpty else { continue }
-            if host == excludedLower || host.hasSuffix("." + excludedLower) { return false }
+            guard let excludedHost = Self.normalizedExcludedHost(excluded) else { continue }
+            if host == excludedHost || host.hasSuffix("." + excludedHost) { return false }
         }
         return true
+    }
+
+    /// Normalizes a "Never remember" entry so it compares equal to `url.host`, however it was typed: with a
+    /// scheme (`https://bank.com/`), a trailing dot (`bank.com.`), a port (`bank.com:443`), or as Unicode (an IDN
+    /// is parsed through `URL`, which gives its punycode/ASCII form, matching what a real page's host resolves to).
+    static func normalizedExcludedHost(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let candidate = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard var host = URL(string: candidate)?.host(percentEncoded: false)?.lowercased(), !host.isEmpty else {
+            return trimmed.lowercased()
+        }
+        if host.hasSuffix(".") { host.removeLast() }
+        return host.isEmpty ? nil : host
     }
 }
 
@@ -101,6 +114,20 @@ extension BoazStore {
         writeInBackground { db in
             try db.execute(sql: "UPDATE pageMemory SET lastVisitedAt = ? WHERE profileID = ? AND url = ?",
                            arguments: [date, profileID, url.absoluteString])
+        }
+    }
+
+    /// Refreshes capture metadata without re-embedding: for a page whose text hasn't changed since the last
+    /// capture, updates `capturedAt` (so the 24 h recapture gate reflects this visit, not just the first one),
+    /// `lastVisitedAt`, `spaceID` (a page moved to another space is retagged) and `title`.
+    public func refreshPageMemory(profileID: String, url: URL, spaceID: String?, title: String,
+                                  at date: Date = .now) async throws {
+        let url = Self.normalizedPageURL(url)
+        try await writer.write { db in
+            try db.execute(sql: """
+                UPDATE pageMemory SET capturedAt = ?, lastVisitedAt = ?, spaceID = ?, title = ?
+                WHERE profileID = ? AND url = ?
+                """, arguments: [date, date, spaceID, title, profileID, url.absoluteString])
         }
     }
 
@@ -144,17 +171,27 @@ extension BoazStore {
         }
     }
 
+    /// Callers should prefer `PageMemoryRetrieval.forget(spaceID:)`, which also drops this space's rows from the
+    /// actor's vector cache; calling this directly leaves that cache stale until the next full invalidation.
     public func forgetPageMemory(spaceID: String) async throws {
         _ = try await writer.write { db in try PageMemory.filter(Column("spaceID") == spaceID).deleteAll(db) }
+        // Truncate the WAL so deleted page text doesn't linger in `boaz.sqlite-wal` past this checkpoint.
+        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
     }
 
-    /// Deletes every row, then VACUUM, so deleted text doesn't linger in free pages.
+    /// Deletes every row, then VACUUM and checkpoints the WAL, so deleted text doesn't linger in free pages or in
+    /// `boaz.sqlite-wal`. Callers should prefer `PageMemoryRetrieval.forgetAll()`, which also clears the actor's
+    /// vector cache; calling this directly leaves that cache stale.
     public func forgetAllPageMemory() async throws {
         _ = try await writer.write { db in try PageMemory.deleteAll(db) }
-        try await writer.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
+        try await writer.writeWithoutTransaction { db in
+            try db.execute(sql: "VACUUM")
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+        }
     }
 
-    /// Retention: drops rows with `lastVisitedAt` < cutoff, rows whose space is gone, and the oldest beyond the cap.
+    /// Retention: drops rows with `lastVisitedAt` < cutoff, rows whose space is gone, rows whose profile was
+    /// deleted, and the oldest beyond the cap.
     @discardableResult
     public func purgePageMemory(before cutoff: Date) async throws -> Int {
         try await writer.write { db in
@@ -162,6 +199,10 @@ extension BoazStore {
             try db.execute(sql: """
                 DELETE FROM pageMemory WHERE spaceID IS NOT NULL
                 AND spaceID NOT IN (SELECT id FROM space WHERE deletedAt IS NULL)
+                """)
+            deleted += db.changesCount
+            try db.execute(sql: """
+                DELETE FROM pageMemory WHERE profileID NOT IN (SELECT id FROM profile WHERE deletedAt IS NULL)
                 """)
             deleted += db.changesCount
             for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageMemory") {
