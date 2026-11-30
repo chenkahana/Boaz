@@ -145,8 +145,10 @@ extension BoazStore {
     public func pageMemoryCapturedAt(profileID: String, url: URL) async throws -> Date? {
         let url = Self.normalizedPageURL(url)
         return try await writer.read { db in
-            try Date.fetchOne(db, sql: "SELECT capturedAt FROM pageMemory WHERE profileID = ? AND url = ?",
-                              arguments: [profileID, url.absoluteString])
+            // A copy of an iPhone's summary doesn't count: this device still reads the page itself.
+            try Date.fetchOne(db, sql: """
+                SELECT capturedAt FROM pageMemory WHERE profileID = ? AND url = ? AND syncedSummaryID IS NULL
+                """, arguments: [profileID, url.absoluteString])
         }
     }
 
@@ -241,11 +243,15 @@ extension BoazStore {
         try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
     }
 
-    /// Deletes every row, then VACUUM and checkpoints the WAL, so deleted text doesn't linger in free pages or in
-    /// `boaz.sqlite-wal`. Callers should prefer `PageMemoryRetrieval.forgetAll()`, which also clears the actor's
-    /// vector cache; calling this directly leaves that cache stale.
+    /// Deletes every row and every synced page summary (so pages read on the iPhone are forgotten everywhere), then
+    /// VACUUM and checkpoints the WAL, so deleted text doesn't linger in free pages or in `boaz.sqlite-wal`. Callers
+    /// should prefer `PageMemoryRetrieval.forgetAll()`, which also clears the actor's vector cache; calling this
+    /// directly leaves that cache stale.
     public func forgetAllPageMemory() async throws {
-        _ = try await writer.write { db in try PageMemory.deleteAll(db) }
+        _ = try await writer.write { db in
+            _ = try PageSummary.deleteAll(db)
+            try PageMemory.deleteAll(db)
+        }
         try await writer.writeWithoutTransaction { db in
             try db.execute(sql: "VACUUM")
             try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
@@ -253,7 +259,8 @@ extension BoazStore {
     }
 
     /// Retention: drops rows with `lastVisitedAt` < cutoff, rows whose space is gone, rows whose profile was
-    /// deleted, and the oldest beyond the cap.
+    /// deleted, and the oldest beyond the cap. A copied iPhone page the cap drops loses its summary too, everywhere,
+    /// so it isn't copied back.
     @discardableResult
     public func purgePageMemory(before cutoff: Date) async throws -> Int {
         try await writer.write { db in
@@ -274,7 +281,11 @@ extension BoazStore {
                 let oldestIDs = try String.fetchAll(db, sql: """
                     SELECT id FROM pageMemory WHERE profileID = ? ORDER BY lastVisitedAt ASC LIMIT ?
                     """, arguments: [profileID, excess])
-                deleted += try PageMemory.filter(oldestIDs.contains(Column("id"))).deleteAll(db)
+                let summaryIDs = try String.fetchAll(db, PageMemory.filter(keys: oldestIDs)
+                    .filter(Column("syncedSummaryID") != nil).select(Column("syncedSummaryID")))
+                try PageSummary.deleteAll(db, keys: summaryIDs)
+                try PageMemory.deleteAll(db, keys: oldestIDs)
+                deleted += oldestIDs.count
             }
             return deleted
         }

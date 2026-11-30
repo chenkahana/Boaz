@@ -1,5 +1,6 @@
 import Accelerate
 import Foundation
+import GRDB
 import NaturalLanguage
 
 /// A sentence embedder for page memory. `nil` when the text's language has no sentence embedding (e.g. Hebrew today).
@@ -149,10 +150,92 @@ public actor PageMemoryRetrieval {
         invalidateAll()
     }
 
+    /// Retention for this device's pages and for the iPhones' summaries (deleted everywhere once past it).
     public func purge(retentionDays: Int, now: Date = .now) async throws {
         let cutoff = now.addingTimeInterval(-Double(retentionDays) * 86_400)
         _ = try await store.purgePageMemory(before: cutoff)
+        _ = try await store.purgePageSummaries(before: cutoff)
         invalidateAll()
+    }
+
+    /// Forgets every page read on an iPhone, everywhere (its summary and this device's copy).
+    public func forgetSyncedSummaries() async throws {
+        forgetCount += 1
+        try await store.forgetPageSummaries(deviceID: nil)
+        invalidateAll()
+    }
+
+    // MARK: Pages read on the iPhone
+
+    /// Copies synced iPhone summaries (`PageSummary`) into page memory, 200 at a time, so search finds them from
+    /// every space. A summary this device wouldn't keep is deleted instead, everywhere: Incognito's or a deleted
+    /// profile's, read before `cutoff` or before `forgottenBefore` (a Forget All that its upload missed), or on a
+    /// Never Remember host. A page this device read itself keeps its own row; only its last visit moves. Returns how
+    /// many rows were written.
+    @discardableResult
+    public func ingestSyncedSummaries(cutoff: Date, excludedHosts: Set<String>, forgottenBefore: Date?) async throws -> Int {
+        let forgets = forgetCount
+        var seen = Set<String>(), written = 0
+        defer { if written > 0 { invalidateAll() } }
+        while true {
+            let batch = try await store.pageSummariesToProject(limit: 200).filter { !seen.contains($0.id) }
+            guard !batch.isEmpty, forgets == forgetCount else { return written }
+            seen.formUnion(batch.map(\.id))
+            let liveProfiles = try await store.writer.read { db in
+                Set(try String.fetchAll(db, sql: "SELECT id FROM profile WHERE deletedAt IS NULL"))
+            }
+            var dropped: [String] = []
+            for summary in batch {
+                guard liveProfiles.contains(summary.profileID), summary.visitedAt >= cutoff,
+                      forgottenBefore.map({ summary.visitedAt >= $0 }) ?? true,
+                      PageMemoryPolicy.shouldCapture(url: summary.url, isPrivate: false, profileID: summary.profileID,
+                                                     memoryEnabled: true, aiFeaturesShown: true,
+                                                     excludedHosts: excludedHosts)
+                else { dropped.append(summary.id); continue }
+                if try await project(summary, unlessForgottenSince: forgets) { written += 1 }
+            }
+            guard forgets == forgetCount else { return written }
+            if !dropped.isEmpty {
+                let ids = dropped
+                _ = try await store.writer.write { db in try PageSummary.deleteAll(db, keys: ids) }
+            }
+        }
+    }
+
+    /// Writes one summary's copy, or only moves the last visit of the page's own row. Re-embeds only new text.
+    private func project(_ summary: PageSummary, unlessForgottenSince forgets: Int) async throws -> Bool {
+        let existing = try await store.pageMemoryRow(profileID: summary.profileID, url: summary.url)
+        let hash = PageMemory.contentHash(summary.summary)
+        let needsEmbedding = existing == nil || (existing?.syncedSummaryID == summary.id && existing?.contentHash != hash)
+        let embedded = needsEmbedding ? embedder.embed(summary.title + "\n" + summary.summary) : nil
+        guard forgets == forgetCount else { return false }
+        let host = (summary.url.host(percentEncoded: false) ?? "").lowercased()
+        let page = PageMemory(
+            id: UUID().uuidString, profileID: summary.profileID, spaceID: nil, url: summary.url,
+            host: host.hasPrefix("www.") ? String(host.dropFirst(4)) : host, title: summary.title,
+            text: summary.summary, contentHash: hash, language: embedded?.language,
+            vector: embedded.map { Self.encode($0.vector) }, summary: summary.summary,
+            capturedAt: summary.modifiedAt, lastVisitedAt: summary.visitedAt,
+            syncedSummaryID: summary.id, sourceDeviceID: summary.deviceID)
+        return try await store.writer.write { db in
+            // Looked up again inside the write: the page may have been captured here meanwhile.
+            guard var row = try PageMemory.filter(Column("profileID") == summary.profileID
+                                                  && Column("url") == summary.url.absoluteString).fetchOne(db) else {
+                try page.insert(db)
+                return true
+            }
+            if row.syncedSummaryID == summary.id, row.contentHash != hash {
+                guard needsEmbedding else { return false } // Changed since it was read; the next pass re-embeds.
+                var copy = page
+                copy.id = row.id
+                try copy.update(db)
+                return true
+            }
+            guard row.lastVisitedAt < summary.visitedAt else { return false }
+            row.lastVisitedAt = summary.visitedAt
+            try row.update(db)
+            return true
+        }
     }
 
     // MARK: Vector cache

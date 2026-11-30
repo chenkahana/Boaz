@@ -54,3 +54,110 @@ public enum PageSummaryPolicy {
     /// How long an iPhone page stays settled and in view before it is summarized.
     public static let dwell: TimeInterval = 8
 }
+
+/// At most `limit` on-device model summaries per `window`; past that, callers use the extractive summary. Page
+/// summaries are on by default, so this keeps the model's energy cost bounded however fast pages are read.
+public struct SummaryRateLimit: Sendable {
+    public let limit: Int
+    public let window: TimeInterval
+    private var starts: [Date] = []
+
+    public init(limit: Int = PageSummaryPolicy.modelSummariesPerWindow,
+                window: TimeInterval = PageSummaryPolicy.modelSummaryWindow) {
+        self.limit = limit; self.window = window
+    }
+
+    /// Whether one more model summary fits now; counts it if so.
+    public mutating func take(at now: Date = .now) -> Bool {
+        starts.removeAll { now.timeIntervalSince($0) >= window }
+        guard starts.count < limit else { return false }
+        starts.append(now)
+        return true
+    }
+}
+
+extension PageSummaryPolicy {
+    public static let modelSummariesPerWindow = 20
+    public static let modelSummaryWindow: TimeInterval = 10 * 60
+}
+
+// MARK: - Store
+
+extension BoazStore {
+    /// Upserts this page's summary (iPhone). Throws for Incognito. Writes nothing for the same summary within
+    /// `rewriteAfter` of the last write, so a page read again doesn't sync again.
+    public func recordPageSummary(profileID: String, deviceID: String, url: URL, title: String, summary: String,
+                                  at date: Date = .now) async throws {
+        guard profileID != PageMemoryPolicy.privateProfileID else { throw PageMemoryError.privateProfile }
+        let value = PageSummary(profileID: profileID, deviceID: deviceID, url: url, title: title, summary: summary,
+                                visitedAt: date, modifiedAt: date)
+        try await writer.write { db in
+            if let existing = try PageSummary.fetchOne(db, key: value.id), existing.summary == value.summary,
+               date.timeIntervalSince(existing.modifiedAt) < PageSummaryPolicy.rewriteAfter { return }
+            try value.save(db)
+        }
+    }
+
+    /// When this page's summary was last written, so a recent one isn't made again.
+    public func pageSummaryWrittenAt(profileID: String, url: URL) async throws -> Date? {
+        let id = PageSummary.identifier(profileID: profileID, url: Self.normalizedPageURL(url))
+        return try await writer.read { db in try PageSummary.fetchOne(db, key: id)?.modifiedAt }
+    }
+
+    /// Retention: deletes summaries read before `cutoff`, those of deleted profiles, and the oldest beyond the cap.
+    /// Ordinary deletes, so they leave iCloud and every device too.
+    @discardableResult
+    public func purgePageSummaries(before cutoff: Date) async throws -> Int {
+        try await writer.write { db in
+            var deleted = try PageSummary.filter(Column("visitedAt") < cutoff).deleteAll(db)
+            try db.execute(sql: """
+                DELETE FROM pageSummary WHERE profileID NOT IN (SELECT id FROM profile WHERE deletedAt IS NULL)
+                """)
+            deleted += db.changesCount
+            for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageSummary") {
+                let excess = try PageSummary.filter(Column("profileID") == profileID).fetchCount(db)
+                    - PageSummaryPolicy.maxPerProfile
+                guard excess > 0 else { continue }
+                let oldest = try String.fetchAll(db, sql: """
+                    SELECT id FROM pageSummary WHERE profileID = ? ORDER BY visitedAt ASC LIMIT ?
+                    """, arguments: [profileID, excess])
+                deleted += try PageSummary.deleteAll(db, keys: oldest)
+            }
+            return deleted
+        }
+    }
+
+    /// Deletes the summaries read on `deviceID` (every summary when nil), everywhere, then checkpoints the WAL.
+    /// On the Mac, prefer `PageMemoryRetrieval.forgetSyncedSummaries()`, which also clears its vector cache.
+    public func forgetPageSummaries(deviceID: String?) async throws {
+        _ = try await writer.write { db in
+            try (deviceID.map { PageSummary.filter(Column("deviceID") == $0) } ?? PageSummary.all()).deleteAll(db)
+        }
+        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
+    }
+
+    public func pageSummaryCount(deviceID: String?) async throws -> Int {
+        try await writer.read { db in
+            try (deviceID.map { PageSummary.filter(Column("deviceID") == $0) } ?? PageSummary.all()).fetchCount(db)
+        }
+    }
+
+    /// Emits after every commit that changes the summaries (synced in, purged, forgotten).
+    public func pageSummaryUpdates() -> AsyncValueObservation<Int> {
+        ValueObservation.tracking { db in try PageSummary.fetchCount(db) }.values(in: writer)
+    }
+
+    /// Summaries the Mac's page memory doesn't reflect yet: no row for the page, a row last visited before the
+    /// summary's visit, or a copy holding an older summary. Newest first.
+    func pageSummariesToProject(limit: Int) async throws -> [PageSummary] {
+        try await writer.read { db in
+            try PageSummary.fetchAll(db, sql: """
+                SELECT ps.* FROM pageSummary ps
+                LEFT JOIN pageMemory pm ON pm.profileID = ps.profileID AND pm.url = ps.url
+                WHERE pm.id IS NULL OR pm.lastVisitedAt < ps.visitedAt
+                   OR (pm.syncedSummaryID = ps.id AND pm.summary IS NOT ps.summary)
+                ORDER BY ps.visitedAt DESC LIMIT ?
+                """, arguments: [limit])
+        }
+    }
+}
