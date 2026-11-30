@@ -39,14 +39,23 @@ public enum AskClearMatch {
     }
 
     /// The one candidate whose title holds the most content words, when it holds at least half of them (all of
-    /// them with `allWords`) and no other candidate holds as many. A question about tabs only looks at open tabs.
+    /// them with `allWords`) and no other candidate holds as many. A question about tabs looks at open tabs first,
+    /// then at pages visited before: a closed tab is still "the tab with the flight to Paris".
     public static func winner(for question: String, among candidates: [Candidate], allWords: Bool = false) -> Int? {
         let wanted = contentWords(question)
         guard !wanted.isEmpty else { return nil }
-        let tabsOnly = words(question).contains { $0 == "tab" || $0 == "tabs" }
+        if words(question).contains(where: { $0 == "tab" || $0 == "tabs" }),
+           let open = winner(wanted, among: candidates, allWords: allWords, where: \.isTab) {
+            return open
+        }
+        return winner(wanted, among: candidates, allWords: allWords) { _ in true }
+    }
+
+    private static func winner(_ wanted: [String], among candidates: [Candidate], allWords: Bool,
+                               where included: (Candidate) -> Bool) -> Int? {
         var best: (index: Int, score: Int)?
         var tied = false
-        for (index, candidate) in candidates.enumerated() where !tabsOnly || candidate.isTab {
+        for (index, candidate) in candidates.enumerated() where included(candidate) {
             let title = Set(words(candidate.title).map(stem))
             let score = wanted.filter(title.contains).count
             guard score > 0 else { continue }

@@ -54,6 +54,12 @@ struct AskAnswersTests {
         #expect(AskClearMatch.winner(for: "which tab is a recipe", among: visited) == 2)
         #expect(AskClearMatch.winner(for: "which page is a recipe", among: visited) == nil)
         #expect(AskClearMatch.winner(for: "which page was about pasta", among: visited) == 0)
+        // A closed tab only history or memory still holds is the tab asked about when no open tab matches.
+        let closed = [AskClearMatch.Candidate(title: "Paris Hotel Deals on Skyscanner", place: .visited),
+                      AskClearMatch.Candidate(title: "Cheap flights from Dallas to Paris on Skyscanner", place: .visited)]
+            + open
+        #expect(AskClearMatch.winner(for: "the tab with the flight to Paris", among: closed, allWords: true) == 1)
+        #expect(AskClearMatch.winner(for: "which tab is a recipe", among: closed) == 3)
     }
 
     @Test func deniesNoAndNone() {
