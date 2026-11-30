@@ -73,6 +73,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac: Find in page counts each step again. Pressing Next or Previous Match shows the new position ("11 of 12")
+  instead of getting stuck on "Searching…". (#204)
 - Mac (DMG): Quit Boaz exits cleanly, even when an alert or confirmation dialog is open or on another desktop.
   Quitting again, or logging out, restarting, or shutting down, closes windows without waiting on open prompts.
 - Mac (DMG): Opening a new Incognito window after closing the previous one now starts a fresh private session
