@@ -1,12 +1,14 @@
 import BoazKit
 import Foundation
 
-/// Remember Pages I Read on the iPhone: a short summary of each page read here (`PageSummary`), synced through the
-/// user's iCloud so Ask on the Mac knows it too. Only the summary is kept; the page's text stays in memory while it
-/// is summarized and is never stored. Never for Incognito tabs (the capture gate, `AppModel.isPrivate` and the store
-/// each refuse them). Works only while Boaz is in front, one page at a time, after the page has been in view for
-/// `PageSummaryPolicy.dwell`, and only when there's a Mac to read it: the library lists one and syncs through iCloud
-/// (never a sync folder, which is plain JSON). While iCloud is signed out, summaries wait here, bounded by the purge.
+/// Remember Pages I Read on the iPhone: a state of each page read here (`PageMemoryState`, its summary and a
+/// fingerprint of its text), whose entry (`PageSummary`) syncs through the user's iCloud so Ask on every device knows
+/// it too; other devices' entries are copied into this iPhone's page memory for its own Ask (`ingest`). Only the
+/// summary is kept; the page's text stays in memory while it is fingerprinted and summarized and is never stored.
+/// Content already kept only moves its state's last visit, with no model call. Never for Incognito tabs (the capture
+/// gate, `AppModel.isPrivate` and the store each refuse them). Works only while Boaz is in front, one page at a time,
+/// after the page has been in view for `PageMemoryStatePolicy.activeThreshold`. Entries never travel by a sync
+/// folder (plain JSON); while iCloud is signed out, they wait here, bounded by the purge.
 final class PhonePageMemoryCapture {
     /// Posted after summaries are written or forgotten, so Settings' count follows while it stays open.
     static let didChange = Notification.Name("BoazPhonePageMemoryDidChange")
@@ -27,8 +29,41 @@ final class PhonePageMemoryCapture {
     private var isInForeground = true
     /// Bumped by Forget, so a summary already being made isn't stored afterwards.
     private var generation = 0
+    /// This iPhone's page memory, for capture and Ask; nil until the library opens (`start`).
+    private(set) var retrieval: PageMemoryRetrieval?
+    private var summaryWatch: Task<Void, Never>?
 
     func attach(_ model: AppModel) { self.model = model }
+
+    /// Opens the memory over the library's store, drops what retention no longer keeps, and copies in other
+    /// devices' entries 2 s after the synced ones last changed.
+    func start() {
+        guard retrieval == nil, let model, let store = model.store else { return }
+        retrieval = PageMemoryRetrieval(store: store, deviceID: model.deviceID)
+        purge()
+        summaryWatch = Task { [weak self] in
+            var debounce: Task<Void, Never>?
+            do {
+                for try await _ in store.pageSummaryUpdates() {
+                    debounce?.cancel()
+                    debounce = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        await self?.ingest()
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    /// Copies other devices' entries of the last `PageSummaryPolicy.retentionDays` into page memory, while memory
+    /// is on; the rest wait in the table until it's turned back on (or expire).
+    func ingest() async {
+        guard Self.memoryEnabled, Self.aiFeaturesShown, let retrieval else { return }
+        let cutoff = Date.now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400)
+        let written = try? await retrieval.ingestSyncedSummaries(cutoff: cutoff, excludedHosts: [], forgottenBefore: nil)
+        if (written ?? 0) > 0 { Self.postChange() }
+    }
 
     static var memoryEnabled: Bool {
         UserDefaults.standard.object(forKey: PageMemoryPolicy.enabledKey) as? Bool ?? PageMemoryPolicy.defaultEnabled
@@ -64,12 +99,12 @@ final class PhonePageMemoryCapture {
         tabIDs.forEach(queue)
     }
 
-    /// Deletes summaries past `PageSummaryPolicy.retentionDays` (everywhere), even while this is off.
+    /// Deletes states, copies and entries past `PageSummaryPolicy.retentionDays` (entries everywhere), even while
+    /// this is off.
     func purge() {
-        guard let store = model?.store else { return }
+        guard let retrieval else { return }
         Task {
-            _ = try? await store.purgePageSummaries(
-                before: .now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400))
+            try? await retrieval.purge(retentionDays: PageSummaryPolicy.retentionDays)
             Self.postChange()
         }
     }
@@ -79,13 +114,13 @@ final class PhonePageMemoryCapture {
         return (try? await store.pageSummaryCount(deviceID: model.deviceID)) ?? 0
     }
 
-    /// Forgets every page read on this iPhone, here, in iCloud and on the Mac.
+    /// Forgets every page read on this iPhone: its states here, and its entries here, in iCloud and on the Mac.
     func forget() async {
-        guard let model, let store = model.store else { return }
+        guard let retrieval else { return }
         generation += 1
         pending.removeAll()
         documents.removeAll()
-        try? await store.forgetPageSummaries(deviceID: model.deviceID)
+        try? await retrieval.forgetPagesReadHere()
         Self.postChange()
     }
 
@@ -100,9 +135,7 @@ final class PhonePageMemoryCapture {
     }
 
     private func canCapture(tab: SidebarItem, url: URL) -> Bool {
-        guard let model, AIFeatures.status != .unsupportedDevice,
-              let sync = model.sync, sync.folderURL == nil,
-              model.sidebar.devices.contains(where: { $0.platform == .macOS }) else { return false }
+        guard let model, AIFeatures.status != .unsupportedDevice else { return false }
         return PageMemoryPolicy.shouldCapture(url: url, isPrivate: model.isPrivate(tab), profileID: tab.profileID,
                                               memoryEnabled: Self.memoryEnabled, aiFeaturesShown: Self.aiFeaturesShown,
                                               excludedHosts: [])
@@ -120,7 +153,7 @@ final class PhonePageMemoryCapture {
 
     private func drain() async {
         while !Task.isCancelled, let next = pending.first {
-            let wait = next.settledAt.addingTimeInterval(PageSummaryPolicy.dwell).timeIntervalSinceNow
+            let wait = next.settledAt.addingTimeInterval(PageMemoryStatePolicy.activeThreshold).timeIntervalSinceNow
             if wait > 0 {
                 // The head may change meanwhile (a newer document for its tab), so look again after waking.
                 try? await Task.sleep(for: .seconds(wait))
@@ -132,7 +165,7 @@ final class PhonePageMemoryCapture {
     }
 
     private func capture(_ item: Pending) async {
-        guard let model, let store = model.store, let (tab, page) = model.summaryCandidate(item.tabID),
+        guard let model, let retrieval, let (tab, page) = model.summaryCandidate(item.tabID),
               let url = page.url, Self.document(url) == item.document else { return }
         // Still loading: give it another dwell.
         if page.isLoading {
@@ -145,15 +178,21 @@ final class PhonePageMemoryCapture {
             return
         }
         let generation = generation
-        if let written = try? await store.pageSummaryWrittenAt(profileID: tab.profileID, url: url),
-           Date.now.timeIntervalSince(written) < PageSummaryPolicy.rewriteAfter { return }
+        let forgetCount = await retrieval.forgetCount
         guard let text = await PageText.extract(from: page), isCurrent(generation, tab: tab, url: url) else { return }
+        let excerpt = String(text.text.prefix(PageMemoryPolicy.maxExcerpt))
+        guard !excerpt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let fingerprint = PageMemoryStateFingerprint(text: excerpt)
+        let now = Date.now
+        // Content already kept: only its state's last visit moves (and its entry's, at most once a day).
+        if (try? await retrieval.touchState(profileID: tab.profileID, url: url, fingerprint: fingerprint, at: now))
+            == true { return }
         let title = text.title.isEmpty ? page.title : text.title
-        let summary = await PageSummaryModel.summary(title: title,
-                                                     excerpt: String(text.text.prefix(PageMemoryPolicy.maxExcerpt)))
+        let summary = await PageSummaryModel.summary(title: title, excerpt: excerpt)
         guard isCurrent(generation, tab: tab, url: url) else { return }
-        try? await store.recordPageSummary(profileID: tab.profileID, deviceID: model.deviceID, url: url,
-                                           title: title, summary: summary)
+        try? await retrieval.rememberState(profileID: tab.profileID, spaceID: tab.spaceID, url: url, title: title,
+                                           host: text.host, summary: summary, fingerprint: fingerprint,
+                                           capturedAt: now, unlessForgottenSince: forgetCount)
         Self.postChange()
     }
 

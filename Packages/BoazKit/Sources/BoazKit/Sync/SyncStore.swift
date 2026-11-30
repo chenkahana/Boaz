@@ -207,16 +207,17 @@ extension BoazStore {
                 parents.formUnion(outcome.parents)
                 profiles.formUnion(outcome.profiles)
             }
+            let now = Date.now
             for recordID in deleted {
                 guard let (type, id) = SyncMapping.parse(recordID) else { continue }
                 let key: [String: any DatabaseValueConvertible] = ["recordType": type.rawValue, "recordID": id]
+                if type == .pageSummary { try Self.forgetPageForgottenElsewhere(entryID: id, in: db, now: now) }
                 try db.execute(sql: "DELETE FROM \(type.tableName) WHERE id = ?", arguments: [id])
                 _ = try SyncRecordMeta.deleteOne(db, key: key)
                 _ = try SyncPendingChange.deleteOne(db, key: key)
             }
             try db.execute(sql: "DELETE FROM syncSuppress")
 
-            let now = Date.now
             try Self.breakParentLoops(from: parents, at: now, in: db)
             for parent in parents { _ = try Self.rebalanceChildren(of: parent, force: false, at: now, in: db) }
             for profile in profiles { _ = try Self.rebalanceSpaces(of: profile, force: false, at: now, in: db) }

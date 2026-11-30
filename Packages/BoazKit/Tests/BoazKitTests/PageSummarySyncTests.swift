@@ -10,9 +10,24 @@ struct PageSummarySyncTests {
     private let pageURL = URL(string: "https://example.com/article?id=7")!
 
     private func summary(profileID: String = "p1", url: URL? = nil, title: String = "An Article",
-                         text: String = "Two plain sentences. About the article.", visitedAt: Date? = nil) -> PageSummary {
-        PageSummary(profileID: profileID, deviceID: "phone", url: url ?? pageURL, title: title, summary: text,
-                    visitedAt: visitedAt ?? t0, modifiedAt: visitedAt ?? t0)
+                         text: String = "Two plain sentences. About the article.", visitedAt: Date? = nil,
+                         deviceID: String = "phone") -> PageSummary {
+        PageSummary(profileID: profileID, deviceID: deviceID, url: url ?? pageURL, title: title, summary: text,
+                    visitedAt: visitedAt ?? t0, modifiedAt: visitedAt ?? t0, capturedAt: visitedAt ?? t0,
+                    contentHash: PageMemoryStateFingerprint(text: text).textHash)
+    }
+
+    /// A page state as a device keeps one, captured at `at`.
+    private func pageState(_ text: String = "Flights to Paris from £445.", url: URL? = nil, profileID: String = "p1",
+                           spaceID: String? = "s1", at date: Date? = nil) -> PageMemoryState {
+        PageMemoryState(profileID: profileID, spaceID: spaceID, url: url ?? pageURL, host: "example.com",
+                        title: "An Article", summary: "Summary of: \(text)",
+                        fingerprint: PageMemoryStateFingerprint(text: text), language: nil, vector: nil,
+                        capturedAt: date ?? t0)
+    }
+
+    private func entries(_ store: BoazStore) throws -> [PageSummary] {
+        try store.writer.read { db in try PageSummary.order(Column("visitedAt")).fetchAll(db) }
     }
 
     private func store() throws -> BoazStore {
@@ -166,24 +181,23 @@ struct PageSummarySyncTests {
     }
     // MARK: T9
 
-    @Test func recordingRefusesIncognitoAndSkipsARecentSameSummary() async throws {
+    @Test func syncingRefusesIncognitoAndSkipsARecentSameEntry() async throws {
         let store = try store()
         await #expect(throws: PageMemoryError.privateProfile) {
-            try await store.recordPageSummary(profileID: PageMemoryPolicy.privateProfileID, deviceID: "phone",
-                                              url: pageURL, title: "T", summary: "S", at: t0)
+            try await store.syncPageSummary(of: pageState(profileID: PageMemoryPolicy.privateProfileID),
+                                            deviceID: "phone", now: t0)
         }
-        try await store.recordPageSummary(profileID: "p1", deviceID: "phone", url: pageURL, title: "T",
-                                          summary: "S", at: t0)
+        var state = pageState()
+        try await store.syncPageSummary(of: state, deviceID: "phone", now: t0)
         try store.resetSyncState(reuploadAll: false)
-        try await store.recordPageSummary(profileID: "p1", deviceID: "phone", url: pageURL, title: "T",
-                                          summary: "S", at: t0.addingTimeInterval(3600))
+        state.lastSeenAt = t0.addingTimeInterval(3600)
+        #expect(try await !store.syncPageSummary(of: state, deviceID: "phone", now: state.lastSeenAt))
         #expect(try store.pendingSyncChanges().isEmpty)
-        #expect(try await store.pageSummaryWrittenAt(profileID: "p1", url: pageURL) == t0)
-        // A day later the same summary is written again (its visit moves on).
-        try await store.recordPageSummary(profileID: "p1", deviceID: "phone", url: pageURL, title: "T",
-                                          summary: "S", at: t0.addingTimeInterval(25 * 3600))
+        // A day later the same content's entry is written again (its visit moves on).
+        state.lastSeenAt = t0.addingTimeInterval(25 * 3600)
+        #expect(try await store.syncPageSummary(of: state, deviceID: "phone", now: state.lastSeenAt))
         #expect(try store.pendingSyncChanges().count == 1)
-        #expect(try await store.pageSummaryCount(deviceID: "phone") == 1)
+        #expect(try entries(store).map(\.visitedAt) == [state.lastSeenAt])
     }
 
     // MARK: T10
@@ -200,7 +214,7 @@ struct PageSummarySyncTests {
             rows.append(summary(url: URL(string: "https://example.com/\(i)")!, visitedAt: t0.addingTimeInterval(Double(i))))
         }
         try insertUnderSuppress(store, rows)
-        let deleted = try await store.purgePageSummaries(before: t0.addingTimeInterval(-90 * 86_400))
+        let deleted = try await store.purgePageSummaries(now: t0)
         #expect(deleted == 3)
         // The cap's survivors, plus the summary whose profile hasn't arrived yet.
         #expect(try await store.pageSummaryCount(deviceID: nil) == PageSummaryPolicy.maxPerProfile + 1)
@@ -272,7 +286,7 @@ struct PageSummarySyncTests {
 
     // MARK: T14
 
-    @Test func summariesTheMacWontKeepAreDeletedNotCopied() async throws {
+    @Test func summariesTheMacWontKeepAreDeletedNotCopiedAndExpiredOnesWait() async throws {
         let store = try store()
         let excluded = summary(url: URL(string: "https://www.bank.com/statement")!)
         let expired = summary(url: URL(string: "https://example.com/expired")!, visitedAt: t0.addingTimeInterval(-40 * 86_400))
@@ -283,8 +297,9 @@ struct PageSummarySyncTests {
         try await retrieval.ingestSyncedSummaries(cutoff: t0.addingTimeInterval(-30 * 86_400), excludedHosts: ["bank.com"],
                                                   forgottenBefore: t0.addingTimeInterval(-1))
         #expect(try await store.pageMemoryCount() == 1)
-        #expect(try await store.pageSummaryCount(deviceID: nil) == 1)
-        #expect(Set(try store.pendingSyncChanges()) == Set([excluded, expired, forgotten].map {
+        // Past this Mac's 30 days but not the 90 every device keeps: skipped, not deleted.
+        #expect(try entries(store).map(\.id) == [expired.id, kept.id])
+        #expect(Set(try store.pendingSyncChanges()) == Set([excluded, forgotten].map {
             SyncPendingChange(.pageSummary, $0.id, isDeletion: true)
         }))
     }
@@ -335,7 +350,7 @@ struct PageSummarySyncTests {
         try await store.applyServerChanges(modified: [SyncMapping.record(for: early)])
         let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder())
         #expect(try await retrieval.ingestSyncedSummaries(cutoff: .distantPast, excludedHosts: [], forgottenBefore: nil) == 0)
-        _ = try await store.purgePageSummaries(before: .distantPast)
+        _ = try await store.purgePageSummaries(now: t0)
         #expect(try await store.pageSummaryCount(deviceID: nil) == 1)
         #expect(try store.pendingSyncChanges().isEmpty)
 
@@ -388,6 +403,242 @@ struct PageSummarySyncTests {
         #expect(try await store.pageSummaryCount(deviceID: nil) == 1)
         #expect(try await store.pageMemory(ids: ["bank"]).isEmpty)
         #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, bank.id, isDeletion: true)])
+    }
+
+    // MARK: PLAN-23: one database, both ways
+
+    @Test func aMacEntryRoundTripsUnderItsFingerprint() async throws {
+        let store = try store()
+        let state = pageState()
+        try await store.syncPageSummary(of: state, deviceID: "mac", now: t0)
+        let entry = try #require(try entries(store).first)
+        #expect(entry.deviceID == "mac" && entry.summary == state.summary && entry.visitedAt == state.lastSeenAt)
+        #expect(entry.id == PageSummary.identifier(profileID: "p1", url: pageURL, captureDay: "2023-11-14",
+                                                   contentHash: state.contentHash))
+        let record = SyncMapping.record(for: entry)
+        #expect(Set(record.allKeys()) == ["url", "title", "summary", "visitedAt", "modifiedAt", "profileID", "deviceID"])
+        #expect(try SyncMapping.value(PageSummary.self, from: record) == entry)
+        // Same content, same day: one id, whichever state or device. Changed content, or another day: a new one.
+        let sameLater = pageState(at: t0.addingTimeInterval(3600))
+        #expect(PageSummary(of: sameLater, deviceID: "phone", modifiedAt: t0).id == entry.id)
+        #expect(PageSummary(of: pageState("Flights to Paris from £399.", at: t0), deviceID: "mac",
+                            modifiedAt: t0).id != entry.id)
+        #expect(PageSummary(of: pageState(at: t0.addingTimeInterval(86_400)), deviceID: "mac",
+                            modifiedAt: t0).id != entry.id)
+    }
+
+    @Test func aNewerStateReplacesThatDaysEntryAtMostOnceAnHour() async throws {
+        let store = try store()
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(), deviceID: "mac")
+        let first = PageMemoryStateFingerprint(text: "Flights to Paris from £445.")
+        let second = PageMemoryStateFingerprint(text: "Flights to Paris from £399.")
+        try await retrieval.rememberState(profileID: "p1", spaceID: "s1", url: pageURL, title: "Flights",
+                                          host: "example.com", summary: "From £445.", fingerprint: first,
+                                          capturedAt: t0)
+        let firstID = try #require(try entries(store).first?.id)
+        // 20 minutes later the price changed: a new state, but that day's entry stays for now.
+        try await retrieval.rememberState(profileID: "p1", spaceID: "s1", url: pageURL, title: "Flights",
+                                          host: "example.com", summary: "From £399.", fingerprint: second,
+                                          capturedAt: t0.addingTimeInterval(20 * 60))
+        #expect(try entries(store).map(\.id) == [firstID])
+        // The held-back state is written at the page's next touch past the hour.
+        try store.resetSyncState(reuploadAll: false)
+        #expect(try await retrieval.touchState(profileID: "p1", url: pageURL, fingerprint: second,
+                                               at: t0.addingTimeInterval(65 * 60)))
+        let replaced = try entries(store)
+        #expect(replaced.count == 1 && replaced[0].id != firstID && replaced[0].summary == "From £399.")
+        #expect(Set(try store.pendingSyncChanges()) == [SyncPendingChange(.pageSummary, firstID, isDeletion: true),
+                                                         SyncPendingChange(.pageSummary, replaced[0].id)])
+        // The next day the same page changes again: a new entry beside the earlier day's.
+        try await retrieval.rememberState(profileID: "p1", spaceID: "s1", url: pageURL, title: "Flights",
+                                          host: "example.com", summary: "From £420.",
+                                          fingerprint: PageMemoryStateFingerprint(text: "Flights to Paris from £420."),
+                                          capturedAt: t0.addingTimeInterval(86_400))
+        #expect(try entries(store).count == 2)
+    }
+
+    @Test func unchangedContentMovesItsEntryAtMostOnceADay() async throws {
+        let store = try store()
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(), deviceID: "phone")
+        let fingerprint = PageMemoryStateFingerprint(text: "Check-in at the Milan hotel is at 3 PM.")
+        try await retrieval.rememberState(profileID: "p1", spaceID: nil, url: pageURL, title: "Hotel",
+                                          host: "example.com", summary: "Check-in at 3 PM.",
+                                          fingerprint: fingerprint, capturedAt: t0)
+        try store.resetSyncState(reuploadAll: false)
+        #expect(try await retrieval.touchState(profileID: "p1", url: pageURL, fingerprint: fingerprint,
+                                               at: t0.addingTimeInterval(3 * 3600)))
+        #expect(try store.pendingSyncChanges().isEmpty)
+        let nextDay = t0.addingTimeInterval(25 * 3600)
+        #expect(try await retrieval.touchState(profileID: "p1", url: pageURL, fingerprint: fingerprint, at: nextDay))
+        #expect(try entries(store).map(\.visitedAt) == [nextDay])
+        #expect(try store.pendingSyncChanges().count == 1)
+    }
+
+    @Test func otherDevicesEntriesNeverBounce() async throws {
+        // This is the iPhone; the entry is the Mac's.
+        let store = try store()
+        store.setLocalDeviceID("phone")
+        let macState = pageState(spaceID: nil)
+        let macEntry = PageSummary(of: macState, deviceID: "mac", modifiedAt: t0)
+        #expect(SyncMapping.record(for: macEntry).recordID.recordName == "PageSummary:\(macEntry.id)")
+        try await store.applyServerChanges(modified: [SyncMapping.record(for: macEntry)])
+        #expect(try store.pendingSyncChanges().isEmpty)
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(), deviceID: "phone")
+        #expect(try await retrieval.ingestSyncedSummaries(cutoff: .distantPast, excludedHosts: [], forgottenBefore: nil) == 1)
+        #expect(try await store.pageMemoryRow(profileID: "p1", url: pageURL)?.sourceDeviceID == "mac")
+        // The iPhone reading the same content that day doesn't rewrite the Mac's entry, and its own are never copied.
+        try await retrieval.rememberState(profileID: "p1", spaceID: nil, url: pageURL, title: macState.title,
+                                          host: "example.com", summary: macState.summary,
+                                          fingerprint: PageMemoryStateFingerprint(of: macState),
+                                          capturedAt: t0.addingTimeInterval(3600))
+        #expect(try await retrieval.ingestSyncedSummaries(cutoff: .distantPast, excludedHosts: [], forgottenBefore: nil) == 0)
+        #expect(try entries(store).map(\.deviceID) == ["mac"])
+        #expect(try store.pendingSyncChanges().isEmpty)
+    }
+
+    @Test func entriesExpireAtNinetyDaysWhateverThePicker() async throws {
+        let store = try store()
+        let old = summary(url: URL(string: "https://example.com/old")!, visitedAt: t0.addingTimeInterval(-91 * 86_400))
+        let month = summary(url: URL(string: "https://example.com/month")!, visitedAt: t0.addingTimeInterval(-40 * 86_400))
+        try insertUnderSuppress(store, [old, month])
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(), deviceID: "mac")
+        // A Mac keeping a year still deletes the 91-day-old entry everywhere.
+        try await retrieval.purge(retentionDays: 365, now: t0)
+        #expect(try entries(store).map(\.id) == [month.id])
+        // A Mac keeping 30 days skips the 40-day-old one: not copied, not deleted, not picked again.
+        let cutoff = t0.addingTimeInterval(-30 * 86_400)
+        #expect(try await retrieval.ingestSyncedSummaries(cutoff: cutoff, excludedHosts: [], forgottenBefore: nil) == 0)
+        #expect(try await store.pageSummariesToProject(excludingDeviceID: "mac", cutoff: cutoff, limit: 200).isEmpty)
+        #expect(try entries(store).map(\.id) == [month.id])
+        #expect(try await store.pageMemoryCount() == 0)
+        #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, old.id, isDeletion: true)])
+    }
+
+    @Test func aServerDeletionOfAnOwnEntryForgetsThePageHere() async throws {
+        let store = try store()
+        store.setLocalDeviceID("mac")
+        let now = Date.now
+        let forgotten = pageState(at: now.addingTimeInterval(-3600))
+        let expiring = pageState(url: URL(string: "https://example.com/expiring")!,
+                                 at: now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400 + 3600))
+        let kept = pageState(url: URL(string: "https://example.com/kept")!, at: now.addingTimeInterval(-3600))
+        for state in [forgotten, expiring, kept] {
+            try await store.appendPageState(state)
+            try await store.syncPageSummary(of: state, deviceID: "mac", now: state.capturedAt)
+        }
+        try insertUnderSuppress(store, [memory("own", lastVisitedAt: now), memory("ownKept", url: kept.url)])
+        try store.resetSyncState(reuploadAll: false)
+        let deleted = [forgotten, expiring].map { PageSummary(of: $0, deviceID: "mac", modifiedAt: now).id }
+        try await store.applyServerChanges(modified: [], deleted: deleted.map { SyncMapping.recordID(.pageSummary, $0) })
+        #expect(try await store.pageStates(profileID: "p1", url: forgotten.url).isEmpty)
+        #expect(try await store.pageMemory(ids: ["own", "ownKept"]).map(\.id) == ["ownKept"])
+        // Deleted at expiry age (by another device's clock), not forgotten: its states stay.
+        #expect(try await store.pageStates(profileID: "p1", url: expiring.url).count == 1)
+        #expect(try await store.pageStates(profileID: "p1", url: kept.url).count == 1)
+        #expect(try entries(store).count == 1)
+        #expect(try store.pendingSyncChanges().isEmpty)
+    }
+
+    @Test func localForgetsAndAccountSwitchesForgetNoStates() async throws {
+        let store = try store()
+        store.setLocalDeviceID("mac")
+        let state = pageState(at: .now)
+        try await store.appendPageState(state)
+        try await store.syncPageSummary(of: state, deviceID: "mac", now: .now)
+        try await store.forgetPageSummaries(deviceID: "mac")
+        try await store.syncPageSummary(of: state, deviceID: "mac", now: .now)
+        _ = try await store.purgePageSummaries(now: .now.addingTimeInterval(100 * 86_400))
+        #expect(try entries(store).isEmpty)
+        try await store.syncPageSummary(of: state, deviceID: "mac", now: .now)
+        try store.deleteSyncedLibrary()
+        #expect(try await store.pageStateCount() == 1)
+        #expect(try await store.localDeviceID() == "mac")
+    }
+
+    @Test func forgettingOtherDevicesPagesOrASpaceDeletesTheRightEntries() async throws {
+        let store = try store()
+        store.setLocalDeviceID("mac")
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(), deviceID: "mac")
+        let phone = summary(url: URL(string: "https://example.com/phone")!)
+        try insertUnderSuppress(store, [phone])
+        let home = pageState(spaceID: "home")
+        let work = pageState(url: URL(string: "https://example.com/work")!, spaceID: "work")
+        for state in [home, work] {
+            try await store.appendPageState(state)
+            try await store.syncPageSummary(of: state, deviceID: "mac", now: t0)
+        }
+        try store.resetSyncState(reuploadAll: false)
+        try await retrieval.forget(spaceID: "home")
+        let homeEntry = PageSummary(of: home, deviceID: "mac", modifiedAt: t0).id
+        #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, homeEntry, isDeletion: true)])
+        try store.resetSyncState(reuploadAll: false)
+        try await retrieval.forgetSyncedSummaries()
+        #expect(try entries(store).map(\.deviceID) == ["mac"])
+        #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, phone.id, isDeletion: true)])
+        // Forget on the iPhone: the device's own states and entries, never another device's.
+        let other = summary(url: URL(string: "https://example.com/other")!, deviceID: "other")
+        try insertUnderSuppress(store, [other])
+        try await retrieval.forgetPagesReadHere()
+        #expect(try entries(store).map(\.id) == [other.id])
+        #expect(try await store.pageStateCount() == 0)
+    }
+
+    @Test func searchCrossesProfilesButNeverIncognito() async throws {
+        let store = try store()
+        try store.save([Profile(id: "p2", name: "Work", isDefault: false, modifiedAt: t0)])
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder())
+        try await retrieval.remember(profileID: "p1", spaceID: "s1", url: pageURL, title: "Hotel Principe Milan",
+                                     host: "example.com", text: "Check-in at the Milan hotel is at 3 PM.", at: t0)
+        try await retrieval.rememberState(profileID: "p1", spaceID: "s1", url: pageURL, title: "Hotel Principe Milan",
+                                          host: "example.com", summary: "Check-in at the Milan hotel is at 3 PM.",
+                                          fingerprint: PageMemoryStateFingerprint(text: "milan"), capturedAt: t0)
+        try await store.writer.write { db in
+            try db.execute(sql: """
+                INSERT INTO pageMemory (id, profileID, url, host, title, text, contentHash, capturedAt, lastVisitedAt)
+                VALUES ('secret', 'incognito', 'https://example.com/secret', 'example.com', 'Milan hotel secret',
+                        'Milan hotel check-in', 'h', ?, ?)
+                """, arguments: [t0, t0])
+        }
+        // Asked from Work (Personal's page), and from every profile at once.
+        #expect(try await retrieval.search("milan hotel check-in", profileID: "p2", preferSpaceID: nil, now: t0).isEmpty)
+        let hits = try await retrieval.search("milan hotel check-in", profileID: nil, preferSpaceID: nil, now: t0)
+        #expect(hits.map(\.page.profileID) == ["p1"])
+        #expect(try await retrieval.searchStates("milan hotel", profileID: nil, now: t0).map(\.state.profileID) == ["p1"])
+        #expect(try await retrieval.passage(of: pageURL, profileID: nil, query: "check-in") != nil)
+        store.recordVisit(profileID: "p1", url: pageURL, title: "Hotel Principe Milan", at: t0)
+        await store.waitForQueuedWrites()
+        try await store.writer.write { db in
+            try db.execute(sql: """
+                INSERT INTO historyVisit (id, profileID, url, title, visitedAt)
+                VALUES ('secret', 'incognito', 'https://example.com/secret', 'Milan hotel secret', ?)
+                """, arguments: [t0])
+        }
+        #expect(try await store.historyCandidates(profileID: nil, terms: ["milan"]).map(\.profileID) == ["p1"])
+        #expect(try await store.recentHistory(profileID: nil).count == 1)
+        #expect(try await store.historyCandidates(profileID: "p2", terms: ["milan"]).isEmpty)
+    }
+
+    @Test func entryNamesMustBeSHA256Hex() throws {
+        let hex = String(repeating: "0123456789abcdef", count: 4)
+        #expect(PageSummary.isWellFormedID(hex))
+        for bad in [hex.uppercased(), String(hex.dropLast()), hex + "0", "not-the-hash",
+                    String(hex.dropLast()) + "g"] {
+            #expect(!PageSummary.isWellFormedID(bad))
+        }
+        // A name this device can't recompute (another device's fingerprint) is accepted as it is.
+        let sent = SyncMapping.record(for: summary())
+        let received = CKRecord(recordType: "PageSummary", recordID: SyncMapping.recordID(.pageSummary, hex))
+        for key in sent.allKeys() { received[key] = sent[key] }
+        for key in sent.encryptedValues.allKeys() { received.encryptedValues[key] = sent.encryptedValues[key] }
+        #expect(try PageSummary(cloudRecord: received).id == hex)
+    }
+
+    @Test func summariesAreClippedAtASentence() {
+        let sentence = "A sentence of about forty characters. "
+        let long = String(repeating: sentence, count: 20)
+        let clipped = PageSummary.clipped(long)
+        #expect(clipped.count <= PageSummaryPolicy.maxSummary && clipped.hasSuffix("."))
+        #expect(PageSummary.clipped(String(repeating: "word ", count: 200)).count <= PageSummaryPolicy.maxSummary)
     }
 
     // MARK: Energy

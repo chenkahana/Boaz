@@ -45,7 +45,7 @@ public struct PageStateHit: Sendable, Hashable {
 public actor PageMemoryRetrieval {
     private let store: BoazStore
     private let embedder: any SentenceEmbedder
-    /// Per (profileID, language), invalidated by `remember`, `forget*` and `purge`.
+    /// Per (profileID or every profile, language), invalidated by `remember`, `forget*` and `purge`.
     private var vectorCache: [String: [(id: String, vector: [Float])]] = [:]
     /// Bumped on every invalidation; guards against a read that awaited the store caching a stale snapshot
     /// (actor reentrancy — see the vector-cache section below).
@@ -53,10 +53,14 @@ public actor PageMemoryRetrieval {
     /// Bumped by each `forget*`, before it deletes. A `remember` told the count its caller read first writes nothing
     /// once a forget started since, even one that ran while `remember` awaited the store (actor reentrancy).
     public private(set) var forgetCount = 0
+    /// This device's `Device.id`: its states become its synced entries (`BoazStore.syncPageSummary`), and its own
+    /// entries are never copied in. Nil syncs nothing (tests).
+    public nonisolated let deviceID: String?
 
-    public init(store: BoazStore, embedder: any SentenceEmbedder = NLSentenceEmbedder()) {
+    public init(store: BoazStore, embedder: any SentenceEmbedder = NLSentenceEmbedder(), deviceID: String? = nil) {
         self.store = store
         self.embedder = embedder
+        self.deviceID = deviceID
     }
 
     /// Hash → skip re-embedding if the text is unchanged; embed title + lead(1_000) otherwise. Returns whether the
@@ -92,7 +96,8 @@ public actor PageMemoryRetrieval {
         return .stored(contentHash: hash)
     }
 
-    public func search(_ query: String, profileID: String, preferSpaceID: String?,
+    /// `profileID` nil searches every profile but Incognito.
+    public func search(_ query: String, profileID: String?, preferSpaceID: String?,
                        limit: Int = 5, now: Date = .now) async throws -> [PageMemoryHit] {
         let terms = Self.terms(from: query)
         guard !terms.isEmpty else { return [] }
@@ -145,8 +150,9 @@ public actor PageMemoryRetrieval {
 
     /// The passage of the remembered page at `url` richest in `query`'s words, as a search hit's snippet: a
     /// follow-up about a page an earlier answer named ("what are its ingredients?") reads it even when the search
-    /// ranks other pages first. Nil when the page isn't remembered or the query has no words.
-    public func passage(of url: URL, profileID: String, query: String) async throws -> String? {
+    /// ranks other pages first. Nil when the page isn't remembered or the query has no words. `profileID` nil reads
+    /// the page in any profile but Incognito.
+    public func passage(of url: URL, profileID: String?, query: String) async throws -> String? {
         let terms = Self.terms(from: query)
         guard !terms.isEmpty, let page = try await store.pageMemoryRow(profileID: profileID, url: url) else { return nil }
         return Self.snippet(for: page, terms: terms)
@@ -156,9 +162,12 @@ public actor PageMemoryRetrieval {
 
     /// The page shows what its latest state showed (`PageMemoryStateFingerprint.isSameState`): that state's
     /// `lastSeenAt` moves to `date` and this returns true, so nothing is summarized. False when it's new content.
+    /// With a `deviceID`, the state's synced entry follows (`BoazStore.syncPageSummary`).
     public func touchState(profileID: String, url: URL, fingerprint: PageMemoryStateFingerprint,
                            at date: Date = .now) async throws -> Bool {
-        try await store.touchPageState(profileID: profileID, url: url, fingerprint: fingerprint, at: date)
+        let touched = try await store.touchPageState(profileID: profileID, url: url, fingerprint: fingerprint, at: date)
+        if touched { try await syncLatestState(profileID: profileID, url: url, at: date) }
+        return touched
     }
 
     /// Appends a state of the page (its summary, never its text), embedding title + summary. Writes nothing once a
@@ -173,12 +182,21 @@ public actor PageMemoryRetrieval {
         let state = PageMemoryState(profileID: profileID, spaceID: spaceID, url: url, host: host, title: title,
                                     summary: summary, fingerprint: fingerprint, language: embedded?.language,
                                     vector: embedded.map { Self.encode($0.vector) }, capturedAt: capturedAt)
-        return try await store.appendPageState(state)
+        let added = try await store.appendPageState(state)
+        try await syncLatestState(profileID: profileID, url: url, at: capturedAt)
+        return added
+    }
+
+    /// Writes this device's entry for the page's latest state (added or just touched), when it syncs at all.
+    private func syncLatestState(profileID: String, url: URL, at date: Date) async throws {
+        guard let deviceID, let latest = try await store.latestPageState(profileID: profileID, url: url) else { return }
+        try await store.syncPageSummary(of: latest, deviceID: deviceID, now: date)
     }
 
     /// States matching `query`, scored as `search` scores pages (title 3, address 2, summary 1; cosine over the
-    /// summaries' embeddings, for the most recently seen `maxVectorsSearched`; recency by `lastSeenAt`).
-    public func searchStates(_ query: String, profileID: String, limit: Int = 5,
+    /// summaries' embeddings, for the most recently seen `maxVectorsSearched`; recency by `lastSeenAt`). `profileID`
+    /// nil searches every profile but Incognito.
+    public func searchStates(_ query: String, profileID: String?, limit: Int = 5,
                              now: Date = .now) async throws -> [PageStateHit] {
         let terms = Self.terms(from: query)
         guard !terms.isEmpty else { return [] }
@@ -244,23 +262,38 @@ public actor PageMemoryRetrieval {
         invalidateAll()
     }
 
-    /// Retention for this device's pages and for the iPhones' summaries (deleted everywhere once past it).
+    /// Retention for this device's pages and states (`retentionDays`, this device's choice), and for the synced
+    /// entries, always at `PageSummaryPolicy.retentionDays` (deleted everywhere once past it).
     public func purge(retentionDays: Int, now: Date = .now) async throws {
         let cutoff = now.addingTimeInterval(-Double(retentionDays) * 86_400)
         _ = try await store.purgePageMemory(before: cutoff)
         _ = try await store.purgePageStates(before: cutoff)
-        _ = try await store.purgePageSummaries(before: cutoff)
+        _ = try await store.purgePageSummaries(now: now)
         invalidateAll()
     }
 
-    /// Forgets every page read on an iPhone, everywhere (its summary and this device's copy).
+    /// Forgets every page read on another device, everywhere (its entries and this device's copies). This device's
+    /// own entries stay; without a `deviceID`, every entry goes.
     public func forgetSyncedSummaries() async throws {
         forgetCount += 1
-        try await store.forgetPageSummaries(deviceID: nil)
+        if let deviceID {
+            try await store.forgetPageSummaries(notFrom: deviceID)
+        } else {
+            try await store.forgetPageSummaries(deviceID: nil)
+        }
         invalidateAll()
     }
 
-    /// Forgets, everywhere, the iPhone pages on a host just added to Never Remember.
+    /// Forgets the pages read on this device: its states and its own page memory here, and its entries
+    /// everywhere. Copies of other devices' pages stay.
+    public func forgetPagesReadHere() async throws {
+        guard let deviceID else { return }
+        forgetCount += 1
+        try await store.forgetPagesRead(on: deviceID)
+        invalidateAll()
+    }
+
+    /// Forgets, everywhere, the synced pages on a host just added to Never Remember.
     public func forgetSyncedSummaries(onHost host: String) async throws {
         forgetCount += 1
         try await store.forgetPageSummaries { summary in
@@ -270,27 +303,29 @@ public actor PageMemoryRetrieval {
         invalidateAll()
     }
 
-    // MARK: Pages read on the iPhone
+    // MARK: Pages read on other devices
 
-    /// Copies synced iPhone summaries (`PageSummary`) into page memory, 200 at a time, so search finds them from
-    /// every space. A summary this device wouldn't keep is deleted instead, everywhere: Incognito's, read before
-    /// `cutoff` or before `forgottenBefore` (a Forget All that its upload missed), or on a Never Remember host. One
-    /// whose profile hasn't reached this device yet waits (`pageSummariesToProject` leaves it out); a deleted
-    /// profile's are deleted by `BoazStore.purgePageSummaries`. A page this device read itself keeps its own row; only its last visit moves. Returns how
-    /// many rows were written.
+    /// Copies other devices' synced entries (`PageSummary`) into page memory, the newest of each page, 200 at a
+    /// time, so search finds them from every space. This device's own entries are never copied (`deviceID`), and
+    /// one last seen before `cutoff` (this device's own retention) is skipped but stays for the devices that keep
+    /// it. One this device wouldn't keep is deleted instead, everywhere: read before `forgottenBefore` (a Forget All
+    /// that its upload missed) or on a Never Remember host. One whose profile hasn't reached this device yet waits
+    /// (`pageSummariesToProject` leaves it out); a deleted profile's are deleted by `BoazStore.purgePageSummaries`.
+    /// A page this device read itself keeps its own row; only its last visit moves. Returns how many rows were
+    /// written.
     @discardableResult
     public func ingestSyncedSummaries(cutoff: Date, excludedHosts: Set<String>, forgottenBefore: Date?) async throws -> Int {
         let forgets = forgetCount
         var seen = Set<String>(), written = 0
         defer { if written > 0 { invalidateAll() } }
         while true {
-            let batch = try await store.pageSummariesToProject(limit: 200).filter { !seen.contains($0.id) }
+            let batch = try await store.pageSummariesToProject(excludingDeviceID: deviceID, cutoff: cutoff, limit: 200)
+                .filter { !seen.contains($0.id) }
             guard !batch.isEmpty, forgets == forgetCount else { return written }
             seen.formUnion(batch.map(\.id))
             var dropped: [String] = []
             for summary in batch {
-                guard summary.visitedAt >= cutoff,
-                      forgottenBefore.map({ summary.visitedAt >= $0 }) ?? true,
+                guard forgottenBefore.map({ summary.visitedAt >= $0 }) ?? true,
                       PageMemoryPolicy.shouldCapture(url: summary.url, isPrivate: false, profileID: summary.profileID,
                                                      memoryEnabled: true, aiFeaturesShown: true,
                                                      excludedHosts: excludedHosts)
@@ -305,11 +340,14 @@ public actor PageMemoryRetrieval {
         }
     }
 
-    /// Writes one summary's copy, or only moves the last visit of the page's own row. Re-embeds only new text.
+    /// Writes one entry's copy (over a copy of another entry of the page), or only moves the last visit of the
+    /// page's own row. Re-embeds only new text.
     private func project(_ summary: PageSummary, unlessForgottenSince forgets: Int) async throws -> Bool {
         let existing = try await store.pageMemoryRow(profileID: summary.profileID, url: summary.url)
         let hash = PageMemory.contentHash(summary.summary)
-        let needsEmbedding = existing == nil || (existing?.syncedSummaryID == summary.id && existing?.contentHash != hash)
+        let needsEmbedding = existing.map {
+            $0.syncedSummaryID != nil && ($0.syncedSummaryID != summary.id || $0.contentHash != hash)
+        } ?? true
         let embedded = needsEmbedding ? embedder.embed(summary.title + "\n" + summary.summary) : nil
         guard forgets == forgetCount else { return false }
         let host = (summary.url.host(percentEncoded: false) ?? "").lowercased()
@@ -327,7 +365,7 @@ public actor PageMemoryRetrieval {
                 try page.insert(db)
                 return true
             }
-            if row.syncedSummaryID == summary.id, row.contentHash != hash {
+            if let copied = row.syncedSummaryID, copied != summary.id || row.contentHash != hash {
                 guard needsEmbedding else { return false } // Changed since it was read; the next pass re-embeds.
                 var copy = page
                 copy.id = row.id
@@ -349,8 +387,8 @@ public actor PageMemoryRetrieval {
     // and then the pending read would cache its now-stale snapshot anyway once it resumes. `generation` is bumped
     // by every invalidation; a read only caches its result if the generation it saw before awaiting is unchanged.
 
-    private func vectors(profileID: String, language: String) async throws -> [(id: String, vector: [Float])] {
-        let key = "\(profileID)|\(language)"
+    private func vectors(profileID: String?, language: String) async throws -> [(id: String, vector: [Float])] {
+        let key = "\(profileID ?? Self.everyProfileKey)|\(language)"
         if let cached = vectorCache[key] { return cached }
         let generationBeforeRead = generation
         let decoded = try await store.pageMemoryVectors(profileID: profileID, language: language)
@@ -363,8 +401,12 @@ public actor PageMemoryRetrieval {
 
     private func invalidate(profileID: String, language: String) {
         vectorCache.removeValue(forKey: "\(profileID)|\(language)")
+        vectorCache.removeValue(forKey: "\(Self.everyProfileKey)|\(language)")
         generation += 1
     }
+
+    /// The cache key of a search over every profile; never a profile id (those are UUIDs or "incognito").
+    private static let everyProfileKey = "*"
 
     private func invalidateAll() {
         vectorCache.removeAll()

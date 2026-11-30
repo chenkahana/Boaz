@@ -110,8 +110,9 @@ extension BoazStore {
     }
 
     /// One entry per address in `profileID`'s history whose title or address contains any of `terms`, best match
-    /// first: a title hit counts 3, an address hit 2, then the most recent visit. Never reads another profile.
-    public func historyCandidates(profileID: String, terms: [String], limit: Int = 20) async throws -> [HistoryVisit] {
+    /// first: a title hit counts 3, an address hit 2, then the most recent visit. Never reads another profile;
+    /// `profileID` nil reads every profile but Incognito.
+    public func historyCandidates(profileID: String?, terms: [String], limit: Int = 20) async throws -> [HistoryVisit] {
         guard !terms.isEmpty else { return [] }
         let patterns = terms.map(Self.containsPattern)
         let score = patterns.map { _ in "3 * (IFNULL(title, '') LIKE ? ESCAPE '\\') + 2 * (url LIKE ? ESCAPE '\\')" }
@@ -119,11 +120,12 @@ extension BoazStore {
         let match = patterns.map { _ in "title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'" }
             .joined(separator: " OR ")
         let pairs = patterns.flatMap { [$0, $0] }
-        let arguments = StatementArguments(pairs + [profileID] + pairs)
+        let profile: StatementArguments = [profileID, profileID, PageMemoryPolicy.privateProfileID]
+        let arguments = StatementArguments(pairs) + profile + StatementArguments(pairs)
         return try await writer.read { db in
             try HistoryVisit.fetchAll(db, sql: """
                 SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt, \(score) AS score FROM historyVisit
-                WHERE profileID = ? AND (\(match))
+                WHERE (profileID = ? OR (? IS NULL AND profileID != ?)) AND (\(match))
                 GROUP BY url ORDER BY score DESC, visitedAt DESC LIMIT \(max(1, limit))
                 """, arguments: arguments)
         }
@@ -131,15 +133,17 @@ extension BoazStore {
 
     /// The profile's most recent visits, one entry per address, newest first, limited to `since`..<`until` when
     /// given. Backs "which tabs did I close" (`AskHistoryListing`): the caller filters out whatever is open now.
-    /// Never reads another profile.
-    public func recentHistory(profileID: String, since: Date? = nil, until: Date? = nil,
+    /// Never reads another profile; `profileID` nil reads every profile but Incognito.
+    public func recentHistory(profileID: String?, since: Date? = nil, until: Date? = nil,
                               limit: Int = 50) async throws -> [HistoryVisit] {
         try await writer.read { db in
             try HistoryVisit.fetchAll(db, sql: """
                 SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
-                WHERE profileID = ? AND (? IS NULL OR visitedAt >= ?) AND (? IS NULL OR visitedAt < ?)
+                WHERE (profileID = ? OR (? IS NULL AND profileID != ?))
+                  AND (? IS NULL OR visitedAt >= ?) AND (? IS NULL OR visitedAt < ?)
                 GROUP BY url ORDER BY visitedAt DESC LIMIT ?
-                """, arguments: [profileID, since, since, until, until, max(1, limit)])
+                """, arguments: [profileID, profileID, PageMemoryPolicy.privateProfileID, since, since, until, until,
+                                 max(1, limit)])
         }
     }
 

@@ -4,8 +4,9 @@ import Foundation
 /// Keeps the text of pages the user reads, while Page Memory is on (Settings › General › Page Memory; on by
 /// default). Event-driven, as `PinnedTabNamer` is: one capture per document, after the page has been in view for a
 /// while, one at a time, never for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off
-/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary. Pages read
-/// on the iPhone arrive as synced summaries (`PageSummary`) and are copied in while memory is on (`ingest`).
+/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary. This Mac's
+/// page states sync as its entries (`PageSummary`); pages read on other devices arrive as theirs and are copied in
+/// while memory is on (`ingest`).
 final class PageMemoryCapture {
     static let shared = PageMemoryCapture()
     /// Posted after pages are remembered or forgotten, so Settings' count follows while it stays open.
@@ -46,7 +47,8 @@ final class PageMemoryCapture {
     func start(_ model: MacModel) {
         guard retrieval == nil, let store = model.store else { return }
         self.store = store
-        let retrieval = PageMemoryRetrieval(store: store)
+        store.setLocalDeviceID(model.deviceID)
+        let retrieval = PageMemoryRetrieval(store: store, deviceID: model.deviceID)
         self.retrieval = retrieval
         guard !UITestMode.isActive else { return }
         PageMemorySummarizer.shared.start(store, retrieval: retrieval)
@@ -116,10 +118,11 @@ final class PageMemoryCapture {
         return (try? await store.pageMemoryCount()) ?? 0
     }
 
-    /// Summaries of pages read on the iPhone that reached this Mac.
+    /// Summaries of pages read on other devices that reached this Mac.
     func iPhoneCount() async -> Int {
-        guard let store else { return 0 }
-        return (try? await store.pageSummaryCount(deviceID: nil)) ?? 0
+        guard let store, let deviceID = retrieval?.deviceID else { return 0 }
+        let all = (try? await store.pageSummaryCount(deviceID: nil)) ?? 0
+        return max(0, all - ((try? await store.pageSummaryCount(deviceID: deviceID)) ?? 0))
     }
 
     /// Forgets every page read on the iPhone: here, in iCloud and on the iPhone.

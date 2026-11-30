@@ -89,8 +89,11 @@ final class AppModel {
     @ObservationIgnored private(set) var store: BoazStore?
     /// iCloud sync with the user's other devices (a picked folder only when iCloud isn't available).
     @ObservationIgnored private(set) var sync: LibrarySync?
-    /// Summaries of pages read here, for Ask on the Mac (Settings › Remember Pages I Read).
+    /// Summaries of pages read here, for Ask on every device (Settings › Remember Pages I Read).
     @ObservationIgnored let pageSummaries = PhonePageMemoryCapture()
+    /// This iPhone's page memory (its own page states and other devices' pages), for Ask; nil until the library
+    /// opens.
+    var pageMemory: PageMemoryRetrieval? { pageSummaries.retrieval }
     /// Compiled once at launch; `nil` until ready, so the very first page or two may load unblocked.
     /// `nil` until compiled. Pages opened before then (the tab reopened at launch) hold their first load until they
     /// have the lists, so no page loads with its ads.
@@ -198,7 +201,7 @@ final class AppModel {
             Task { await restoreSnapshots(from: store) }
             Task { await sync.start() }
             registerDevice()
-            pageSummaries.purge()
+            pageSummaries.start()
             await observeSidebar(store)
         } catch {
             Self.log.error("Opening the library failed: \(String(describing: error))")
@@ -242,6 +245,8 @@ final class AppModel {
         if let sync { return sync }
         let store = try BoazStore.onDisk(appGroup: BoazStore.appGroup)
         self.store = store
+        // Before the first sync: a server deletion of this iPhone's own entry forgets the page here.
+        store.setLocalDeviceID(deviceID)
         let sync = LibrarySync(store: store)
         self.sync = sync
         return sync
