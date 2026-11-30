@@ -15,10 +15,13 @@ public enum AskClearMatch {
 
         public let title: String
         public let place: Place
+        /// The page's address; only `rows` reads it.
+        public let address: String
 
-        public init(title: String, place: Place) {
+        public init(title: String, place: Place, address: String = "") {
             self.title = title
             self.place = place
+            self.address = address
         }
 
         var isTab: Bool { place != .visited }
@@ -85,6 +88,24 @@ public enum AskClearMatch {
         }
         guard let best, !tied, best.score * (allWords ? 1 : 2) >= wanted.count else { return nil }
         return best.index
+    }
+
+    /// The command bar's rows for `question`, as indexes into `candidates`, best first: the clear match (`winner`) on
+    /// top, then by the content words each holds (3 in its title, 2 in its address), ties in the order given. Open
+    /// tabs rank with the pages by the same score, and a row holding none of the words is left out: "JavaScript |
+    /// MDN" is no answer to "the tab with the flight to Paris", however close page memory finds its meaning.
+    public static func rows(for question: String, among candidates: [Candidate]) -> [Int] {
+        let wanted = contentWords(question)
+        let scores = candidates.map { candidate in
+            let title = Set(words(candidate.title).map(stem)), address = Set(words(candidate.address).map(stem))
+            return wanted.reduce(0) { $0 + (title.contains($1) ? 3 : 0) + (address.contains($1) ? 2 : 0) }
+        }
+        var order = candidates.indices.filter { scores[$0] > 0 }
+            .sorted { scores[$0] != scores[$1] ? scores[$0] > scores[$1] : $0 < $1 }
+        if let top = winner(for: question, among: candidates), let index = order.firstIndex(of: top) {
+            order.insert(order.remove(at: index), at: 0)
+        }
+        return order
     }
 
     /// Whether an answer says nothing matched: "There is no recipe tab.", "I couldn't find one."

@@ -89,9 +89,9 @@ final class AskConversation {
         restartSummary = nil
     }
 
-    /// Deterministic candidates for the live rows (no model).
-    func candidates(for query: String) async -> AskCandidates {
-        await context.candidates(for: query)
+    /// The command bar's live rows, best first (no model).
+    func rows(for query: String) async -> [AskRow] {
+        await context.rows(for: query)
     }
 
     func ask(_ question: String, from surface: Surface) async -> Outcome {

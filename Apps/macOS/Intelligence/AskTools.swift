@@ -105,6 +105,28 @@ final class AskToolContext {
         }, history: history, states: states, snippets: snippets)
     }
 
+    /// The command bar's rows for `query`: the tabs and the remembered and visited pages `candidates` found, in one
+    /// list best first (`AskClearMatch.rows`), without the ones that share no word with it.
+    func rows(for query: String) async -> [AskRow] {
+        let found = await candidates(for: query)
+        let rows = found.tabs.map(AskRow.tab) + found.memory.map(AskRow.memory) + found.history.map(AskRow.history)
+        return AskClearMatch.rows(for: query, among: rows.map(candidate)).map { rows[$0] }
+    }
+
+    private func candidate(_ row: AskRow) -> AskClearMatch.Candidate {
+        switch row {
+        case .tab(let tab):
+            .init(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab), address: tab.url?.absoluteString ?? "")
+        case .memory(let hit): .init(title: hit.page.title, place: .visited, address: hit.page.url.absoluteString)
+        case .history(let visit):
+            .init(title: visit.title ?? visit.url.absoluteString, place: .visited, address: visit.url.absoluteString)
+        }
+    }
+
+    private func place(of tab: SidebarItem) -> AskClearMatch.Candidate.Place {
+        tab.spaceID == spaceID ? .currentSpace : tab.spaceID == nil ? .favorites : .space(spaceName(of: tab))
+    }
+
     /// Tabs whose title or address contains a term, best first: a title hit counts 3, an address hit 2.
     static func rank(_ tabs: [SidebarItem], terms: [String]) -> [SidebarItem] {
         guard !terms.isEmpty else { return [] }
@@ -223,10 +245,7 @@ final class AskToolContext {
     func clearMatch(for question: String, in found: AskCandidates, allWords: Bool = false)
         -> (id: String, title: String, answer: String)? {
         var targets: [(target: AskTarget, candidate: AskClearMatch.Candidate)] = profileTabs().map { tab in
-            let title = tab.title ?? tab.url?.host() ?? ""
-            let place: AskClearMatch.Candidate.Place = tab.spaceID == spaceID ? .currentSpace
-                : tab.spaceID == nil ? .favorites : .space(spaceName(of: tab))
-            return (.tab(id: tab.id), AskClearMatch.Candidate(title: title, place: place))
+            (.tab(id: tab.id), AskClearMatch.Candidate(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab)))
         }
         targets += found.memory.map { (.page(url: $0.page.url, title: $0.page.title), .init(title: $0.page.title, place: .visited)) }
         targets += found.history.map { visit in
@@ -399,6 +418,13 @@ final class AskToolContext {
             return .opened(name)
         }
     }
+}
+
+/// One of the command bar's rows while asking.
+enum AskRow {
+    case tab(SidebarItem)
+    case memory(PageMemoryHit)
+    case history(HistoryVisit)
 }
 
 /// The deterministic matches the command bar shows while asking, and the model reads first.
