@@ -3,7 +3,8 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// The synced tables. History and incognito tabs never reach CloudKit. A build that predates a type skips its records.
+/// The synced tables. History, page memory and incognito tabs never reach CloudKit; the one piece of reading that
+/// does is `PageSummary` (an iPhone page's summary, for Ask on the Mac). A build that predates a type skips its records.
 public enum SyncRecordType: String, CaseIterable, Sendable {
     case profile = "Profile"
     case space = "Space"
@@ -12,6 +13,7 @@ public enum SyncRecordType: String, CaseIterable, Sendable {
     case device = "Device"
     case siteEngineRule = "SiteEngineRule"
     case spaceRoute = "SpaceRoute"
+    case pageSummary = "PageSummary"
 
     var tableName: String {
         switch self {
@@ -22,6 +24,7 @@ public enum SyncRecordType: String, CaseIterable, Sendable {
         case .device: Device.databaseTableName
         case .siteEngineRule: SiteEngineRuleRecord.databaseTableName
         case .spaceRoute: SpaceRoute.databaseTableName
+        case .pageSummary: PageSummary.databaseTableName
         }
     }
 
@@ -34,8 +37,13 @@ public enum SyncRecordType: String, CaseIterable, Sendable {
         case .device: Device.self
         case .siteEngineRule: SiteEngineRuleRecord.self
         case .spaceRoute: SpaceRoute.self
+        case .pageSummary: PageSummary.self
         }
     }
+
+    /// Whether the folder transport carries this type. The folder holds plain JSON anyone with access can read, so
+    /// page summaries (encrypted on CloudKit) never go there; they wait in the queue for iCloud.
+    var travelsByFolder: Bool { self != .pageSummary }
 }
 
 /// A store record that maps onto one `CKRecord`.
@@ -154,6 +162,7 @@ extension CKRecord {
     func bool(_ key: String) -> Bool? { (self[key] as? NSNumber)?.boolValue }
     func secretString(_ key: String) -> String? { encryptedValues[key] as? String }
     func secretData(_ key: String) -> Data? { encryptedValues[key] as? Data }
+    func secretDate(_ key: String) -> Date? { encryptedValues[key] as? Date }
 }
 
 // MARK: - Conformances

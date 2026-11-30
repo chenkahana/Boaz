@@ -24,10 +24,14 @@ public final class CloudKitSync {
     public static let defaultContainerIdentifier = "iCloud.com.chenkahana.boaz"
 
     public private(set) var status: Status = .idle
-    /// iCloud refused a site rule upload this session (until the Production schema is deployed, it has no
-    /// `SpaceRoute` type). Not an error: only rules stay on this device, and they aren't offered again until the next
-    /// launch. Cleared by the first rule upload that succeeds.
-    public private(set) var refusesSpaceRoutes = false
+    /// Types whose uploads iCloud refused this session (until the Production schema is deployed, it has no
+    /// `SpaceRoute` or `PageSummary` type). Not an error: only those records stay on this device, queued, and they
+    /// aren't offered again until the next launch. A type is cleared by its first upload that succeeds.
+    public private(set) var refusedTypes: Set<SyncRecordType> = []
+    /// The types a missing schema may refuse; any other refusal is an error.
+    static let refusableTypes: Set<SyncRecordType> = [.spaceRoute, .pageSummary]
+    public var refusesSpaceRoutes: Bool { refusedTypes.contains(.spaceRoute) }
+    public var refusesPageSummaries: Bool { refusedTypes.contains(.pageSummary) }
     public let containerIdentifier: String
     /// Runs right before the engine starts (at launch or when an iCloud account appears), e.g. to retire another
     /// transport that drains the same pending queue.
@@ -220,7 +224,7 @@ public final class CloudKitSync {
         var add: [CKSyncEngine.PendingRecordZoneChange] = [], remove: [CKSyncEngine.PendingRecordZoneChange] = []
         for change in queue {
             guard let id = change.cloudRecordID else { continue }
-            if refusesSpaceRoutes, change.recordType == SyncRecordType.spaceRoute.rawValue { continue }
+            if let type = SyncRecordType(rawValue: change.recordType), refusedTypes.contains(type) { continue }
             let wanted: CKSyncEngine.PendingRecordZoneChange = change.isDeletion ? .deleteRecord(id) : .saveRecord(id)
             let opposite: CKSyncEngine.PendingRecordZoneChange = change.isDeletion ? .saveRecord(id) : .deleteRecord(id)
             if !existing.contains(wanted) { add.append(wanted) }
@@ -385,9 +389,8 @@ extension CloudKitSync: CKSyncEngineDelegate {
             try await store.didDelete(recordIDs: sent.deletedRecordIDs + goneAnyway)
         } catch { report(error) }
 
-        if sent.savedRecords.contains(where: { SyncMapping.parse($0.recordID)?.type == .spaceRoute }) {
-            refusesSpaceRoutes = false
-        }
+        let saved = Set(sent.savedRecords.compactMap { SyncMapping.parse($0.recordID)?.type })
+        if !refusedTypes.isDisjoint(with: saved) { refusedTypes.subtract(saved) }
         for failure in sent.failedRecordSaves {
             let id = failure.record.recordID
             switch failure.error.code {
@@ -404,9 +407,9 @@ extension CloudKitSync: CKSyncEngineDelegate {
             case .quotaExceeded:
                 status = .error("iCloud storage is full.")
             default:
-                if SyncMapping.parse(id)?.type == .spaceRoute {
-                    Self.log.notice("Site rule upload refused: \(failure.error, privacy: .public)")
-                    refusesSpaceRoutes = true
+                if let type = SyncMapping.parse(id)?.type, Self.refusableTypes.contains(type) {
+                    Self.log.notice("\(type.rawValue, privacy: .public) upload refused: \(failure.error, privacy: .public)")
+                    refusedTypes.insert(type)
                 } else {
                     report(failure.error)
                 }

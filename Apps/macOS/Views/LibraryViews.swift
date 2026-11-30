@@ -328,6 +328,7 @@ private struct GeneralSettings: View {
             BoazCLISettings()
             #endif
             AISettingsSection()
+            PageMemorySettingsSection()
             AboutSection { model.openInMainWindow($0) }
         }
         .formStyle(.grouped)

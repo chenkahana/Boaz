@@ -172,6 +172,7 @@ final class MacModel {
         Task { await observeSidebar(store) }
         LiveFolderRefresher.shared.start(self)
         PinnedTabNamer.shared.start(self)
+        PageMemoryCapture.shared.start(self)
         #if BOAZ_CHROMIUM
         if !UITestMode.isActive { Task { await observeEngineRules(store) } }
         #endif
@@ -951,7 +952,10 @@ final class MacModel {
         let tabIDs = sidebar.items.filter { $0.spaceID == space.id && $0.kind == .tab }.map(\.id)
         for browser in windows { tabIDs.forEach(browser.unload) }
         for browser in windows where browser.spaceID == space.id { browser.switchSpace(to: other.id) }
-        do { try store?.deleteSpace(space.id) } catch { showError("Couldn't delete this space. Try again.", error) }
+        do {
+            try store?.deleteSpace(space.id)
+            PageMemoryCapture.shared.forget(spaceID: space.id)
+        } catch { showError("Couldn't delete this space. Try again.", error) }
     }
 
     /// WebKit won't delete a data store while a page uses it, so a deleted profile's pages close first: its tabs and

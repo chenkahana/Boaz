@@ -8,6 +8,26 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Added
 
+- Mac: Ask in the new-tab popup. In the ⌘T bar, press ⇥ (or pick the Ask Boaz row) and describe a tab or page, like
+  "the tab where I looked up flights to Milan". Apple's on-device model looks through the current profile's open
+  tabs, history and Page Memory and opens the match; the matches it found stay listed to pick if it can't decide.
+  Not in Incognito, and nothing typed while asking goes to the search engine.
+- Mac: Ask also answers "which tabs did I close", "recently closed tabs" and "my history" with no topic word,
+  listing the profile's closed tabs and local history (today, yesterday or any time) to reopen.
+- Mac: The Ask Boaz chat panel (View › Ask Boaz, ⌥⌘K) beside the page. Each space has its own conversation, kept
+  in memory only; the tabs and pages an answer opened or named show as chips to open again. It runs on Apple's
+  on-device model and is hidden in Incognito and with Show AI features off.
+- Mac: Page Memory, on by default. Boaz keeps the text of the pages you read, and a short on-device summary of
+  each, so Ask can find them by meaning. It stays in Boaz's database on this Mac for 90 days by default, is never
+  synced, and never remembers Incognito windows. Turn it off, or change how long pages are kept, in Settings ›
+  General › Page Memory. Never Remember skips sites, and Forget Pages From… and Forget All Pages delete what it
+  kept.
+- iPhone: Remember Pages I Read, on by default where Apple Intelligence runs. For each page you read for 8 seconds,
+  the iPhone keeps a short on-device summary and syncs it, encrypted, through your iCloud, so Ask on the Mac finds
+  pages you read on the iPhone too, from any space, labeled "on your iPhone". Never the page itself, never
+  Incognito tabs, never through a sync folder, and deleted everywhere after 90 days. Settings › Page Memory on the
+  iPhone turns it off and has Forget Pages Read on This iPhone; on the Mac, Forget Pages From… › Pages Read on
+  iPhone and Forget All Pages forget them everywhere.
 - Mac: Site Styles: change how a site looks with your own CSS, saved for that site. Choose View › Edit Site Style…
   on any web page, type CSS or start from Hide Cookie Banners or Bigger Text, and see it on the page as you
   type. It applies every time the site loads, in that profile only, and stays on this Mac. Settings › Site Styles

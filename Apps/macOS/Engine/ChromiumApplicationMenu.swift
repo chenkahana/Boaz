@@ -10,11 +10,14 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         let perform: (BrowserState?) -> Void
         let title: ((BrowserState?) -> String)?
         let checked: ((BrowserState?) -> Bool)?
+        let hidden: (() -> Bool)?
     }
     private let activeBrowser: () -> BrowserState?
     private let openScene: (String) -> Void
     private let quit: (Bool) -> Void
     private var entries: [Int: Entry] = [:]
+    /// Items that hide with a setting ("Show AI features"); `refreshHidden` re-reads it.
+    private var hideable: [NSMenuItem] = []
 
     init(activeBrowser: @escaping () -> BrowserState?, openScene: @escaping (String) -> Void,
          quit: @escaping (Bool) -> Void) {
@@ -42,6 +45,7 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
 
     func install() {
         entries.removeAll()
+        hideable.removeAll()
         // Logout, restart and scripts send Quit as an Apple event; Chromium's own terminate path closes the windows
         // without requesting Boaz's shutdown, leaving the process running. Route it through Quit Boaz instead.
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleQuit(_:reply:)),
@@ -160,6 +164,8 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         add(view, "Zoom In", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.in) }, key: "+")
         add(view, "Zoom Out", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.out) }, key: "-")
         add(view, "Actual Size", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.reset) }, key: "0")
+        add(view, "Ask Boaz", command: .askBoaz, enabled: { $0.map(AskChatPanel.isAvailable) == true },
+            hidden: { !AskChatPanel.isOffered }, title: { $0?.askPanelVisible == true ? "Hide Ask Boaz" : "Ask Boaz" }) { $0?.toggleAskPanel() }
         add(view, "Add Split View", command: .addSplitView, enabled: { $0?.activeTab != nil },
             title: { $0?.split == nil ? "Add Split View" : "Close Split View" }) { $0?.toggleSplit() }
         add(view, "Edit Site Style…", enabled: SiteStyleEditorPresenter.canEdit) { SiteStyleEditorPresenter.present(in: $0) }
@@ -297,6 +303,7 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
 
     private func add(_ menu: NSMenu, _ title: String, command: BrowserCommand? = nil,
                      enabled: @escaping (BrowserState?) -> Bool = { $0 != nil },
+                     hidden: (() -> Bool)? = nil,
                      title dynamicTitle: ((BrowserState?) -> String)? = nil,
                      checked: ((BrowserState?) -> Bool)? = nil,
                      perform: @escaping (BrowserState?) -> Void,
@@ -305,8 +312,13 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         item.target = self
         item.tag = entries.count + 1
         item.keyEquivalentModifierMask = modifiers
-        entries[item.tag] = Entry(command: command, enabled: enabled, perform: perform, title: dynamicTitle, checked: checked)
+        entries[item.tag] = Entry(command: command, enabled: enabled, perform: perform, title: dynamicTitle,
+                                  checked: checked, hidden: hidden)
         menu.addItem(item)
+        if let hidden {
+            item.isHidden = hidden()
+            hideable.append(item)
+        }
         _ = validateMenuItem(item)
     }
     private func responder(_ menu: NSMenu, _ title: String, _ selector: Selector,
@@ -326,6 +338,10 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
             item.keyEquivalentModifierMask = shortcut?.modifierFlags ?? []
         }
         return entry.enabled(browser)
+    }
+    /// Re-reads each `hidden` after a setting change.
+    func refreshHidden() {
+        for item in hideable { item.isHidden = entries[item.tag]?.hidden?() == true }
     }
     @objc private func invoke(_ item: NSMenuItem) {
         guard validateMenuItem(item), let entry = entries[item.tag] else { return }

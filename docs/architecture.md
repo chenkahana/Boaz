@@ -40,6 +40,9 @@ All records are GRDB value types in `Model/Records.swift`:
   but the Mac, which lists tabs by their containers, never shows them, and space edits on the Mac never touch them.
 - **ArchiveItem**: a closed or auto-archived tab.
 - **HistoryVisit**: local only. History is never synced.
+- **PageMemory**: local only (Mac page memory). **PageSummary**: a page read on the iPhone (address, title, a short
+  summary, when it was read), synced one way: iPhones write it, the Mac copies it into page memory and deletes it
+  when it expires or is forgotten. iCloud only, never the sync folder.
 
 `BoazStore` is the single source of truth on each device. It opens a `DatabasePool` (WAL mode) in the app group,
 runs versioned migrations (`v1`, `v2-history`, `v3-sync`, …) and exposes reads such as `loadSidebar()` and writes
@@ -80,7 +83,8 @@ sequenceDiagram
   from Arc doesn't bring back what was removed in Boaz.
 - **What syncs:** profiles, spaces, sidebar items, the archive and the device list (`SyncRecordType`). Each Today
   tab records the device it was opened on; each device lists and archives only its own, the iPhone its mobile stack.
-  History, Incognito tabs, page snapshots and cookies never leave the device.
+  History, Incognito tabs, page snapshots, page memory and cookies never leave the device. iPhone page summaries
+  (`PageSummary`) are the one exception, for Ask on the Mac.
 
 ## Browsing
 

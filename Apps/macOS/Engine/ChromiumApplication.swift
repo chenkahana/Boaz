@@ -658,6 +658,7 @@ private final class ChromiumApplication: NSObject {
         guard !finished else { return }
         applyPageAssistantPreference()
         applyMenuShortcuts()
+        applicationMenu?.refreshHidden()
         applySearchEngine()
         do { try applyAutomaticPiPPreference() }
         catch { model.showToast("The automatic Picture in Picture preference could not be applied.") }
