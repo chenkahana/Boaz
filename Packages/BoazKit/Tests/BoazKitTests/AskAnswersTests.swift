@@ -137,4 +137,75 @@ struct AskAnswersTests {
             "</content>",
         ])
     }
+
+    @Test func echoedPromptIsStripped() {
+        let prompt = AskAnswerText.prompt(context: [
+            "Today is Monday, November 30, 2026. The current space is “Personal”.\nPage memory is on.",
+            "Open tabs:\n<content>\nIn this space (Personal), 1 open:\nT1\tתל אביב-יפו\the.wikipedia.org\tPersonal\tjust now\nIn Work, 1 open:\nT2\tStandup\tdocs.example\tWork\t\n</content>",
+            "The person is looking at T1.",
+            "Visited pages that may match:\nNo matching pages.",
+        ], question: "what is this page about?")
+        #expect(prompt.hasPrefix("Context for this question."))
+        #expect(prompt.hasSuffix("\n\nQuestion: what is this page about?"))
+        let answer = "This page is about **Tel Aviv-Yafo**, a city."
+        #expect(AskAnswerText.withoutEcho("\(prompt)\n\n\(answer)") == answer)
+        // The context alone, or without its fence, as runtime-4 showed it.
+        let unfenced = prompt.components(separatedBy: "\n").filter { !$0.hasPrefix("Context") && !$0.contains("context>") }
+            .joined(separator: "\n").replacingOccurrences(of: "Question:", with: "The person asks:")
+        #expect(AskAnswerText.withoutEcho("\(unfenced)\n\n\(answer)") == answer)
+        #expect(AskAnswerText.withoutEcho(prompt) == "")
+        #expect(AskAnswerText.withoutEcho(unfenced) == "")
+    }
+
+    @Test func answersThatOnlyLookLikeThePromptStay() {
+        #expect(AskAnswerText.withoutEcho("Today is Monday, November 30.") == "Today is Monday, November 30.")
+        #expect(AskAnswerText.withoutEcho("Page memory is off, so I checked open tabs.\nNone is a recipe.")
+            == "Page memory is off, so I checked open tabs.\nNone is a recipe.")
+        #expect(AskAnswerText.withoutEcho("  Check-in is from 15:00. ") == "Check-in is from 15:00.")
+        // A repeated line after the answer isn't the leading echo.
+        #expect(AskAnswerText.withoutEcho("It's a recipe.\nOpen tabs:") == "It's a recipe.\nOpen tabs:")
+    }
+
+    @Test func modelQuotedRightToLeftTitlesAreIsolated() {
+        let none = { (_: String) -> String? in nil }
+        #expect(AskAnswerText.naming("I have opened the tab for \"תל אביב-יפו – ויקיפדיה\".", title: none)
+            == "I have opened the tab for “\(i("תל אביב-יפו – ויקיפדיה"))”.")
+        #expect(AskAnswerText.naming("Opened “שלום”.", title: none) == "Opened “\(i("שלום"))”.")
+        // English quotes and already isolated titles stay as they are.
+        #expect(AskAnswerText.naming("It says \"hello\".", title: none) == "It says \"hello\".")
+        let titled = AskAnswerText.naming("See T1.", title: { _ in "שלום" })
+        #expect(titled == "See “\(i("שלום"))”.")
+        #expect(AskAnswerText.naming(titled, title: none) == titled)
+    }
+
+    @Test func tabListingQuestions() {
+        for question in ["what tabs do I have open", "What tabs do I have open?", "list my tabs", "which tabs are open?",
+                         "show me all my open tabs", "how many tabs do I have open", "what are my open tabs",
+                         "What's open in my tabs?", "can you list my tabs please", "which tabs are open in this space"] {
+            #expect(AskTabListing.isListing(question), "\(question)")
+        }
+        for question in ["which tab is a recipe", "what tabs are about cooking", "list tabs about Milan",
+                         "which tabs are open in Work", "open my tabs", "close all my tabs", "tabs", "what tab is open",
+                         "what is this page about?", "which tabs have my hotel booking"] {
+            #expect(!AskTabListing.isListing(question), "\(question)")
+        }
+    }
+
+    @Test func tabListingIsGroupedByThisSpaceFirst() {
+        let answer = AskTabListing.answer([
+            .init(name: "Work", isCurrent: false, titles: ["Standup", "Docs"]),
+            .init(name: "Personal", isCurrent: true, titles: ["Hotel", "Recipe", "תל אביב-יפו"]),
+            .init(name: "Empty", isCurrent: false, titles: []),
+        ])
+        #expect(answer == "In this space (\(i("Personal"))), 3 open: “\(i("Hotel"))”, “\(i("Recipe"))”, “\(i("תל אביב-יפו"))”. "
+            + "In \(i("Work")), 2 open: “\(i("Standup"))”, “\(i("Docs"))”.")
+        #expect(!answer.contains("user"))
+        let many = AskTabListing.answer([.init(name: "P", isCurrent: true, titles: (1...10).map { "Tab \($0)" })])
+        #expect(many.hasPrefix("In this space (\(i("P"))), 10 open: “\(i("Tab 1"))”"))
+        #expect(many.hasSuffix("“\(i("Tab 8"))”, and 2 more."))
+        #expect(AskTabListing.answer([.init(name: "P", isCurrent: true, titles: []),
+                                      .init(name: "W", isCurrent: false, titles: ["A"])])
+            == "No tabs are open in this space (\(i("P"))). In \(i("W")), 1 open: “\(i("A"))”.")
+        #expect(AskTabListing.answer([]) == "You have no tabs open.")
+    }
 }

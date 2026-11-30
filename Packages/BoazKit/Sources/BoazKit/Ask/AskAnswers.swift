@@ -128,12 +128,58 @@ public enum AskAnswerText {
             let id = match.output.trimmingCharacters(in: CharacterSet(charactersIn: "“”\"'"))
             return title(id).map(quoted) ?? ""
         }
+        // A title the model wrote out itself, in quotes: isolated like the ones above, so a Hebrew title's dash and
+        // closing quote stay in place inside an English sentence.
+        text = text.replacing(#/["“]([^"“”\n\u{2068}\u{2069}]*[\p{Script=Hebrew}\p{Script=Arabic}][^"“”\n\u{2068}\u{2069}]*)["”]/#) {
+            quoted(String($0.output.1))
+        }
         text = text.replacing(#/\(\s*\)/#, with: "")
             .replacing(#/\s*,(\s*,)+/#, with: ",")
             .replacing(#/,\s*(?=[.!?]|$)/#, with: "")
             .replacing(#/[ \t]+([,.!?;:])/#) { $0.output.1 }
             .replacing(#/[ \t]{2,}/#, with: " ")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: Prompt echo
+
+    /// The prompt of one turn: the context, fenced, then the question. The fence opens with an English line, so a
+    /// prompt made of little but page text still passes Apple Intelligence's language check on English questions.
+    public static func prompt(context: [String], question: String) -> String {
+        "\(contextLead)\n\(contextStart)\n\(context.joined(separator: "\n\n"))\n\(contextEnd)\n\n\(questionLead) \(question)"
+    }
+
+    static let contextLead = "Context for this question. Use it, but never repeat, quote or list it."
+    static let contextStart = "<context>"
+    static let contextEnd = "</context>"
+    static let questionLead = "Question:"
+
+    /// The answer without any part of the prompt the model repeated: the fenced context, any `<content>` block, and
+    /// leading lines of the prompt (the date, the space, the listings, the question), when they hold at least one
+    /// line only the prompt writes. Empty when the answer was nothing but the prompt.
+    public static func withoutEcho(_ answer: String) -> String {
+        var text = answer
+        if let end = text.range(of: contextEnd, options: .backwards) { text = String(text[end.upperBound...]) }
+        text = text.replacing(#/(?s)<content>.*?(?:</content>|\z)/#, with: "")
+        var lines = text.components(separatedBy: .newlines)
+        let echoed = lines.prefix { echoLine($0.trimmingCharacters(in: .whitespaces)) != nil }
+        if echoed.contains(where: { echoLine($0.trimmingCharacters(in: .whitespaces)) == true }) {
+            lines.removeFirst(echoed.count)
+        }
+        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Nil for a line the prompt doesn't write; true for one only the prompt writes, false for one an answer could
+    /// start with too ("Today is Monday…").
+    private static func echoLine(_ line: String) -> Bool? {
+        if line.isEmpty { return false }
+        if [contextLead, contextStart, contextEnd, "<content>", "</content>", "No matching pages.", "No open tabs.",
+            AskToolOutput.memoryOff].contains(line) { return true }
+        if ["Open tabs:", "Visited pages that may match:", "Earlier in this conversation:", questionLead,
+            "The person asks:", "The person is looking at "].contains(where: line.hasPrefix) { return true }
+        if line.contains(#/^[TP][0-9]{1,3}\t/#) || line.contains(#/^In .+, [0-9]+( of [0-9]+)? open:$/#) { return true }
+        if ["Today is ", "The current space is ", "Page memory is "].contains(where: line.hasPrefix) { return false }
+        return nil
     }
 
     /// A tab or page title as an answer names it: in quotes, and isolated (FSI…PDI) so a Hebrew or Arabic title
@@ -167,4 +213,57 @@ public enum AskAnswerText {
         }
         return text
     }
+}
+
+// MARK: - Tab listing
+
+/// "What tabs do I have open" is answered from the sidebar, not the model: every space of the profile, this one
+/// first, each with its count and titles.
+public enum AskTabListing {
+    public struct Space: Sendable, Equatable {
+        public let name: String
+        public let isCurrent: Bool
+        public let titles: [String]
+
+        public init(name: String, isCurrent: Bool, titles: [String]) {
+            self.name = name
+            self.isCurrent = isCurrent
+            self.titles = titles
+        }
+    }
+
+    /// A question that asks for the open tabs and nothing narrower: "what tabs do I have open", "list my tabs",
+    /// "which tabs are open?". One more word ("recipe", "Work", "about") and the model or a clear match takes it.
+    public static func isListing(_ question: String) -> Bool {
+        let words = AskClearMatch.words(question)
+        guard let first = words.first, starts.contains(first), words.contains("tabs") else { return false }
+        return words.allSatisfy { $0 == "tabs" || filler.contains($0) }
+    }
+
+    /// "In this space (Personal), 3 open: “A”, “B”, “C”. In Work, 2 open: “D”, “E”." Spaces without tabs are left
+    /// out, except this one.
+    public static func answer(_ spaces: [Space]) -> String {
+        let current = spaces.first(where: \.isCurrent)
+        var sentences: [String] = []
+        if let current, current.titles.isEmpty {
+            sentences.append("No tabs are open in this space (\(AskAnswerText.isolated(current.name))).")
+        }
+        for space in spaces.filter(\.isCurrent) + spaces.filter({ !$0.isCurrent }) where !space.titles.isEmpty {
+            let place = space.isCurrent ? "In this space (\(AskAnswerText.isolated(space.name)))"
+                : "In \(AskAnswerText.isolated(space.name))"
+            var list = space.titles.prefix(maxTitles).map(AskAnswerText.quoted).joined(separator: ", ")
+            if space.titles.count > maxTitles { list += ", and \(space.titles.count - maxTitles) more" }
+            sentences.append("\(place), \(space.titles.count) open: \(list).")
+        }
+        return sentences.isEmpty ? "You have no tabs open." : sentences.joined(separator: " ")
+    }
+
+    static let maxTitles = 8
+
+    static let starts: Set<String> = ["what", "whats", "which", "list", "show", "how", "tell", "give", "can", "could"]
+
+    static let filler: Set<String> = starts.union([
+        "s", "me", "my", "all", "the", "of", "open", "opened", "do", "i", "have", "ve", "got", "are", "is", "there",
+        "any", "currently", "now", "right", "please", "you", "many", "in", "this", "space", "here",
+    ])
 }

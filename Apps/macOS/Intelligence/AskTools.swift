@@ -154,6 +154,25 @@ final class AskToolContext {
         return AskLanguage.isReadable(snippet) ? snippet : nil
     }
 
+    /// Every space of the profile with its open tabs, this space first, as `AskTabListing` answers "what tabs do I
+    /// have open"; the chips are this space's tabs. Favorites, other profiles and Incognito stay out (`profileTabs`).
+    func tabListing() -> (answer: String, chips: [(id: String, title: String)]) {
+        var spaces: [(id: String, tabs: [SidebarItem])] = space.map { [($0.id, [])] } ?? []
+        for tab in profileTabs() {
+            guard let id = tab.spaceID else { continue }
+            if let index = spaces.firstIndex(where: { $0.id == id }) { spaces[index].tabs.append(tab) }
+            else { spaces.append((id, [tab])) }
+        }
+        let title = { (tab: SidebarItem) in tab.title ?? tab.url?.host() ?? "Tab" }
+        let answer = AskTabListing.answer(spaces.map { space in
+            AskTabListing.Space(name: browser?.model.space(space.id)?.title ?? "", isCurrent: space.id == spaceID,
+                                titles: space.tabs.map(title))
+        })
+        let here = spaces.first { $0.id == spaceID }?.tabs ?? []
+        let chips = here.prefix(4).map { (id: ledger.issue(.tab(id: $0.id)), title: title($0)) }
+        return (answer, chips)
+    }
+
     /// The one tab or page whose title settles `question` (`AskClearMatch`), with its id and the answer naming it.
     func clearMatch(for question: String, in found: AskCandidates, allWords: Bool = false)
         -> (id: String, title: String, answer: String)? {
