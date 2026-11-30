@@ -346,7 +346,7 @@ final class PhoneAskContext {
             shown += found.states.map(\.state.url)
         }
         let cutoff = Date.now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400)
-        let visits = (try? await model.store?.historyCandidates(profileID: nil, terms: terms)) ?? []
+        let visits = (try? await model.store?.historyCandidates(profileID: nil, terms: terms, since: cutoff)) ?? []
         for visit in visits where visit.visitedAt >= cutoff && !shown.contains(where: { $0.isSamePage(as: visit.url) }) {
             found.history.append(visit)
             shown.append(visit.url)

@@ -43,8 +43,8 @@ collect, see or sell any of it.
   when you first and last saw it, an embedding of the summary, and a fingerprint of its text (hashes from which the
   text can't be read back). A new state is added only when the page's content changes; the page's text and HTML are
   never kept. States stay on the device that made them, never for Incognito, for as long as Page Memory keeps pages
-  (the newest 50,000 per profile at most). Forget Pages From… deletes a space's states, Forget All Pages deletes them
-  all, and adding a site to Never Remember deletes its states.
+  (the newest 50,000 per profile at most). Forget Pages From… deletes a space's states (and their synced summaries, everywhere),
+  Forget All Pages deletes them all, and adding a site to Never Remember deletes its states.
 - **Synced page summaries (Mac and iPhone).** This is the only part of your reading that leaves a device. For each
   page state, the device that read it syncs one summary through your private iCloud database, end-to-end encrypted:
   the page's address, title, a short summary (at most 600 characters) and when you last saw it. Ask on every one of
@@ -60,8 +60,8 @@ collect, see or sell any of it.
   device, and the device that read a forgotten page also forgets its states of it. A page on a site a Mac lists
   under Never Remember is deleted, everywhere, the next time that Mac syncs, and it's never kept there.
 - **Ask (iPhone).** Typing `..` in the address bar asks your tabs. It uses Apple's on-device model and reads, read
-  only, the tabs open on this iPhone and the tabs your other devices sync, this iPhone's page states and the synced
-  summaries above, and, when the question is about it, the page you're looking at. It never runs in Private tabs or
+  only, the tabs open on this iPhone and the tabs your other devices sync, this iPhone's page states and its last 90 days of
+  history, the synced summaries above, and, when the question is about it, the page you're looking at. It never runs in Private tabs or
   with Show AI features off, never sends your question to the search engine, and keeps nothing once you leave it.
 - **Optional sync folder.** If iCloud isn't available you can choose a folder (for example in iCloud Drive) to sync
   through. Boaz writes your library there and nowhere else.

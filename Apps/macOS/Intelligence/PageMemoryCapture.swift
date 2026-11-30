@@ -164,8 +164,9 @@ final class PageMemoryCapture {
     func forgetPages(onHost host: String) {
         guard let retrieval else { return }
         Task {
-            try? await retrieval.forgetSyncedSummaries(onHost: host)
+            // States first: a capture landing in between can't make an entry from a state that's gone.
             try? await retrieval.forgetStates(onHost: host)
+            try? await retrieval.forgetSyncedSummaries(onHost: host)
             Self.postChange()
         }
     }

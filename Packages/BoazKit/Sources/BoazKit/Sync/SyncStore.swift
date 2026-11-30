@@ -226,7 +226,8 @@ extension BoazStore {
             return (requeue, forgotPages)
         }
         // A page forgotten on another device leaves no text behind here either (as a local forget).
-        if forgotPages { try await vacuumForgottenText() }
+        // Best effort: the changes are applied already, so a failed VACUUM mustn't fail the batch.
+        if forgotPages { try? await vacuumForgottenText() }
         return requeue
     }
 
