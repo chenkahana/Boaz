@@ -19,6 +19,9 @@ final class AskToolContext {
     /// Set while a turn is asked again after Apple Intelligence took its page text for an unsupported language:
     /// tabs and pages go to the model by title only.
     var withoutSnippets = false
+    /// Every text this conversation's session was given (its prompts and tool results): an answer states only the
+    /// times, prices and dates these hold (`AskGrounding`). Starts over with each new session.
+    var heard: [String] = []
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -146,13 +149,14 @@ final class AskToolContext {
 
     func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit]) -> String {
         let pages = memory.map { hit in
-            // The summary says what the page is; the matched passage keeps the fact asked about (a check-in time).
+            // The summary says what the page is; the matched passage keeps the fact asked about (a check-in time), so
+            // it comes first: a listing field holds 400 characters, and a summary first would push the passage out.
             // A page read on the iPhone holds only its summary, so that's all it has to say. Only iPhones sync
             // summaries, so any other device is one.
             let fromIPhone = hit.page.sourceDeviceID != nil
             if fromIPhone { readOnIPhone.insert(hit.page.url) }
             let passage = fromIPhone ? nil : readable(hit.snippet)
-            let parts = [fromIPhone ? "read on your iPhone" : nil, hit.page.summary.flatMap(readable), passage]
+            let parts = [fromIPhone ? "read on your iPhone" : nil, passage, hit.page.summary.flatMap(readable)]
                 .compactMap { $0 }
             return AskMemoryItem(source: .pageMemory, title: hit.page.title, host: hit.page.host, url: hit.page.url,
                                  snippet: parts.isEmpty ? nil : parts.joined(separator: " … "),
@@ -226,6 +230,15 @@ final class AskToolContext {
         return (ledger.issue(match.target), match.candidate.title, AskClearMatch.answer(for: match.candidate))
     }
 
+    /// Opens what this conversation listed under `id`, for a described tab with a clear match (no model), as
+    /// `openTab` would: never from the panel while the command bar is open. Its title, or nil when nothing opened.
+    func openMatch(id: String) -> String? {
+        guard surface == .commandBar || browser?.commandMode == nil, let target = ledger.resolve(id),
+              case .opened(let title) = show(target) else { return nil }
+        opened = (title, target)
+        return title
+    }
+
     /// The ledger ids of `found`'s entries, as `tabsOutput` and `pagesOutput` issued them, best first.
     func ids(of found: AskCandidates) -> [String] {
         found.tabs.map { ledger.issue(.tab(id: $0.id)) }
@@ -258,9 +271,9 @@ final class AskToolContext {
         let ranked = Self.matchesFirst(profileTabs(), terms: PageMemoryRetrieval.terms(from: query))
         // This space's tabs first, so a long listing that gets cut keeps them.
         let tabs = ranked.filter { $0.spaceID == spaceID } + ranked.filter { $0.spaceID != spaceID }
-        return await Self.fitting(min(tabs.count, 30), tokens: AIFeatures.contextSize / 5) {
+        return record(await Self.fitting(min(tabs.count, 30), tokens: AIFeatures.contextSize / 5) {
             tabsOutput(Array(tabs.prefix($0)))
-        }
+        })
     }
 
     /// `tabs` ranked by `terms`, then the rest in their order.
@@ -283,7 +296,7 @@ final class AskToolContext {
         parts.append(await Self.fitting(max(found.memory.count, found.history.count), tokens: AIFeatures.contextSize / 5) {
             pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)))
         })
-        return parts.joined(separator: "\n")
+        return record(parts.joined(separator: "\n"))
     }
 
     func readActivePage() async -> String {
@@ -296,10 +309,15 @@ final class AskToolContext {
               let page = engine.adapter as? ChromiumEnginePageAdapter, !page.profile.isPrivate,
               let text = try? await PageText.extractThrowing(from: page) else { return unreadable }
         let fitted = await AIFeatures.fit(text.text, tokens: AIFeatures.contextSize / 3)
-        return AskToolOutput.page(title: text.title, host: text.host, text: fitted.text)
+        return record(AskToolOutput.page(title: text.title, host: text.host, text: fitted.text))
         #else
         return unreadable
         #endif
+    }
+
+    private func record(_ output: String) -> String {
+        heard.append(output)
+        return output
     }
 
     func openTab(id: String, session: UUID) -> String {

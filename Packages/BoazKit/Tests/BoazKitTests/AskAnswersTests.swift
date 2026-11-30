@@ -27,6 +27,21 @@ struct AskAnswersTests {
         #expect(!AskClearMatch.isIdentification("what time is check-in at my hotel?"))
         #expect(!AskClearMatch.isIdentification("the tab that I used to search flight to Milan"))
         #expect(!AskClearMatch.isIdentification("open the recipe tab"))
+        #expect(!AskClearMatch.isIdentification("what does the hotel tab say about check-in?"))
+    }
+
+    @Test func descriptionsOfATab() {
+        for described in ["the tab with the flight to Paris", "the tab that I used to search flight to Milan",
+                          "my page about lentils", "that tab about the hotel", "tab with the flight to Paris",
+                          "tab where I booked the hotel", "page about red lentils"] {
+            #expect(AskClearMatch.isDescription(described), "\(described)")
+        }
+        // Questions about what a page holds, plain words and requests to open go to the model.
+        for other in ["what does the tab say about X", "the tab says check-in is at 3", "the page mentioned parking",
+                      "what time is check-in at my hotel?", "open the recipe tab", "which tab is a recipe",
+                      "the flight to Paris", "the tab", "tabs"] {
+            #expect(!AskClearMatch.isDescription(other), "\(other)")
+        }
     }
 
     @Test func uniqueTitleMatchWins() {

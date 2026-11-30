@@ -34,9 +34,26 @@ public enum AskClearMatch {
     /// rather than a request to open one or a question about what a page says.
     public static func isIdentification(_ question: String) -> Bool {
         let words = words(question)
-        guard let first = words.first, words.contains(where: placeWords.contains) else { return false }
+        guard let first = words.first, words.contains(where: placeWords.contains), !asksAboutContent(words)
+        else { return false }
         return questionStarts.contains(first) || question.contains("?")
     }
+
+    /// A tab or page described rather than asked about: "the tab with the flight to Paris", "my page about
+    /// lentils", "tab where I booked the hotel". A clear match for all its words opens without the model.
+    public static func isDescription(_ question: String) -> Bool {
+        let words = words(question)
+        guard words.count > 2, !asksAboutContent(words) else { return false }
+        if ["the", "that", "my"].contains(words[0]) { return placeWords.contains(words[1]) }
+        return placeWords.contains(words[0]) && ["with", "where", "about", "for"].contains(words[1])
+    }
+
+    /// "What does the tab say about parking": a question about what a page holds, which its title can't answer.
+    private static func asksAboutContent(_ words: [String]) -> Bool {
+        words.contains(where: contentVerbs.contains)
+    }
+
+    static let contentVerbs: Set<String> = ["say", "says", "said", "mention", "mentions", "mentioned"]
 
     /// The one candidate whose title holds the most content words, when it holds at least half of them (all of
     /// them with `allWords`) and no other candidate holds as many. A question about tabs looks at open tabs first,

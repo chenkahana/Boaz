@@ -129,6 +129,14 @@ final class AskConversation {
             turns[index].chips = [Chip(id: clear.id, title: clear.title, opened: false)]
             return .answered(clear.answer)
         }
+        // "The tab with the flight to Paris": a title holding every word of it opens, no model.
+        if !Task.isCancelled, AskClearMatch.isDescription(question),
+           let clear = context.clearMatch(for: question, in: found, allWords: true),
+           let title = context.openMatch(id: clear.id) {
+            turns[index].opened = title
+            turns[index].chips = [Chip(id: clear.id, title: title, opened: true)]
+            return .opened(title: title)
+        }
         do {
             try await answer(question, at: index, found: found)
         } catch where Self.restarts(after: error) && context.opened == nil && !Task.isCancelled {
@@ -152,7 +160,13 @@ final class AskConversation {
         if let outcome = cancelledOutcome(at: index) { return outcome }
         let raw = turns[index].answer
         turns[index].chips = chips(for: raw)
-        turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
+        if AskGrounding.isGrounded(raw, in: context.heard) {
+            turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
+        } else {
+            // A time, price or date nothing in the turn holds: made up. The chips point at where to look instead;
+            // when something opened, its chip says so on its own.
+            turns[index].answer = context.opened == nil ? AskGrounding.notFound : ""
+        }
         if let opened = context.opened {
             turns[index].opened = opened.title
             return .opened(title: opened.title)
@@ -237,6 +251,7 @@ final class AskConversation {
                                            instructions: Self.instructions)
         self.session = session
         sessionHasCandidates = false
+        context.heard = []
         return session
     }
 
@@ -245,6 +260,7 @@ final class AskConversation {
         // The panel's follow-ups build on what was listed, with a shorter list of fresh matches.
         let prompt = await self.prompt(question, found: found, followUp: sessionHasCandidates)
         sessionHasCandidates = true
+        context.heard.append(prompt)
         guard !Task.isCancelled else { throw CancellationError() }
         // The turn ends on the answer, the timeout or the surface going away, whichever comes first. A respond that
         // is slow to stop is left behind (`fail` drops its session), and its late tool calls find the turn not live.
