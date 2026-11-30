@@ -252,7 +252,7 @@ struct CommandBar: View {
                 Text("Looking through your tabs and pages…")
             case .answered(let answer):
                 Image(systemName: "sparkles").frame(width: 20)
-                Text(answer)
+                Text(AskAnswerText.rendered(answer))
             case .nothing:
                 Image(systemName: "questionmark.circle").frame(width: 20)
                 Text("Nothing matched in your tabs or pages.")
