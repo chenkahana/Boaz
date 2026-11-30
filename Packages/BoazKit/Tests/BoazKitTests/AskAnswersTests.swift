@@ -122,6 +122,18 @@ struct AskAnswersTests {
         #expect(AskClearMatch.rows(for: "which tab is about paris flights", among: rows) == [1, 0])
     }
 
+    @Test func questionsAboutTheActivePage() {
+        let nyt = "The New York Times - Breaking News, US News, World News and Videos"
+        #expect(!AskClearMatch.isAbout("what time is check-in at my hotel?", title: nyt))
+        #expect(!AskClearMatch.isAbout("what are its ingredients?", title: nyt))
+        #expect(AskClearMatch.isAbout("summarize", title: nyt))
+        #expect(AskClearMatch.isAbout("what does this page say about Nvidia?", title: nyt))
+        #expect(AskClearMatch.isAbout("what's the price here?", title: "Cheap flights from Dallas to Paris"))
+        #expect(AskClearMatch.isAbout("what time is check-in at my hotel?",
+                                      title: "Room Mate Collection Giulia, Luxury Hotel in Milan — check-in times"))
+        #expect(AskClearMatch.isAbout("what's the top news?", title: nyt))
+    }
+
     @Test func deniesNoAndNone() {
         #expect(AskClearMatch.denies("There is no recipe tab."))
         #expect(AskClearMatch.denies("None of your tabs is a recipe."))

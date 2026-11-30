@@ -108,6 +108,23 @@ public enum AskClearMatch {
         return order
     }
 
+    /// Whether `question` is about the page titled `title`, the one the person is looking at: it says "this" or
+    /// "here", asks to summarize or explain, or the title holds at least half of its content words. Only then does
+    /// the model read that page: "what time is check-in at my hotel?" isn't about "The New York Times", and its
+    /// text, read anyway, makes the model repeat it or fail.
+    public static func isAbout(_ question: String, title: String) -> Bool {
+        let words = words(question)
+        guard !words.contains(where: pageWords.contains) else { return true }
+        let wanted = contentWords(question)
+        guard !wanted.isEmpty else { return true }
+        let held = Set(Self.words(title).map(stem))
+        return wanted.filter(held.contains).count * 2 >= wanted.count
+    }
+
+    static let pageWords: Set<String> = [
+        "this", "here", "current", "summarize", "summarise", "summary", "tldr", "explain", "translate",
+    ]
+
     /// Whether an answer says nothing matched: "There is no recipe tab.", "I couldn't find one."
     public static func denies(_ answer: String) -> Bool {
         answer.lowercased().contains(#/\b(no|none|nothing|not|cannot|unable)\b|n['’]t\b/#)

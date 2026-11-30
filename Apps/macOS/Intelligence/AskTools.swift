@@ -19,6 +19,9 @@ final class AskToolContext {
     /// Set while a turn is asked again after Apple Intelligence took its page text for an unsupported language:
     /// tabs and pages go to the model by title only.
     var withoutSnippets = false
+    /// Whether this turn's question is about the tab the person is looking at (`AskClearMatch.isAbout`). Only then
+    /// does `readActivePage` read it: another page's text, read for nothing, makes the model repeat it or fail.
+    var asksAboutActivePage = true
     /// Every text this conversation's session was given (its prompts and tool results): an answer states only the
     /// times, prices and dates these hold (`AskGrounding`). Starts over with each new session.
     var heard: [String] = []
@@ -143,6 +146,12 @@ final class AskToolContext {
 
     private static func recentFirst(_ a: SidebarItem, _ b: SidebarItem) -> Bool {
         (a.lastActiveAt ?? .distantPast) > (b.lastActiveAt ?? .distantPast)
+    }
+
+    /// Whether `question` is about the tab the person is looking at (`AskClearMatch.isAbout`).
+    func asksAboutActivePage(_ question: String) -> Bool {
+        guard let tab = browser?.activeTab else { return false }
+        return AskClearMatch.isAbout(question, title: tab.title ?? tab.url?.host() ?? "")
     }
 
     // MARK: Formatting
@@ -331,6 +340,7 @@ final class AskToolContext {
 
     func readActivePage() async -> String {
         let unreadable = "The active tab can't be read."
+        guard asksAboutActivePage else { return AskToolOutput.notAboutActivePage }
         #if BOAZ_CHROMIUM
         // Only the conversation's own profile's page, even when the window moved to another profile's space.
         guard let browser, !browser.isIncognito, let space, showsOwnProfile(browser, space),

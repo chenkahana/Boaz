@@ -123,6 +123,7 @@ final class AskConversation {
             return .answered(listing.answer)
         }
         let found = await context.candidates(for: question, limit: 8, includeActive: true)
+        context.asksAboutActivePage = context.asksAboutActivePage(question)
         // "Which tab is a recipe" with one recipe open: the titles answer it, not the model.
         if !Task.isCancelled, AskClearMatch.isIdentification(question),
            let clear = context.clearMatch(for: question, in: found) {

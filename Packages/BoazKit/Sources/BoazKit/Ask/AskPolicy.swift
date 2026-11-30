@@ -261,6 +261,10 @@ public enum AskToolOutput {
     /// Shown (and told to the model) whenever page memory is off: Ask still works, over open tabs and history.
     public static let memoryOff = "Page memory is off. Using open tabs and history."
 
+    /// What `readActivePage` says when the question isn't about the tab the person is looking at.
+    public static let notAboutActivePage = "The question isn't about the tab the person is looking at. Answer from "
+        + "the snippets, or search the pages."
+
     public static func page(title: String, host: String, text: String) -> String {
         UntrustedContent.delimited("\(field(title))\t\(field(host))\n\(text)")
     }
