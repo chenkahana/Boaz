@@ -511,7 +511,8 @@ final class PhoneAskContext {
     private func title(of id: String) -> String? {
         switch ledger.resolve(id) {
         case .tab(let tabID): tabs().first { $0.id == tabID }.map(title)
-        case .page(let url, let title): title.isEmpty ? url.host() ?? url.absoluteString : title
+        case .page(let url, let title), .pageInProfile(let url, let title, _):
+            title.isEmpty ? url.host() ?? url.absoluteString : title
         case nil: nil
         }
     }
@@ -618,7 +619,8 @@ final class PhoneAskContext {
             guard let tab = tabs().first(where: { $0.id == tabID }) else { return nil }
             model.activate(tab)
             return title(tab)
-        case .page(let url, let title):
+        // The iPhone has no spaces (must-have #8): a page of any profile opens here the same way.
+        case .page(let url, let title), .pageInProfile(let url, let title, _):
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
             // Already open here: that tab, no second copy.
             if let tab = model.phoneTabs.first(where: { $0.url?.isSamePage(as: url) == true }) {
