@@ -455,11 +455,13 @@ final class PhoneAskContext {
         return parts.isEmpty ? "your other device" : parts.joined(separator: " · ")
     }
 
-    /// The device a remembered page was read on, with its space when this library knows it; nil for this iPhone.
+    /// The device a remembered page was read on, with its space as the Mac names it (`AskOrigin`: the page's space,
+    /// else its profile's); nil for this iPhone.
     private func place(of page: PageMemory) -> String? {
         guard let model, let source = page.sourceDeviceID, source != model.deviceID else { return nil }
-        let space = page.spaceID.flatMap { id in model.sidebar.spaces.first { $0.id == id }?.title }
-        return [deviceName(source) ?? "your other device", space].compactMap { $0 }.joined(separator: " · ")
+        let origin = AskOrigin.of(deviceID: source, spaceID: page.spaceID, profileID: page.profileID, in: model.sidebar,
+                                  localDeviceID: model.deviceID, localName: "this iPhone")
+        return origin.label
     }
 
     private func deviceName(_ id: String?) -> String? {
