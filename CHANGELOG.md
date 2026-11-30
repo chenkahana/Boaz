@@ -46,6 +46,7 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
+- iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
 - Mac: Boaz no longer contacts Google at startup for the current time or to preconnect to a search engine.
 - Mac: Folders in Today are now groups. Their menu says Rename Group…, Ungroup and Archive Group. Archive Group
   sends the group's tabs to the Archive without asking first, and Undo or ⌘⇧T brings the whole group back. Ungroup

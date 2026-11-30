@@ -3,7 +3,7 @@
 Everything needed to submit Boaz for iPhone. New Mac builds no longer go to the App Store: the Mac browser is the
 Chromium DMG from GitHub. The Mac 1.0 listing stays on the Store, frozen, because App Store Connect holds one
 universal record (iPhone and Mac) and pulling the Mac listing would pull iPhone too. Facts here match the code as of
-version 1.0.2 (build 9).
+version 1.5.0 (build 10), the iPhone half of the 0.5.0 release.
 
 ## App record
 
@@ -15,7 +15,7 @@ version 1.0.2 (build 9).
 | SKU | `boaz` |
 | Primary / secondary category | Productivity / Utilities |
 | Minimum OS | iOS 27.1 |
-| Version / build | 1.0.2 / 9 (Mac 1.0 stays on the Store, frozen; no new Mac builds) (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `project.yml`) |
+| Version / build | 1.5.0 / 10 (Mac 1.0 stays on the Store, frozen; no new Mac builds; the DMG takes its version from CHANGELOG, not from these) (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `project.yml`) |
 | Price | Free |
 | Support URL | https://github.com/chenkahana/Boaz/issues |
 | Privacy Policy URL | https://github.com/chenkahana/Boaz/blob/master/docs/privacy.md |
