@@ -61,9 +61,15 @@ final class PhonePageMemoryCapture {
     func ingest() async {
         guard Self.memoryEnabled, Self.aiFeaturesShown, let retrieval else { return }
         let cutoff = Date.now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400)
-        let written = try? await retrieval.ingestSyncedSummaries(cutoff: cutoff, excludedHosts: [], forgottenBefore: nil)
+        let forgottenBefore = UserDefaults.standard.object(forKey: Self.forgottenBeforeKey) as? Date
+        let written = try? await retrieval.ingestSyncedSummaries(cutoff: cutoff, excludedHosts: [],
+                                                                 forgottenBefore: forgottenBefore)
         if (written ?? 0) > 0 { Self.postChange() }
     }
+
+    /// When the user last forgot every page here (Forget All Pages): an entry of a visit before it that reaches this
+    /// iPhone later (another device's upload still on its way) is deleted, not copied in.
+    private static let forgottenBeforeKey = "pageSummaryForgottenBefore"
 
     static var memoryEnabled: Bool {
         UserDefaults.standard.object(forKey: PageMemoryPolicy.enabledKey) as? Bool ?? PageMemoryPolicy.defaultEnabled
@@ -114,6 +120,12 @@ final class PhonePageMemoryCapture {
         return (try? await store.pageSummaryCount(deviceID: model.deviceID)) ?? 0
     }
 
+    /// Every entry this iPhone holds, its own and other devices'.
+    func totalCount() async -> Int {
+        guard let model, let store = model.store else { return 0 }
+        return (try? await store.pageSummaryCount(deviceID: nil)) ?? 0
+    }
+
     /// Forgets every page read on this iPhone: its states here, and its entries here, in iCloud and on the Mac.
     func forget() async {
         guard let retrieval else { return }
@@ -121,6 +133,18 @@ final class PhonePageMemoryCapture {
         pending.removeAll()
         documents.removeAll()
         try? await retrieval.forgetPagesReadHere()
+        Self.postChange()
+    }
+
+    /// Forgets every page, wherever it was read: this iPhone's states and copies, and every entry, here, in iCloud and
+    /// on the user's other devices.
+    func forgetAll() async {
+        guard let retrieval else { return }
+        UserDefaults.standard.set(Date.now, forKey: Self.forgottenBeforeKey)
+        generation += 1
+        pending.removeAll()
+        documents.removeAll()
+        try? await retrieval.forgetAll()
         Self.postChange()
     }
 
