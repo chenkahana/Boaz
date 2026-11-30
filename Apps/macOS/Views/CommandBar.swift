@@ -23,6 +23,8 @@ struct CommandBar: View {
     /// The rows as they were when a preview began; answers landing meanwhile wait until the next edit or row 1.
     @State private var frozen: [Suggestion]?
     @State private var history: [HistoryVisit] = []
+    /// Pages remembered by Page Memory that match by meaning, not only by their words.
+    @State private var memory: [PageMemoryHit] = []
     /// Where the pointer was when it last picked a row. Rows appearing under a resting pointer report a hover too,
     /// so only a pointer that has moved since takes the selection, as in Spotlight.
     @State private var pointer = NSEvent.mouseLocation
@@ -35,6 +37,7 @@ struct CommandBar: View {
         case tab(SidebarItem)
         case search(String)
         case history(HistoryVisit)
+        case memory(PageMemoryHit)
 
         var id: String {
             switch self {
@@ -42,6 +45,7 @@ struct CommandBar: View {
             case .tab(let tab): "tab:\(tab.id)"
             case .search(let suggestion): "search:\(suggestion)"
             case .history(let visit): "history:\(visit.id)"
+            case .memory(let hit): "memory:\(hit.page.id)"
             }
         }
 
@@ -52,6 +56,7 @@ struct CommandBar: View {
             case .tab(let tab): tab.url?.absoluteString ?? typed
             case .search(let suggestion): suggestion
             case .history(let visit): visit.url.absoluteString
+            case .memory(let hit): hit.page.url.absoluteString
             }
         }
     }
@@ -178,13 +183,15 @@ struct CommandBar: View {
         // History is looked up once typing pauses, off the main thread.
         .task(id: query) {
             let query = self.query.trimmingCharacters(in: .whitespaces)
-            guard !browser.isIncognito, query.count >= 2 else { history = []; return }
+            guard !browser.isIncognito, query.count >= 2 else { history = []; memory = []; return }
             // Until the lookup lands, only rows that still match are offered.
             history.removeAll { !$0.matches(query) }
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             let found = await model.historySuggestions(query)
             if !Task.isCancelled { history = found }
+            let pages = await PageMemoryCapture.shared.search(query, in: browser.currentSpace)
+            if !Task.isCancelled { memory = pages }
         }
     }
 
@@ -292,7 +299,11 @@ struct CommandBar: View {
         result += browser.searchSuggestions.suggestions.filter { $0.lowercased() != typed }.prefix(4)
             .map(Suggestion.search)
         let tabURLs = Set(openTabs.compactMap(\.url))
-        result += history.filter { !tabURLs.contains($0.url) }.prefix(3).map(Suggestion.history)
+        let visits = history.filter { !tabURLs.contains($0.url) }.prefix(3)
+        result += visits.map(Suggestion.history)
+        let shownURLs = Array(tabURLs) + visits.map(\.url)
+        result += memory.filter { hit in !shownURLs.contains { $0.isSamePage(as: hit.page.url) } }.prefix(2)
+            .map(Suggestion.memory)
         return result
     }
 
@@ -312,6 +323,7 @@ struct CommandBar: View {
                                             schemes: SearchInput.typedSchemes) else { return }
             open(url)
         case .history(let visit): open(visit.url)
+        case .memory(let hit): open(hit.page.url)
         case .tab(let tab):
             model.reveal(tab)
             if mode == .split { browser.openInSplit(tab) } else { browser.activate(tab) }
@@ -362,6 +374,11 @@ private struct SuggestionRow: View {
                 Spacer()
                 // Safari's word: a history row is told apart from a typed address, which also shows a host.
                 Text("History · \(visit.url.host() ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            case .memory(let hit):
+                Image(systemName: "doc.text.magnifyingglass").frame(width: 20)
+                Text(hit.page.title.isEmpty ? hit.page.url.absoluteString : hit.page.title).lineLimit(1)
+                Spacer()
+                Text("From your pages · \(hit.page.host)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .font(ChromeType(base: textSize).commandRow)

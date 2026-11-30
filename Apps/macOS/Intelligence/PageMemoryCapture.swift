@@ -1,0 +1,161 @@
+import BoazKit
+import Foundation
+
+/// Keeps the text of pages the user reads, when they opted in (Settings › General › Page Memory). Event-driven, as
+/// `PinnedTabNamer` is: one capture per document, after the page has been in view for a while, one at a time, never
+/// for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off the main thread.
+final class PageMemoryCapture {
+    static let shared = PageMemoryCapture()
+
+    private(set) var retrieval: PageMemoryRetrieval?
+    private var store: BoazStore?
+    /// How long a page stays settled and in view before it is read.
+    private static let dwell: TimeInterval = 4
+
+    /// Whether pages are remembered and offered: the user turned it on, AI features show, and this isn't a UI test.
+    var isEnabled: Bool { !UITestMode.isActive && Self.memoryEnabled && Self.aiFeaturesShown }
+
+    private static var memoryEnabled: Bool {
+        UserDefaults.standard.object(forKey: PageMemoryPolicy.enabledKey) as? Bool ?? PageMemoryPolicy.defaultEnabled
+    }
+
+    private static var aiFeaturesShown: Bool {
+        UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true
+    }
+
+    static var retentionDays: Int {
+        let days = UserDefaults.standard.integer(forKey: PageMemoryPolicy.retentionDaysKey)
+        return days > 0 ? days : PageMemoryPolicy.defaultRetentionDays
+    }
+
+    static var excludedHosts: [String] {
+        UserDefaults.standard.stringArray(forKey: PageMemoryPolicy.excludedHostsKey) ?? []
+    }
+
+    /// Opens the memory over the library's store and drops what retention no longer keeps.
+    func start(_ model: MacModel) {
+        guard retrieval == nil, let store = model.store else { return }
+        self.store = store
+        let retrieval = PageMemoryRetrieval(store: store)
+        self.retrieval = retrieval
+        guard !UITestMode.isActive else { return }
+        purge()
+    }
+
+    func purge() {
+        guard let retrieval else { return }
+        let days = Self.retentionDays
+        Task { try? await retrieval.purge(retentionDays: days) }
+    }
+
+    /// Pages remembered for the current space's profile, for the command bar; none while memory is off.
+    func search(_ query: String, in space: Space?, limit: Int = 5) async -> [PageMemoryHit] {
+        guard isEnabled, let retrieval, let space, query.count >= 3 else { return [] }
+        return (try? await retrieval.search(query, profileID: space.profileID, preferSpaceID: space.id, limit: limit)) ?? []
+    }
+
+    func count() async -> Int {
+        guard let store else { return 0 }
+        return (try? await store.pageMemoryCount()) ?? 0
+    }
+
+    /// Forgets the pages read in a space, as after the space is deleted.
+    @discardableResult
+    func forget(spaceID: String) -> Task<Void, Never>? {
+        guard let retrieval else { return nil }
+        generation += 1
+        return Task { try? await retrieval.forget(spaceID: spaceID) }
+    }
+
+    func forgetAll() async {
+        guard let retrieval else { return }
+        generation += 1
+        #if BOAZ_CHROMIUM
+        pending.removeAll()
+        #endif
+        try? await retrieval.forgetAll()
+    }
+
+    /// Bumped by each forget, so a capture already reading a page doesn't put it back afterwards.
+    private var generation = 0
+
+    #if BOAZ_CHROMIUM
+    private struct Pending {
+        let tabID: String
+        let document: String
+        let settledAt: Date
+        weak var page: ChromiumEnginePageAdapter?
+        weak var browser: BrowserState?
+    }
+
+    /// The document each tab last queued, so a page's later events (its title, its favicon) don't queue it again.
+    private var documents: [String: String] = [:]
+    /// Oldest first; only a tab's latest document waits.
+    private var pending: [Pending] = []
+    private var worker: Task<Void, Never>?
+
+    /// A tab's page settled (`BrowserState.followChromiumPage`). Queues its document for reading after the dwell.
+    func pageSettled(tabID: String, page: ChromiumEnginePageAdapter, in browser: BrowserState) {
+        guard retrieval != nil, canCapture(tabID: tabID, page: page, in: browser) else { return }
+        let document = "\(page.handle):\(page.state.navigationID)"
+        guard documents[tabID] != document else { return }
+        documents[tabID] = document
+        pending.removeAll { $0.tabID == tabID }
+        pending.append(Pending(tabID: tabID, document: document, settledAt: .now, page: page, browser: browser))
+        guard worker == nil else { return }
+        worker = Task {
+            await drain()
+            worker = nil
+        }
+    }
+
+    private func canCapture(tabID: String, page: ChromiumEnginePageAdapter, in browser: BrowserState) -> Bool {
+        guard !UITestMode.isActive, let tab = browser.tab(tabID) else { return false }
+        return PageMemoryPolicy.shouldCapture(
+            url: page.state.url, isPrivate: page.profile.isPrivate || browser.isIncognito || browser.isPrivate(tab),
+            profileID: tab.profileID, memoryEnabled: Self.memoryEnabled, aiFeaturesShown: Self.aiFeaturesShown,
+            excludedHosts: Set(Self.excludedHosts))
+    }
+
+    private func drain() async {
+        while let next = pending.first {
+            let wait = next.settledAt.addingTimeInterval(Self.dwell).timeIntervalSinceNow
+            if wait > 0 {
+                // The head may change meanwhile (a newer document for its tab), so look again after waking.
+                try? await Task.sleep(for: .seconds(wait))
+                continue
+            }
+            pending.removeFirst()
+            await capture(next)
+        }
+    }
+
+    private func capture(_ item: Pending) async {
+        guard let retrieval, let store, let browser = item.browser, let page = item.page,
+              browser.cachedChromiumPage(for: item.tabID) === page,
+              "\(page.handle):\(page.state.navigationID)" == item.document else { return }
+        let state = page.state
+        guard state.lifecycle == .active, !state.isLoading, state.loadFailure == nil else { return }
+        // A page loaded or restored in the background is never read; it may be once a later load settles in view.
+        guard browser.isInView(item.tabID) else {
+            documents[item.tabID] = nil
+            return
+        }
+        guard canCapture(tabID: item.tabID, page: page, in: browser), let tab = browser.tab(item.tabID),
+              let url = state.url else { return }
+        let generation = generation
+        let profileID = tab.profileID
+        let spaceID = tab.spaceID ?? browser.spaceID
+        if let capturedAt = try? await store.pageMemoryCapturedAt(profileID: profileID, url: url),
+           Date.now.timeIntervalSince(capturedAt) < PageMemoryPolicy.recaptureAfter {
+            store.touchPageMemory(profileID: profileID, url: url)
+            return
+        }
+        guard let text = try? await PageText.extractThrowing(from: page),
+              generation == self.generation, canCapture(tabID: item.tabID, page: page, in: browser) else { return }
+        try? await retrieval.remember(profileID: profileID, spaceID: spaceID, url: url,
+                                      title: text.title.isEmpty ? state.title : text.title, host: text.host,
+                                      text: String(text.text.prefix(PageMemoryPolicy.maxExcerpt)))
+    }
+    #endif
+}

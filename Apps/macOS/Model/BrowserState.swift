@@ -737,6 +737,8 @@ final class BrowserState {
     #endif
 
     private var pagesInView: Set<String> { Self.pagesInView(activeTabID, split) }
+    /// Whether the window, visible on screen, shows this tab's page: the active tab, or either side of a split.
+    func isInView(_ tabID: String) -> Bool { windowIsVisible && pagesInView.contains(tabID) }
     private static func pagesInView(_ active: String?, _ split: Split?) -> Set<String> {
         Set([split?.leading, split?.trailing, active].compactMap(\.self))
     }
@@ -1266,7 +1268,10 @@ final class BrowserState {
         let state = page.state
         guard state.lifecycle == .active, !state.isLoading, state.loadFailure == nil else { return }
         // Recorded first, so the title below names the new visit. Incognito pages leave none.
-        if !page.profile.isPrivate { recordChromiumVisit(id, page: page) }
+        if !page.profile.isPrivate {
+            recordChromiumVisit(id, page: page)
+            PageMemoryCapture.shared.pageSettled(tabID: id, page: page, in: self)
+        }
         didNavigate(id, url: state.url, title: state.title)
         guard !page.profile.isPrivate, let url = state.url else { return }
         let document = "\(state.navigationID):\(url.absoluteString)"
