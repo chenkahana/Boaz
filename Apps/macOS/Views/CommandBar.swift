@@ -41,7 +41,8 @@ struct CommandBar: View {
     /// The current space's conversation, taken when Ask mode begins.
     @State private var conversation: AskConversation?
 
-    enum AskStatus: Equatable { case running, nothing, failed(String) }
+    /// `.answered`: the model answered and opened nothing, so its matches stay listed under the answer.
+    enum AskStatus: Equatable { case running, answered(String), nothing, failed(String) }
 
     enum Suggestion: Identifiable {
         case go(URL, label: String, isSearch: Bool)
@@ -249,6 +250,9 @@ struct CommandBar: View {
             case .running:
                 ProgressView().controlSize(.small).frame(width: 20)
                 Text("Looking through your tabs and pages…")
+            case .answered(let answer):
+                Image(systemName: "sparkles").frame(width: 20)
+                Text(answer)
             case .nothing:
                 Image(systemName: "questionmark.circle").frame(width: 20)
                 Text("Nothing matched in your tabs or pages.")
@@ -416,7 +420,7 @@ struct CommandBar: View {
         text = query
         showTextInField()
         browser.searchSuggestions.clear()
-        conversation.prewarm()
+        conversation.prewarm(for: .commandBar)
         return true
     }
 
@@ -448,8 +452,8 @@ struct CommandBar: View {
         run(suggestions.indices.contains(selection) ? suggestions[selection] : nil)
     }
 
-    /// Asks the on-device model. It opens what it picks (the bar closes then) or answers; when it can't, the
-    /// candidates stay for the person to pick, so nothing wrong opens on its own.
+    /// Asks the on-device model. It opens what it picks (the bar closes then) or answers; when it opens nothing,
+    /// the candidates stay for the person to pick, so nothing wrong opens on its own.
     private func runAsk() {
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, let conversation else { return }
@@ -473,6 +477,9 @@ struct CommandBar: View {
             guard browser.canAsk, browser.spaceID == conversation.spaceID else { askStatus = nil; return }
             switch outcome {
             case .opened: browser.commandMode = nil
+            case .answered(let answer) where !askCandidates.isEmpty:
+                // Nothing opened, whatever the answer says: the matches stay a click or a Return away.
+                askStatus = .answered(answer)
             case .answered:
                 // The exchange continues in the chat panel, which shows this space's conversation.
                 browser.commandMode = nil

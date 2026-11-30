@@ -125,13 +125,17 @@ public struct AskTabSummary: Sendable {
     public let host: String
     public let spaceName: String
     public let lastActiveAt: Date?
+    /// The remembered text of the tab's page around the query, when page memory has it.
+    public let snippet: String?
 
-    public init(tabID: String, title: String, host: String, spaceName: String, lastActiveAt: Date?) {
+    public init(tabID: String, title: String, host: String, spaceName: String, lastActiveAt: Date?,
+                snippet: String? = nil) {
         self.tabID = tabID
         self.title = title
         self.host = host
         self.spaceName = spaceName
         self.lastActiveAt = lastActiveAt
+        self.snippet = snippet
     }
 }
 
@@ -171,7 +175,8 @@ public enum AskToolOutput {
         guard !tabs.isEmpty else { return "No open tabs." }
         let lines = tabs.map { tab -> String in
             let id = ledger.issue(.tab(id: tab.tabID))
-            return "\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(field(tab.spaceName))\t\(ageLabel(tab.lastActiveAt, now: now))"
+            let snippet = tab.snippet.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
+            return "\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(field(tab.spaceName))\t\(ageLabel(tab.lastActiveAt, now: now))\(snippet)"
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
@@ -181,7 +186,7 @@ public enum AskToolOutput {
         let lines = items.map { item -> String in
             let id = ledger.issue(.page(url: item.url, title: item.title))
             let kind = item.source == .history ? "history" : "page"
-            let snippet = item.snippet.map { "\t\(field($0))" } ?? ""
+            let snippet = item.snippet.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
             return "\(id)\t\(kind)\t\(field(item.title))\t\(field(item.host))\t\(ageLabel(item.date, now: now))\(snippet)"
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
@@ -196,14 +201,18 @@ public enum AskToolOutput {
 
     /// One tab-separated field: tabs, line breaks and other control characters in a title, host or snippet become
     /// spaces, so a page can't forge extra columns or rows (an id line of its own) in the listing.
-    static func field(_ text: String) -> String {
+    static func field(_ text: String, limit: Int = maxFieldLength) -> String {
         let breaks = CharacterSet.controlCharacters.union(.newlines)
         let flat = String(String.UnicodeScalarView(text.unicodeScalars.map { breaks.contains($0) ? " " : $0 }))
         // One page's title can be thousands of characters; uncapped, it would overflow every prompt it matches.
-        return flat.count > maxFieldLength ? String(flat.prefix(maxFieldLength - 1)) + "…" : flat
+        return flat.count > limit ? String(flat.prefix(limit - 1)) + "…" : flat
     }
 
     static let maxFieldLength = 200
+    /// A snippet is what a question is answered from, so it gets more room than a title: a check-in time or a
+    /// price sits in the sentence around the match, not in its first words. About 100 tokens; the callers' token
+    /// budgets (`AskToolContext.fitting`) still decide how many entries a prompt holds.
+    static let maxSnippetLength = 400
 
     private static func ageLabel(_ date: Date?, now: Date) -> String {
         guard let date else { return "" }

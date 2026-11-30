@@ -162,4 +162,48 @@ struct AskPolicyTests {
         #expect(output.contains("history"))
         #expect(output.contains("Flights to Milan"))
     }
+
+    /// Asking for the same page again, in a later turn of the same conversation: the page keeps its id, and the
+    /// new turn may open it again (the one-open rule is per turn, not per id).
+    @Test func ledgerReopensTheSameIdInALaterTurn() {
+        var ledger = AskLedger()
+        let page = AskTarget.page(url: URL(string: "https://www.google.com/search?q=flights+to+Milan")!,
+                                  title: "flights to Milan - Google Search")
+        ledger.beginTurn()
+        let first = ledger.issue(page)
+        let openedFirst = ledger.claimOpen()
+        #expect(ledger.resolve(first) == page)
+        #expect(openedFirst)
+
+        ledger.beginTurn()
+        let again = ledger.issue(page)
+        let openedAgain = ledger.claimOpen()
+        let openedTwice = ledger.claimOpen()
+        #expect(again == first)
+        #expect(ledger.resolve(again) == page)
+        #expect(openedAgain)
+        #expect(!openedTwice)
+    }
+
+    @Test func snippetsGetMoreRoomThanTitlesButStayCapped() {
+        let long = String(repeating: "Check-in from 15:00. ", count: 60)
+        var ledger = AskLedger()
+        let tabs = AskToolOutput.tabs(
+            [AskTabSummary(tabID: "t", title: long, host: "hotel.example", spaceName: "Personal", lastActiveAt: nil,
+                           snippet: long)],
+            ledger: &ledger, now: Date())
+        let columns = tabs.replacingOccurrences(of: "<content>\n", with: "")
+            .replacingOccurrences(of: "\n</content>", with: "").components(separatedBy: "\t")
+        #expect(columns.first?.hasPrefix("T") == true)
+        #expect(columns[1].count == AskToolOutput.maxFieldLength)
+        #expect(columns.last?.count == AskToolOutput.maxSnippetLength)
+        #expect(columns.last?.hasPrefix("Check-in from 15:00.") == true)
+
+        // No snippet: the row has no extra column.
+        let plain = AskToolOutput.tabs(
+            [AskTabSummary(tabID: "u", title: "Red lentil soup recipe", host: "food.example", spaceName: "Personal",
+                           lastActiveAt: nil)],
+            ledger: &ledger, now: Date())
+        #expect(plain.components(separatedBy: "\t").count == 5)
+    }
 }

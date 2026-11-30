@@ -25,7 +25,7 @@ public struct NLSentenceEmbedder: SentenceEmbedder {
 public struct PageMemoryHit: Sendable, Hashable {
     public let page: PageMemory   // vector stripped
     public let score: Double
-    public let snippet: String    // ~240 chars around the first term hit, else the lead
+    public let snippet: String    // ~320 chars around the passage richest in query terms, else the lead
 }
 
 /// All page-memory writes go through here, so the in-memory vector cache stays right.
@@ -199,6 +199,7 @@ public actor PageMemoryRetrieval {
     private static let stopwords: Set<String> = [
         "the", "a", "an", "that", "i", "used", "to", "for", "of", "tab", "page", "is", "was",
         "my", "me", "on", "in", "and", "with", "did", "do", "it", "this",
+        "what", "which", "where", "when", "how", "are",
     ]
 
     /// The words of a query that ranking looks for: lowercased, at least two characters, stopwords dropped.
@@ -221,15 +222,35 @@ public actor PageMemoryRetrieval {
         return min(1, hits / (3 * Double(terms.count)))
     }
 
+    static let snippetLength = 320
+
+    /// The passage of about `snippetLength` characters that holds the most different query terms (then the most
+    /// hits), else the lead. So "the hotel's check-in time" lands on the check-in line, not on the first "hotel".
     static func snippet(for page: PageMemory, terms: [String]) -> String {
         let text = page.text
-        for term in terms {
-            guard let range = text.range(of: term, options: .caseInsensitive) else { continue }
-            let start = text.index(range.lowerBound, offsetBy: -120, limitedBy: text.startIndex) ?? text.startIndex
-            let end = text.index(range.upperBound, offsetBy: 120, limitedBy: text.endIndex) ?? text.endIndex
-            return String(text[start..<end])
+        var hits: [(range: Range<String.Index>, term: Int)] = []
+        for (term, word) in terms.enumerated() {
+            var from = text.startIndex
+            // A few dozen hits per term are plenty to place the passage, and keep this cheap on long pages.
+            for _ in 0..<40 {
+                guard let range = text.range(of: word, options: .caseInsensitive, range: from..<text.endIndex) else { break }
+                hits.append((range, term))
+                from = range.upperBound
+            }
         }
-        return String(text.prefix(240))
+        let radius = snippetLength / 2
+        var best: (range: Range<String.Index>, terms: Int, hits: Int)?
+        for hit in hits {
+            let start = text.index(hit.range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
+            let end = text.index(hit.range.upperBound, offsetBy: radius, limitedBy: text.endIndex) ?? text.endIndex
+            let inside = hits.filter { $0.range.lowerBound >= start && $0.range.upperBound <= end }
+            let distinct = Set(inside.map(\.term)).count
+            if best.map({ distinct > $0.terms || (distinct == $0.terms && inside.count > $0.hits) }) ?? true {
+                best = (start..<end, distinct, inside.count)
+            }
+        }
+        guard let best else { return String(text.prefix(snippetLength)) }
+        return String(text[best.range])
     }
 
     static func stripVector(_ page: PageMemory) -> PageMemory {

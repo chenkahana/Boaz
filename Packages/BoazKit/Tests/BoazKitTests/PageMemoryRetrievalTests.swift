@@ -27,6 +27,23 @@ struct PageMemoryRetrievalTests {
         #expect(hits.first?.page.title == "Flight to Milan")
     }
 
+    /// The snippet is the passage holding most of the question's words, not the first place one of them shows up.
+    @Test func snippetIsTheBestMatchingPassage() async throws {
+        let retrieval = try retrievalWithoutEmbedding()
+        let lead = "Hotel Navigli Milano. Thank you for booking with us, your hotel stay is confirmed. "
+        let filler = String(repeating: "The breakfast room on the ground floor serves local pastries. ", count: 12)
+        let text = lead + filler + "Check-in time: from 15:00. Check-out time: until 11:00. " + filler
+        try await retrieval.remember(profileID: "p1", spaceID: nil, url: URL(string: "https://hotel.example/booking")!,
+                                     title: "Hotel Navigli Milano — your booking", host: "hotel.example", text: text,
+                                     at: t0)
+
+        let hits = try await retrieval.search("what was the hotel's check-in time", profileID: "p1",
+                                              preferSpaceID: nil, now: t0)
+        let snippet = try #require(hits.first?.snippet)
+        #expect(snippet.contains("Check-in time: from 15:00"))
+        #expect(snippet.count <= PageMemoryRetrieval.snippetLength + 20)
+    }
+
     @Test func recencyBreaksTies() async throws {
         let retrieval = try retrievalWithoutEmbedding()
         try await retrieval.remember(profileID: "p1", spaceID: nil, url: URL(string: "https://a.example/old")!,

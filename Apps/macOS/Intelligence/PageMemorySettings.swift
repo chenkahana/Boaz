@@ -72,7 +72,13 @@ struct PageMemorySettingsSection: View {
                 Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. Never in Incognito windows, and never synced. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
                     .foregroundStyle(.secondary)
             }
-            .task { await reload() }
+            .task {
+                await reload()
+                // Pages remembered or forgotten while Settings stays open.
+                for await _ in NotificationCenter.default.notifications(named: PageMemoryCapture.didChange) {
+                    await reload()
+                }
+            }
             .onChange(of: retentionDays) { PageMemoryCapture.shared.purge() }
         }
     }

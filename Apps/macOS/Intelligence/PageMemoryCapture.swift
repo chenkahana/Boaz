@@ -6,6 +6,8 @@ import Foundation
 /// for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off the main thread.
 final class PageMemoryCapture {
     static let shared = PageMemoryCapture()
+    /// Posted after pages are remembered or forgotten, so Settings' count follows while it stays open.
+    static let didChange = Notification.Name("BoazPageMemoryDidChange")
 
     private(set) var retrieval: PageMemoryRetrieval?
     private var store: BoazStore?
@@ -45,7 +47,10 @@ final class PageMemoryCapture {
     func purge() {
         guard let retrieval else { return }
         let days = Self.retentionDays
-        Task { try? await retrieval.purge(retentionDays: days) }
+        Task {
+            try? await retrieval.purge(retentionDays: days)
+            Self.postChange()
+        }
     }
 
     /// Pages remembered for the current space's profile, for the command bar; none while memory is off.
@@ -68,7 +73,10 @@ final class PageMemoryCapture {
         // A page of that space still in its dwell would be read right after the forget.
         pending.removeAll { $0.browser?.tab($0.tabID)?.spaceID == spaceID }
         #endif
-        return Task { try? await retrieval.forget(spaceID: spaceID) }
+        return Task {
+            try? await retrieval.forget(spaceID: spaceID)
+            Self.postChange()
+        }
     }
 
     func forgetAll() async {
@@ -78,6 +86,11 @@ final class PageMemoryCapture {
         pending.removeAll()
         #endif
         try? await retrieval.forgetAll()
+        Self.postChange()
+    }
+
+    private static func postChange() {
+        NotificationCenter.default.post(name: didChange, object: nil)
     }
 
     /// Bumped by each forget, so a capture already reading a page doesn't put it back afterwards.
@@ -169,6 +182,7 @@ final class PageMemoryCapture {
                                       title: text.title.isEmpty ? state.title : text.title, host: text.host,
                                       text: String(text.text.prefix(PageMemoryPolicy.maxExcerpt)),
                                       unlessForgottenSince: forgetCount)
+        Self.postChange()
     }
     #endif
 }

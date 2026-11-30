@@ -58,15 +58,28 @@ final class AskToolContext {
     }
 
     /// Deterministic matches for `query`, no model: open tabs by their words, page memory by meaning, history by
-    /// words. Each list is the profile's own; history and memory skip pages already open.
-    func candidates(for query: String, limit: Int = 5) async -> AskCandidates {
+    /// words. Each list is the profile's own; history and memory skip pages already open, and a remembered page
+    /// that is open lends its snippet to its tab instead. The command bar's rows leave out the tab being looked at;
+    /// the model's candidates (`includeActive`) keep it.
+    func candidates(for query: String, limit: Int = 5, includeActive: Bool = false) async -> AskCandidates {
         let terms = PageMemoryRetrieval.terms(from: query)
         guard let browser, let space, !browser.isIncognito, !terms.isEmpty else { return AskCandidates() }
         let allTabs = profileTabs()
-        let tabs = Self.rank(allTabs.filter { $0.id != browser.activeTabID }, terms: terms).prefix(limit)
+        let listable = includeActive ? allTabs : allTabs.filter { $0.id != browser.activeTabID }
         let profileID = space.profileID
         let memory = await PageMemoryCapture.shared.search(query, in: space, limit: limit)
             .filter { $0.page.profileID == profileID }
+        // An open hotel booking answers "the hotel's check-in time" from its remembered text.
+        var snippets: [String: String] = [:]
+        var remembered: [SidebarItem] = []
+        for hit in memory {
+            for tab in listable where snippets[tab.id] == nil && tab.url?.isSamePage(as: hit.page.url) == true {
+                snippets[tab.id] = hit.snippet
+                remembered.append(tab)
+            }
+        }
+        var tabs = Self.rank(listable, terms: terms)
+        tabs += remembered.filter { tab in !tabs.contains { $0.id == tab.id } }
         // History titles and addresses are offered even with page memory off (orchestrator decision, PLAN-22 review
         // M4), so "the tab I used to search flights to Milan" still works once that tab is closed. Never page text.
         let visits = (try? await browser.model.store?.historyCandidates(profileID: profileID, terms: terms)) ?? []
@@ -77,9 +90,9 @@ final class AskToolContext {
             shown.append(visit.url)
             if history.count == limit { break }
         }
-        return AskCandidates(tabs: Array(tabs), memory: memory.filter { hit in
+        return AskCandidates(tabs: Array(tabs.prefix(limit)), memory: memory.filter { hit in
             !allTabs.contains { $0.url?.isSamePage(as: hit.page.url) == true }
-        }, history: history)
+        }, history: history, snippets: snippets)
     }
 
     /// Tabs whose title or address contains a term, best first: a title hit counts 3, an address hit 2.
@@ -102,12 +115,12 @@ final class AskToolContext {
 
     // MARK: Formatting
 
-    func tabsOutput(_ tabs: [SidebarItem]) -> String {
+    func tabsOutput(_ tabs: [SidebarItem], snippets: [String: String] = [:]) -> String {
         let model = browser?.model
         let summaries = tabs.map { tab in
             AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
                           spaceName: tab.spaceID.flatMap { model?.space($0)?.title } ?? "Favorites",
-                          lastActiveAt: tab.lastActiveAt)
+                          lastActiveAt: tab.lastActiveAt, snippet: snippets[tab.id])
         }
         return AskToolOutput.tabs(summaries, ledger: &ledger, now: .now)
     }
@@ -115,13 +128,27 @@ final class AskToolContext {
     func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit]) -> String {
         let pages = memory.map { hit in
             AskMemoryItem(source: .pageMemory, title: hit.page.title, host: hit.page.host, url: hit.page.url,
-                          snippet: String(hit.snippet.prefix(160)), date: hit.page.lastVisitedAt)
+                          snippet: hit.snippet, date: hit.page.lastVisitedAt)
         }
         let visits = history.map { visit in
             AskMemoryItem(source: .history, title: visit.title ?? visit.url.absoluteString,
                           host: visit.url.host() ?? "", url: visit.url, snippet: nil, date: visit.visitedAt)
         }
         return AskToolOutput.memory(pages + visits, ledger: &ledger, now: .now)
+    }
+
+    /// The ledger ids of `found`'s entries, as `tabsOutput` and `pagesOutput` issued them, best first.
+    func ids(of found: AskCandidates) -> [String] {
+        found.tabs.map { ledger.issue(.tab(id: $0.id)) }
+            + found.memory.map { ledger.issue(.page(url: $0.page.url, title: $0.page.title)) }
+            + found.history.map { ledger.issue(.page(url: $0.url, title: $0.title ?? $0.url.absoluteString)) }
+    }
+
+    /// The id of the tab the person is looking at, when `listing` (a `tabsOutput` of `tabs`) kept it.
+    func activeTabID(in listing: String, of tabs: [SidebarItem]) -> String? {
+        guard let tabID = browser?.activeTabID, tabs.contains(where: { $0.id == tabID }) else { return nil }
+        let id = ledger.issue(.tab(id: tabID))
+        return listing.contains("\n\(id)\t") ? id : nil
     }
 
     /// The longest listing of at most `count` entries that fits in `tokens`; halving keeps every block closed.
@@ -136,21 +163,36 @@ final class AskToolContext {
 
     // MARK: Tools
 
+    /// Every open tab of the profile, the ones matching `query`'s words first: the model judges "a recipe" or "about
+    /// work" by the titles, which a word match alone would miss.
     func listTabs(matching query: String) async -> String {
-        var tabs = profileTabs()
-        let ranked = Self.rank(tabs, terms: PageMemoryRetrieval.terms(from: query))
-        if !ranked.isEmpty { tabs = ranked }
+        let tabs = Self.matchesFirst(profileTabs(), terms: PageMemoryRetrieval.terms(from: query))
         return await Self.fitting(min(tabs.count, 30), tokens: AIFeatures.contextSize / 5) {
             tabsOutput(Array(tabs.prefix($0)))
         }
     }
 
+    /// `tabs` ranked by `terms`, then the rest in their order.
+    static func matchesFirst(_ tabs: [SidebarItem], terms: [String]) -> [SidebarItem] {
+        let ranked = rank(tabs, terms: terms)
+        return ranked + tabs.filter { tab in !ranked.contains { $0.id == tab.id } }
+    }
+
+    /// Remembered and visited pages, and the open tabs whose remembered text matches, with their snippets.
     func searchMemory(_ query: String) async -> String {
-        let found = await candidates(for: query)
-        let pages = await Self.fitting(max(found.memory.count, found.history.count), tokens: AIFeatures.contextSize / 5) {
-            pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)))
+        let found = await candidates(for: query, includeActive: true)
+        var parts = memoryOn ? [] : [AskToolOutput.memoryOff]
+        let open = found.tabs.filter { found.snippets[$0.id] != nil }
+        if !open.isEmpty {
+            let tabs = await Self.fitting(open.count, tokens: AIFeatures.contextSize / 10) {
+                tabsOutput(Array(open.prefix($0)), snippets: found.snippets)
+            }
+            parts.append("Open tabs with matching text:\n\(tabs)")
         }
-        return memoryOn ? pages : AskToolOutput.memoryOff + "\n" + pages
+        parts.append(await Self.fitting(max(found.memory.count, found.history.count), tokens: AIFeatures.contextSize / 5) {
+            pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)))
+        })
+        return parts.joined(separator: "\n")
     }
 
     func readActivePage() async -> String {
@@ -216,6 +258,10 @@ final class AskToolContext {
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
                 return .failed("That page can't be opened.")
             }
+            // Opened again since it was listed (an earlier turn opened it): switch to that tab, no second copy.
+            if let tab = profileTabs().first(where: { $0.url?.isSamePage(as: url) == true }) {
+                return show(.tab(id: tab.id))
+            }
             let name = title.isEmpty ? url.host() ?? url.absoluteString : title
             if showsOwnProfile(browser, space) {
                 // In the current space, whichever of the profile's spaces the page was read in.
@@ -240,6 +286,8 @@ struct AskCandidates {
     var tabs: [SidebarItem] = []
     var memory: [PageMemoryHit] = []
     var history: [HistoryVisit] = []
+    /// Remembered text of open tabs whose page memory matched, by tab id.
+    var snippets: [String: String] = [:]
     var isEmpty: Bool { tabs.isEmpty && memory.isEmpty && history.isEmpty }
 }
 
