@@ -24,13 +24,13 @@ public struct PageSummary: Codable, Identifiable, Hashable, Sendable, FetchableR
     public var deletedAt: Date?
 
     /// Normalizes `url` (fragment stripped) and clips `title` and `summary` to the synced limits. The id is the
-    /// fingerprint of the page, the UTC day its content was first captured (`capturedAt`) and that content
-    /// (`contentHash`, a `PageMemoryStateFingerprint.textHash`).
+    /// fingerprint of the page, the device, the UTC day its content was first captured (`capturedAt`) and that
+    /// content (`contentHash`, a `PageMemoryStateFingerprint.textHash`).
     public init(profileID: String, deviceID: String, url: URL, title: String, summary: String,
                 visitedAt: Date, modifiedAt: Date, capturedAt: Date, contentHash: String) {
         let url = BoazStore.normalizedPageURL(url)
-        self.init(id: Self.identifier(profileID: profileID, url: url, captureDay: Self.captureDay(capturedAt),
-                                      contentHash: contentHash),
+        self.init(id: Self.identifier(profileID: profileID, deviceID: deviceID, url: url,
+                                      captureDay: Self.captureDay(capturedAt), contentHash: contentHash),
                   profileID: profileID, deviceID: deviceID, url: url, title: title, summary: summary,
                   visitedAt: visitedAt, modifiedAt: modifiedAt)
     }
@@ -52,12 +52,13 @@ public struct PageSummary: Codable, Identifiable, Hashable, Sendable, FetchableR
         self.visitedAt = visitedAt; self.modifiedAt = modifiedAt; self.deletedAt = nil
     }
 
-    /// "PageSummary/2", then `profileID`, the url, the capture day and the content hash, each prefixed by its UTF-8
-    /// byte count, hashed (as `SpaceRoute`): the record name shows neither the address, the date nor the content.
-    /// Same page, same content, same day is one entry, whichever device read it.
-    static func identifier(profileID: String, url: URL, captureDay: String, contentHash: String) -> String {
+    /// "PageSummary/2", then `profileID`, `deviceID`, the url, the capture day and the content hash, each prefixed
+    /// by its UTF-8 byte count, hashed (as `SpaceRoute`): the record name shows neither the address, the date nor
+    /// the content. Same page, same content, same day on one device is one entry; every entry has one writer.
+    static func identifier(profileID: String, deviceID: String, url: URL, captureDay: String,
+                           contentHash: String) -> String {
         var bytes = Data("PageSummary/2".utf8)
-        for field in [profileID, url.absoluteString, captureDay, contentHash] {
+        for field in [profileID, deviceID, url.absoluteString, captureDay, contentHash] {
             let encoded = Data(field.utf8)
             withUnsafeBytes(of: UInt64(encoded.count).bigEndian) { bytes.append(contentsOf: $0) }
             bytes.append(encoded)
@@ -96,6 +97,7 @@ public struct PageSummary: Codable, Identifiable, Hashable, Sendable, FetchableR
 
 public enum PageSummaryPolicy {
     public static let retentionDays = 90
+    /// Per profile, of one device's own entries.
     public static let maxPerProfile = 10_000
     public static let maxSummary = 600
     public static let maxTitle = 300
@@ -137,16 +139,18 @@ extension BoazStore {
     /// Writes this device's entry for `state` (design §1): one entry per page per capture day per device. A newer
     /// state of the page on the same day replaces that day's entry, at most once an hour (`replaceAfter`); a state
     /// held back by that hour is written at the page's next touch or state. Unchanged content seen again moves its
-    /// entry's `visitedAt` at most once a day (`rewriteAfter`). Never rewrites another device's entry. Throws
-    /// `PageMemoryError.privateProfile` for Incognito. Returns whether anything was written.
+    /// entry's `visitedAt` at most once a day (`rewriteAfter`). Writes nothing once the state is gone (forgotten
+    /// since the caller read it). Throws `PageMemoryError.privateProfile` for Incognito. Returns whether anything
+    /// was written.
     @discardableResult
     public func syncPageSummary(of state: PageMemoryState, deviceID: String, now: Date = .now) async throws -> Bool {
         guard state.profileID != PageMemoryPolicy.privateProfileID else { throw PageMemoryError.privateProfile }
         let entry = PageSummary(of: state, deviceID: deviceID, modifiedAt: now)
         let day = PageSummary.captureDay(state.capturedAt)
         return try await writer.write { db in
+            guard try PageMemoryState.exists(db, key: state.id) else { return false }
             if var existing = try PageSummary.fetchOne(db, key: entry.id) {
-                guard existing.deviceID == deviceID, entry.visitedAt > existing.visitedAt,
+                guard entry.visitedAt > existing.visitedAt,
                       now.timeIntervalSince(existing.modifiedAt) >= PageSummaryPolicy.rewriteAfter else { return false }
                 existing.visitedAt = entry.visitedAt
                 existing.title = entry.title
@@ -160,7 +164,7 @@ extension BoazStore {
                 .fetchAll(db)
                 .filter { $0.id != state.id && PageSummary.captureDay($0.capturedAt) == day }
                 .map { PageSummary(of: $0, deviceID: deviceID, modifiedAt: now).id }
-            let replaced = try PageSummary.filter(keys: sameDay).filter(Column("deviceID") == deviceID).fetchAll(db)
+            let replaced = try PageSummary.filter(keys: sameDay).fetchAll(db)
             if replaced.contains(where: { now.timeIntervalSince($0.modifiedAt) < PageSummaryPolicy.replaceAfter }) {
                 return false
             }
@@ -188,24 +192,37 @@ extension BoazStore {
     }
 
     /// A server deletion of this device's own entry still within retention (so not an expiry, even with a day of
-    /// clock skew) means another device forgot the page: its states here and this device's own page-memory row go
-    /// too, so they can't make the entry again. Runs inside `applyServerChanges`, before the entry is deleted.
-    static func forgetPageForgottenElsewhere(entryID: String, in db: Database, now: Date) throws {
+    /// clock skew) means another device forgot the page: no device deletes another's entries any other way (caps
+    /// count only their own). Its states here and this device's own page-memory row go too, so they can't make the
+    /// entry again. The age is the server's (the last copy synced), so a visit bump still unsent doesn't turn
+    /// another device's expiry into a forget. Nothing is forgotten for an entry already gone here (this device's
+    /// own deletion, replayed), or re-made here and unsent with no server copy known. Runs inside
+    /// `applyServerChanges`, before the entry is deleted. Returns whether anything was forgotten.
+    static func forgetPageForgottenElsewhere(entryID: String, in db: Database, now: Date) throws -> Bool {
         guard let deviceID = try localDeviceID(db), let entry = try PageSummary.fetchOne(db, key: entryID),
-              entry.deviceID == deviceID,
-              entry.visitedAt >= now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays - 1) * 86_400)
-        else { return }
+              entry.deviceID == deviceID else { return false }
+        let key: [String: any DatabaseValueConvertible] = ["recordType": SyncRecordType.pageSummary.rawValue,
+                                                            "recordID": entryID]
+        let server = try SyncRecordMeta.fetchOne(db, key: key)?.base
+            .flatMap { try? JSONDecoder().decode(PageSummary.self, from: $0) }
+        if server == nil, try SyncPendingChange.filter(key: key).filter(Column("isDeletion") == false).fetchCount(db) > 0 {
+            return false
+        }
+        guard (server ?? entry).visitedAt
+                >= now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays - 1) * 86_400) else { return false }
         let page: StatementArguments = [entry.profileID, entry.url.absoluteString]
         try db.execute(sql: "DELETE FROM pageMemoryState WHERE profileID = ? AND url = ?", arguments: page)
         try db.execute(sql: """
             DELETE FROM pageMemory WHERE profileID = ? AND url = ? AND syncedSummaryID IS NULL
             """, arguments: page)
+        return true
     }
 
     /// Retention, the same on every device whatever its local picker says: deletes entries last seen more than
-    /// `PageSummaryPolicy.retentionDays` ago, those of deleted profiles, and the oldest beyond the cap. Ordinary
-    /// deletes, so they leave iCloud and every device too (the earliest device to expire one deletes it). An entry
-    /// whose profile hasn't reached this device yet stays: the expiry and the cap bound it.
+    /// `PageSummaryPolicy.retentionDays` ago, those of deleted profiles, and this device's own oldest beyond the cap
+    /// (per profile; another device's entries are bounded by that device's cap and the expiry, never deleted by
+    /// this one's). Ordinary deletes, so they leave iCloud and every device too (the earliest device to expire one
+    /// deletes it). An entry whose profile hasn't reached this device yet stays: the expiry and the cap bound it.
     @discardableResult
     public func purgePageSummaries(now: Date = .now) async throws -> Int {
         let cutoff = now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400)
@@ -215,13 +232,14 @@ extension BoazStore {
                 DELETE FROM pageSummary WHERE profileID IN (SELECT id FROM profile WHERE deletedAt IS NOT NULL)
                 """)
             deleted += db.changesCount
-            for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageSummary") {
-                let excess = try PageSummary.filter(Column("profileID") == profileID).fetchCount(db)
-                    - PageSummaryPolicy.maxPerProfile
+            guard let deviceID = try Self.localDeviceID(db) else { return deleted }
+            for profileID in try String.fetchAll(db, sql: """
+                SELECT DISTINCT profileID FROM pageSummary WHERE deviceID = ?
+                """, arguments: [deviceID]) {
+                let own = PageSummary.filter(Column("profileID") == profileID && Column("deviceID") == deviceID)
+                let excess = try own.fetchCount(db) - PageSummaryPolicy.maxPerProfile
                 guard excess > 0 else { continue }
-                let oldest = try String.fetchAll(db, sql: """
-                    SELECT id FROM pageSummary WHERE profileID = ? ORDER BY visitedAt ASC LIMIT ?
-                    """, arguments: [profileID, excess])
+                let oldest = try String.fetchAll(db, own.select(Column("id")).order(Column("visitedAt")).limit(excess))
                 deleted += try PageSummary.deleteAll(db, keys: oldest)
             }
             return deleted

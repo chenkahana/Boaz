@@ -113,7 +113,9 @@ final class AskToolContext {
         tabs += remembered.filter { tab in !tabs.contains { $0.id == tab.id } }
         // History titles and addresses are offered even with page memory off (orchestrator decision, PLAN-22 review
         // M4), so "the tab I used to search flights to Milan" still works once that tab is closed. Never page text.
-        let visits = (try? await browser.model.store?.historyCandidates(profileID: nil, terms: terms)) ?? []
+        let cutoff = Date.now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400)
+        let visits = (try? await browser.model.store?.historyCandidates(profileID: nil, terms: terms,
+                                                                        since: cutoff)) ?? []
         var shown: [(url: URL?, profileID: String)] = allTabs.map { ($0.url, $0.profileID) }
             + memory.map { ($0.page.url, $0.page.profileID) }
         var history: [HistoryVisit] = []
@@ -382,7 +384,9 @@ final class AskToolContext {
         guard let browser, !browser.isIncognito, space != nil else { return (AskHistoryListing.answer([], period: period), []) }
         let (since, until) = AskHistoryListing.range(for: period)
         let open = openTabs()
-        let visits = (try? await browser.model.store?.recentHistory(profileID: nil, since: since, until: until)) ?? []
+        let cutoff = Date.now.addingTimeInterval(-Double(PageSummaryPolicy.retentionDays) * 86_400)
+        let visits = (try? await browser.model.store?.recentHistory(profileID: nil, since: max(since ?? cutoff, cutoff),
+                                                                    until: until)) ?? []
         let closed = visits.filter { visit in !open.contains { Self.shows($0, visit.url, of: visit.profileID) } }
         let title = { (visit: HistoryVisit) in visit.title?.isEmpty == false ? visit.title! : (visit.url.host() ?? visit.url.absoluteString) }
         let answer = AskHistoryListing.answer(closed.map(title), period: period)

@@ -196,9 +196,9 @@ extension BoazStore {
     /// Runs on the database's queue: a fetch batch of a few hundred records takes ~100 ms.
     public func applyServerChanges(modified: [CKRecord], deleted: [CKRecord.ID] = []) async throws
         -> [SyncPendingChange] {
-        try await writer.write { db in
+        let (requeue, forgotPages) = try await writer.write { db in
             try db.execute(sql: "INSERT OR REPLACE INTO syncSuppress(id) VALUES (1)")
-            var requeue: [SyncPendingChange] = []
+            var requeue: [SyncPendingChange] = [], forgotPages = false
             var parents = Set<String>(), profiles = Set<String>()
             for record in modified {
                 guard let (type, id) = SyncMapping.parse(record.recordID) else { continue }
@@ -211,7 +211,9 @@ extension BoazStore {
             for recordID in deleted {
                 guard let (type, id) = SyncMapping.parse(recordID) else { continue }
                 let key: [String: any DatabaseValueConvertible] = ["recordType": type.rawValue, "recordID": id]
-                if type == .pageSummary { try Self.forgetPageForgottenElsewhere(entryID: id, in: db, now: now) }
+                if type == .pageSummary, try Self.forgetPageForgottenElsewhere(entryID: id, in: db, now: now) {
+                    forgotPages = true
+                }
                 try db.execute(sql: "DELETE FROM \(type.tableName) WHERE id = ?", arguments: [id])
                 _ = try SyncRecordMeta.deleteOne(db, key: key)
                 _ = try SyncPendingChange.deleteOne(db, key: key)
@@ -221,8 +223,11 @@ extension BoazStore {
             try Self.breakParentLoops(from: parents, at: now, in: db)
             for parent in parents { _ = try Self.rebalanceChildren(of: parent, force: false, at: now, in: db) }
             for profile in profiles { _ = try Self.rebalanceSpaces(of: profile, force: false, at: now, in: db) }
-            return requeue
+            return (requeue, forgotPages)
         }
+        // A page forgotten on another device leaves no text behind here either (as a local forget).
+        if forgotPages { try await vacuumForgottenText() }
+        return requeue
     }
 
     private struct ApplyOutcome {

@@ -111,8 +111,9 @@ extension BoazStore {
 
     /// One entry per address in `profileID`'s history whose title or address contains any of `terms`, best match
     /// first: a title hit counts 3, an address hit 2, then the most recent visit. Never reads another profile;
-    /// `profileID` nil reads every profile but Incognito.
-    public func historyCandidates(profileID: String?, terms: [String], limit: Int = 20) async throws -> [HistoryVisit] {
+    /// `profileID` nil reads every profile but Incognito. Only visits from `since` on, when given.
+    public func historyCandidates(profileID: String?, terms: [String], since: Date? = nil,
+                                  limit: Int = 20) async throws -> [HistoryVisit] {
         guard !terms.isEmpty else { return [] }
         let patterns = terms.map(Self.containsPattern)
         let score = patterns.map { _ in "3 * (IFNULL(title, '') LIKE ? ESCAPE '\\') + 2 * (url LIKE ? ESCAPE '\\')" }
@@ -120,12 +121,13 @@ extension BoazStore {
         let match = patterns.map { _ in "title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'" }
             .joined(separator: " OR ")
         let pairs = patterns.flatMap { [$0, $0] }
-        let profile: StatementArguments = [profileID, profileID, PageMemoryPolicy.privateProfileID]
+        let profile: StatementArguments = [profileID, profileID, PageMemoryPolicy.privateProfileID, since, since]
         let arguments = StatementArguments(pairs) + profile + StatementArguments(pairs)
         return try await writer.read { db in
             try HistoryVisit.fetchAll(db, sql: """
                 SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt, \(score) AS score FROM historyVisit
-                WHERE (profileID = ? OR (? IS NULL AND profileID != ?)) AND (\(match))
+                WHERE (profileID = ? OR (? IS NULL AND profileID != ?)) AND (? IS NULL OR visitedAt >= ?)
+                  AND (\(match))
                 GROUP BY url ORDER BY score DESC, visitedAt DESC LIMIT \(max(1, limit))
                 """, arguments: arguments)
         }

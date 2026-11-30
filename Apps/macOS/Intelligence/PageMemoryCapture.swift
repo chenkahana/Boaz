@@ -43,18 +43,26 @@ final class PageMemoryCapture {
 
     private var summaryWatch: Task<Void, Never>?
 
-    /// Opens the memory over the library's store and drops what retention no longer keeps.
+    /// Opens the memory over the library's store and drops what retention no longer keeps, then again every hour,
+    /// so synced summaries leave iCloud 90 days on even while Boaz stays open.
     func start(_ model: MacModel) {
         guard retrieval == nil, let store = model.store else { return }
         self.store = store
-        store.setLocalDeviceID(model.deviceID)
         let retrieval = PageMemoryRetrieval(store: store, deviceID: model.deviceID)
         self.retrieval = retrieval
         guard !UITestMode.isActive else { return }
         PageMemorySummarizer.shared.start(store, retrieval: retrieval)
         purge()
         watchSyncedSummaries(store)
+        purgeTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3600))
+                self?.purge()
+            }
+        }
     }
+
+    private var purgeTimer: Task<Void, Never>?
 
     /// Copies in other devices' summaries 2 s after the synced ones last changed.
     private func watchSyncedSummaries(_ store: BoazStore) {

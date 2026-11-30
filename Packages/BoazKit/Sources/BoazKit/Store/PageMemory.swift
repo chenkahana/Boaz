@@ -291,8 +291,9 @@ extension BoazStore {
     }
 
     /// Retention: drops rows with `lastVisitedAt` < cutoff, rows whose space is gone, rows whose profile was
-    /// deleted, and the oldest beyond the cap. A copied iPhone page the cap drops loses its summary too, everywhere,
-    /// so it isn't copied back.
+    /// deleted, and this device's own oldest beyond the cap. Copies of other devices' pages never count toward the
+    /// cap: they are bounded by their entries (each writer's cap and the expiry), and deleting one's entry here
+    /// would make its device forget the page.
     @discardableResult
     public func purgePageMemory(before cutoff: Date) async throws -> Int {
         try await writer.write { db in
@@ -307,17 +308,12 @@ extension BoazStore {
                 """)
             deleted += db.changesCount
             for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageMemory") {
-                let count = try PageMemory.filter(Column("profileID") == profileID).fetchCount(db)
-                let excess = count - PageMemoryPolicy.maxPagesPerProfile
+                let own = PageMemory.filter(Column("profileID") == profileID && Column("syncedSummaryID") == nil)
+                let excess = try own.fetchCount(db) - PageMemoryPolicy.maxPagesPerProfile
                 guard excess > 0 else { continue }
-                let oldestIDs = try String.fetchAll(db, sql: """
-                    SELECT id FROM pageMemory WHERE profileID = ? ORDER BY lastVisitedAt ASC LIMIT ?
-                    """, arguments: [profileID, excess])
-                let summaryIDs = try String.fetchAll(db, PageMemory.filter(keys: oldestIDs)
-                    .filter(Column("syncedSummaryID") != nil).select(Column("syncedSummaryID")))
-                try PageSummary.deleteAll(db, keys: summaryIDs)
-                try PageMemory.deleteAll(db, keys: oldestIDs)
-                deleted += oldestIDs.count
+                let oldestIDs = try String.fetchAll(db, own.select(Column("id")).order(Column("lastVisitedAt"))
+                    .limit(excess))
+                deleted += try PageMemory.deleteAll(db, keys: oldestIDs)
             }
             return deleted
         }

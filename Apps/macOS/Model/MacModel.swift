@@ -117,6 +117,8 @@ final class MacModel {
             store = try BoazStore.onDisk(applicationSupportDirectory: UITestMode.storeDirectory ?? Self.debugStoreDirectory)
             #endif
             self.store = store
+            // Before the first sync: a server deletion of this Mac's own entry forgets the page here.
+            store.setLocalDeviceID(deviceID)
             if UITestMode.isActive {
                 // UI tests: a fresh, local-only store seeded from the fixture; no CloudKit sync, no background loops.
                 try await UITestFixtures.seedIfNeeded(store, deviceID: deviceID)
