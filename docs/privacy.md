@@ -30,28 +30,34 @@ collect, see or sell any of it.
 - **Page Memory and Ask (Mac).** Page Memory is on by default; turn it off in Settings › General › Page Memory.
   For each page you read, Boaz keeps an excerpt of its text, its title, its address, a short plain-language summary
   made on-device, and an embedding (a list of numbers that lets Ask find a page by meaning). They are kept on this
-  Mac, in Boaz's local database, for 90 days by default (30 days or a year if you choose). They are never synced or
-  uploaded, and pages in Incognito windows are never remembered. Never Remember skips sites you list, and Forget
-  Pages From… and Forget All Pages delete what was kept. Ask, in the ⌘T new-tab bar and the Ask Boaz panel, uses
-  Apple's on-device model and reads only the current profile's open tabs, its local history and, when it's on, its
-  Page Memory. Its conversations are kept in memory only and end when you close the window.
-- **Page states (Mac).** With Page Memory on, a page that has been in view for 4 seconds also gets a state: a three
-  to five sentence summary of what it showed, made on-device, with its title, address, when you first and last saw
-  it, an embedding of the summary, and a fingerprint of its text (hashes from which the text can't be read back).
-  A new state is added only when the page's content changes while you're on it; the page's text and HTML are never
-  kept. States are kept on this Mac only, never synced or uploaded, never for Incognito windows, for as long as
-  Page Memory keeps pages (the newest 50,000 per profile at most). Forget Pages From… deletes a space's states,
-  Forget All Pages deletes them all, and adding a site to Never Remember deletes its states.
-- **Pages read on the iPhone.** Remember Pages I Read is on by default where Apple Intelligence runs; turn it off in
-  Settings › Page Memory on the iPhone. For each page you read there for a few seconds, the iPhone keeps a short
-  summary (the page's address, title, two or three sentences made on-device and when you read it) and syncs it
-  through your private iCloud database, all of it end-to-end encrypted, so Ask on your Mac can find it. Only the
-  ids of your Boaz profile and device are stored in the clear. Each record is named by a one-way hash of the
-  profile and address, so iCloud can't read the address, but it could confirm one it guessed. This is the only part of your reading that leaves a device. The page's text, its embedding and
-  Incognito tabs never do, and summaries never go to a sync folder. Every summary is deleted everywhere after 90
-  days, or sooner if the Mac keeps pages for less. Forget Pages Read on This iPhone, the Mac's Forget Pages From… ›
-  Pages Read on iPhone, and Forget All Pages delete them on every device. A page on a site the Mac lists under Never
-  Remember stays encrypted in your iCloud until the Mac next syncs, which deletes it without keeping it.
+  Mac, in Boaz's local database, for 90 days by default (30 days or a year if you choose). The excerpt and the
+  embedding are never synced or uploaded, and pages in Incognito windows are never remembered. Never Remember skips
+  sites you list, and Forget Pages From… and Forget All Pages delete what was kept. Ask, in the ⌘T new-tab bar and
+  the Ask Boaz panel, uses Apple's on-device model and reads the open tabs of every space and profile on this Mac
+  (and the tabs your other devices sync), the local history of every profile and, when it's on, Page Memory with
+  the page summaries from your other devices (below). Every result says which device and space it comes from, so a
+  Work page can appear in an answer asked from a Personal space; keep that in mind when sharing your screen. Ask's
+  conversations are kept in memory only and end when you close the window.
+- **Page states (Mac and iPhone).** With Page Memory (Remember Pages I Read on the iPhone) on, a page that has been
+  in view for 4 seconds gets a state: a short summary of what it showed, made on-device, with its title, address,
+  when you first and last saw it, an embedding of the summary, and a fingerprint of its text (hashes from which the
+  text can't be read back). A new state is added only when the page's content changes; the page's text and HTML are
+  never kept. States stay on the device that made them, never for Incognito, for as long as Page Memory keeps pages
+  (the newest 50,000 per profile at most). Forget Pages From… deletes a space's states, Forget All Pages deletes them
+  all, and adding a site to Never Remember deletes its states.
+- **Synced page summaries (Mac and iPhone).** This is the only part of your reading that leaves a device. For each
+  page state, the device that read it syncs one summary through your private iCloud database, end-to-end encrypted:
+  the page's address, title, a short summary (at most 600 characters) and when you last saw it. Ask on every one of
+  your devices can then find it, across spaces. Only the ids of your Boaz profile and device are stored in the clear.
+  Each record is named by a one-way hash of the profile, address, the day the content was first seen and a
+  fingerprint of that content, so iCloud can't read any of them (it could confirm a guess only if it knew the exact
+  page text). A page keeps at most one summary a day, and a summary changes at most once an hour, so a busy page
+  doesn't fill your iCloud: at most 10,000 summaries per profile, about 20 MB. The page's text, its embedding, your
+  history and Incognito tabs never leave the device, and summaries never go to a sync folder. Every summary is
+  deleted everywhere 90 days after it was last seen, whatever the Mac's own Page Memory setting. Forget Pages Read on
+  This iPhone, the Mac's Forget Pages From… › Pages Read on Other Devices, and Forget All Pages delete them on every
+  device, and the device that read a forgotten page also forgets its states of it. A page on a site a Mac lists
+  under Never Remember is deleted, everywhere, the next time that Mac syncs, and it's never kept there.
 - **Optional sync folder.** If iCloud isn't available you can choose a folder (for example in iCloud Drive) to sync
   through. Boaz writes your library there and nowhere else.
 
