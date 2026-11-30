@@ -289,8 +289,8 @@ public enum AskHistoryListing {
         return .any
     }
 
-    /// "You closed 5 tabs today: “A”, “B”, …, and N more. Pick one to open it again." / "Nothing in your history
-    /// for yesterday." `titles` is already most recent first.
+    /// "Today you visited 5 pages you don't have open now: “A”, “B”, …, and N more. Pick one to open it again." /
+    /// "Nothing in your history for yesterday." `titles` is already most recent first.
     public static func answer(_ titles: [String], period: Period) -> String {
         let when: String? = period == .today ? "today" : period == .yesterday ? "yesterday" : nil
         guard !titles.isEmpty else {
@@ -298,9 +298,10 @@ public enum AskHistoryListing {
         }
         var list = titles.prefix(maxTitles).map(AskAnswerText.quoted).joined(separator: ", ")
         if titles.count > maxTitles { list += ", and \(titles.count - maxTitles) more" }
-        let closed = when.map { "You closed \(titles.count) tabs \($0): \(list)." }
-            ?? "You closed \(titles.count) tabs: \(list)."
-        return "\(closed) Pick one to open it again."
+        let pages = titles.count == 1 ? "1 page" : "\(titles.count) pages"
+        let visited = when.map { "\($0.prefix(1).uppercased() + $0.dropFirst()) you visited \(pages) you don't have open now" }
+            ?? "You visited \(pages) you don't have open now"
+        return "\(visited): \(list). Pick one to open it again."
     }
 
     /// The day `period` covers, as `since`..<`until`; `nil, nil` for `.any` (no bound).

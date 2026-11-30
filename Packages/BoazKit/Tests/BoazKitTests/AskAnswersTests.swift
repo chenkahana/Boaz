@@ -228,11 +228,13 @@ struct AskAnswersTests {
         #expect(AskHistoryListing.answer([], period: .any) == "Nothing in your history.")
         #expect(AskHistoryListing.answer([], period: .yesterday) == "Nothing in your history for yesterday.")
         #expect(AskHistoryListing.answer(["A", "B"], period: .today)
-            == "You closed 2 tabs today: “\(i("A"))”, “\(i("B"))”. Pick one to open it again.")
+            == "Today you visited 2 pages you don't have open now: “\(i("A"))”, “\(i("B"))”. Pick one to open it again.")
         #expect(AskHistoryListing.answer(["A", "B"], period: .any)
-            == "You closed 2 tabs: “\(i("A"))”, “\(i("B"))”. Pick one to open it again.")
+            == "You visited 2 pages you don't have open now: “\(i("A"))”, “\(i("B"))”. Pick one to open it again.")
         let many = AskHistoryListing.answer((1...10).map { "Tab \($0)" }, period: .any)
-        #expect(many.hasPrefix("You closed 10 tabs: “\(i("Tab 1"))”"))
+        #expect(many.hasPrefix("You visited 10 pages you don't have open now: “\(i("Tab 1"))”"))
+        #expect(AskHistoryListing.answer(["A"], period: .yesterday)
+            == "Yesterday you visited 1 page you don't have open now: “\(i("A"))”. Pick one to open it again.")
         #expect(many.hasSuffix("“\(i("Tab 8"))”, and 2 more. Pick one to open it again."))
     }
 
