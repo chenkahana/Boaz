@@ -9,17 +9,18 @@ All notable changes to Boaz are recorded here. The format follows
 ### Added
 
 - Mac: Ask in the new-tab popup. In the ⌘T bar, press ⇥ (or pick the Ask Boaz row) and describe a tab or page, like
-  "the tab where I looked up flights to Milan". Apple's on-device model looks through the current profile's open
-  tabs, history and Page Memory and opens the match; the matches it found stay listed to pick if it can't decide.
+  "the tab where I looked up flights to Milan". Apple's on-device model looks through every tab you had in the
+  last 90 days, open or closed, on all your devices and in every space, and opens the match, each result saying
+  which device and space it's from; the matches it found stay listed to pick if it can't decide.
   Not in Incognito, and nothing typed while asking goes to the search engine.
 - Mac: Ask also answers "which tabs did I close", "recently closed tabs" and "my history" with no topic word,
-  listing the profile's closed tabs and local history (today, yesterday or any time) to reopen.
+  listing the closed tabs and local history of every profile (today, yesterday or any time) to reopen.
 - Mac: The Ask Boaz chat panel (View › Ask Boaz, ⌥⌘K) beside the page. Each space has its own conversation, kept
   in memory only; the tabs and pages an answer opened or named show as chips to open again. It runs on Apple's
   on-device model and is hidden in Incognito and with Show AI features off.
 - Mac: Page Memory, on by default. Boaz keeps the text of the pages you read, and a short on-device summary of
-  each, so Ask can find them by meaning. It stays in Boaz's database on this Mac for 90 days by default, is never
-  synced, and never remembers Incognito windows. Turn it off, or change how long pages are kept, in Settings ›
+  each, so Ask can find them by meaning. The text stays in Boaz's database on this Mac for 90 days by default;
+  only the summaries sync (below), and Incognito windows are never remembered. Turn it off, or change how long pages are kept, in Settings ›
   General › Page Memory. Never Remember skips sites, and Forget Pages From… and Forget All Pages delete what it
   kept.
 - Mac: Page Memory keeps every state of a page you stay on. Once a page has been in view for 4 seconds, Boaz keeps
@@ -27,14 +28,18 @@ All notable changes to Boaz are recorded here. The format follows
   time its content really changes while you're on it, never overwriting the earlier ones. The same content seen
   again, then or on a later visit, adds nothing; clocks, "5 minutes ago" and view counters don't count as changes.
   Ask uses them with their times, so "the cheapest price I saw for Paris this morning" has an answer. Only the
-  summaries are kept, never the page's text, on this Mac only, never for Incognito, and Forget Pages From…, Forget
+  summaries are kept, never the page's text, never for Incognito, and Forget Pages From…, Forget
   All Pages and Never Remember delete them.
-- iPhone: Remember Pages I Read, on by default where Apple Intelligence runs. For each page you read for 8 seconds,
-  the iPhone keeps a short on-device summary and syncs it, encrypted, through your iCloud, so Ask on the Mac finds
-  pages you read on the iPhone too, from any space, labeled "on your iPhone". Never the page itself, never
-  Incognito tabs, never through a sync folder, and deleted everywhere after 90 days. Settings › Page Memory on the
-  iPhone turns it off and has Forget Pages Read on This iPhone; on the Mac, Forget Pages From… › Pages Read on
-  iPhone and Forget All Pages forget them everywhere.
+- Page summaries sync both ways. Every page you stay on for 4 seconds, on the Mac or the iPhone (Remember Pages I
+  Read, on by default where Apple Intelligence runs), gets a short on-device summary that syncs, encrypted, through
+  your iCloud, so Ask on each of your devices finds the pages you read on the others, across spaces. At most one
+  summary per page a day, never the page itself, never Incognito, never through a sync folder, and deleted
+  everywhere 90 days after you last saw it. Forget Pages Read on This iPhone, the Mac's Forget Pages From… › Pages
+  Read on Other Devices, and Forget All Pages forget them on every device.
+- iPhone: Ask in the address bar. Type `..` in the bar to ask your tabs, like "the tab where I looked up flights
+  to Milan": the answer and the matching tabs and pages, from all your devices, show under the bar, and a tap opens
+  one. The X goes back to searching; text that only contains `..` searches as usual. On-device, read-only, with
+  Show AI features on and never in Private tabs.
 - Mac: Site Styles: change how a site looks with your own CSS, saved for that site. Choose View › Edit Site Style…
   on any web page, type CSS or start from Hide Cookie Banners or Bigger Text, and see it on the page as you
   type. It applies every time the site loads, in that profile only, and stays on this Mac. Settings › Site Styles

@@ -48,16 +48,21 @@ collect, see or sell any of it.
 - **Synced page summaries (Mac and iPhone).** This is the only part of your reading that leaves a device. For each
   page state, the device that read it syncs one summary through your private iCloud database, end-to-end encrypted:
   the page's address, title, a short summary (at most 600 characters) and when you last saw it. Ask on every one of
-  your devices can then find it, across spaces. Only the ids of your Boaz profile and device are stored in the clear.
+  your devices can then find it, across spaces (each device keeps a copy of the others' summaries, with an
+  embedding made there, in its own database). Only the ids of your Boaz profile and device are stored in the clear.
   Each record is named by a one-way hash of the profile, address, the day the content was first seen and a
   fingerprint of that content, so iCloud can't read any of them (it could confirm a guess only if it knew the exact
   page text). A page keeps at most one summary a day, and a summary changes at most once an hour, so a busy page
   doesn't fill your iCloud: at most 10,000 summaries per profile, about 20 MB. The page's text, its embedding, your
   history and Incognito tabs never leave the device, and summaries never go to a sync folder. Every summary is
-  deleted everywhere 90 days after it was last seen, whatever the Mac's own Page Memory setting. Forget Pages Read on
+  deleted everywhere 90 days after it was last seen (at each device's next check, at least hourly while Boaz runs), whatever the Mac's own Page Memory setting. Forget Pages Read on
   This iPhone, the Mac's Forget Pages From… › Pages Read on Other Devices, and Forget All Pages delete them on every
   device, and the device that read a forgotten page also forgets its states of it. A page on a site a Mac lists
   under Never Remember is deleted, everywhere, the next time that Mac syncs, and it's never kept there.
+- **Ask (iPhone).** Typing `..` in the address bar asks your tabs. It uses Apple's on-device model and reads, read
+  only, the tabs open on this iPhone and the tabs your other devices sync, this iPhone's page states and the synced
+  summaries above, and, when the question is about it, the page you're looking at. It never runs in Private tabs or
+  with Show AI features off, never sends your question to the search engine, and keeps nothing once you leave it.
 - **Optional sync folder.** If iCloud isn't available you can choose a folder (for example in iCloud Drive) to sync
   through. Boaz writes your library there and nowhere else.
 
