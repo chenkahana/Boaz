@@ -118,6 +118,8 @@ extension BoazStore {
     static let cloudEnvironmentKey = "cloudEnvironment"
     /// Set when the user deleted Boaz's iCloud data; sync stays off until they ask for it again.
     static let cloudPurgedKey = "cloudPurged"
+    /// The record types the build that saved the engine state syncs (`SyncRecordType`, comma-separated).
+    static let syncedTypesKey = "syncedTypes"
 
     // MARK: Outgoing
 
@@ -229,9 +231,12 @@ extension BoazStore {
     private static func apply<R: SyncableRecord>(_: R.Type, record: CKRecord, id: String, in db: Database) throws
         -> ApplyOutcome {
         // A record this build can't read (another version, or a bad copy) is skipped: throwing would lose the whole
-        // batch, and the engine would fetch the same batch again forever.
-        guard var server = try? R(cloudRecord: record), server.survivesStorage, server.hasOnlyWebAddresses
-        else { return ApplyOutcome() }
+        // batch, and the engine would fetch the same batch again forever. Its change tag is still kept, so an upload
+        // of this device's copy saves over it instead of conflicting again on every send.
+        guard var server = try? R(cloudRecord: record), server.survivesStorage, server.hasOnlyWebAddresses else {
+            try storeMeta(record, id: id, base: nil as R?, in: db)
+            return ApplyOutcome()
+        }
         let local = try R.fetchOne(db, key: id)
         if let local { server.keepDeviceLocalFields(from: local) }
         let key: [String: any DatabaseValueConvertible] = ["recordType": R.syncType.rawValue, "recordID": id]

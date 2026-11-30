@@ -177,7 +177,17 @@ public final class CloudKitSync {
 
     /// `uploadAll`: this is the first account this library syncs with, so every local record goes up.
     private func startEngine(database: CKDatabase, uploadAll: Bool) {
-        let saved = store.loadSyncEngineState()
+        var saved = store.loadSyncEngineState()
+        // A build that predates a record type skipped its records, and its saved state moved past them (a Mac before
+        // 0.5.0 never kept iPhone page summaries). A build that syncs more types starts once without that state, so
+        // its first fetch brings the whole zone.
+        let types = SyncRecordType.allCases.map(\.rawValue).joined(separator: ",")
+        if saved != nil, store.syncSetting(BoazStore.syncedTypesKey) != types {
+            Self.log.notice("This build syncs more record types: fetching everything again")
+            try? store.clearSyncEngineState()
+            saved = nil
+        }
+        try? store.setSyncSetting(types, for: BoazStore.syncedTypesKey)
         var configuration = CKSyncEngine.Configuration(database: database, stateSerialization: saved, delegate: self)
         configuration.automaticallySync = true
         let engine = CKSyncEngine(configuration)
