@@ -1,0 +1,219 @@
+import Foundation
+
+// MARK: - Tool policy
+
+/// The only tools Ask can ever run. Closed: adding one is a code change and a review, never a runtime act.
+public enum AskToolName: String, CaseIterable, Sendable {
+    case searchBrowsingMemory
+    case readActivePage
+    case listTabs
+    case openTab
+}
+
+public enum AskPolicyError: Error, Equatable {
+    case notAllowed(String)
+    case duplicate(String)
+}
+
+/// The tool set of one session. Its only initializer rejects any name outside `AskToolName`; it has no mutators.
+public struct AskToolRegistry: Sendable, Equatable {
+    public let names: [AskToolName]
+
+    public init(names rawNames: [String]) throws {
+        var seen = Set<AskToolName>()
+        var resolved: [AskToolName] = []
+        for raw in rawNames {
+            guard let name = AskToolName(rawValue: raw) else { throw AskPolicyError.notAllowed(raw) }
+            guard seen.insert(name).inserted else { throw AskPolicyError.duplicate(raw) }
+            resolved.append(name)
+        }
+        names = resolved
+    }
+
+    /// All four tools, in declaration order. Every real Ask session uses this.
+    public static let standard = try! AskToolRegistry(names: AskToolName.allCases.map(\.rawValue))
+
+    public func allows(_ name: String) -> Bool {
+        guard let toolName = AskToolName(rawValue: name) else { return false }
+        return names.contains(toolName)
+    }
+}
+
+// MARK: - Ledger
+
+/// What `openTab` may open: only something this conversation listed. Never a bare URL.
+public enum AskTarget: Hashable, Sendable {
+    case tab(id: String)
+    case page(url: URL, title: String)
+}
+
+/// Issues short ids ("T1", "P1") for listed tabs/pages and resolves only those. One open per turn.
+///
+/// Ids are always generated here, never taken from tool or page content, so a resolved id can never be a URL an
+/// injected page suggested: `resolve` only ever matches something `issue` handed out.
+public struct AskLedger: Sendable {
+    private var idsByTarget: [AskTarget: String] = [:]
+    private var targetsByID: [String: AskTarget] = [:]
+    private var nextTabIndex = 1
+    private var nextPageIndex = 1
+    private var openClaimedThisTurn = false
+
+    public init() {}
+
+    /// Same target → same id, so repeated listings (e.g. across turns) stay stable.
+    @discardableResult
+    public mutating func issue(_ target: AskTarget) -> String {
+        if let existing = idsByTarget[target] { return existing }
+        let id: String
+        switch target {
+        case .tab:
+            id = "T\(nextTabIndex)"
+            nextTabIndex += 1
+        case .page:
+            id = "P\(nextPageIndex)"
+            nextPageIndex += 1
+        }
+        idsByTarget[target] = id
+        targetsByID[id.uppercased()] = target
+        return id
+    }
+
+    /// Trims and case-folds `id`, then looks it up among ids this ledger has issued. Anything else, a URL included,
+    /// resolves to nil.
+    public func resolve(_ id: String) -> AskTarget? {
+        let key = id.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        return targetsByID[key]
+    }
+
+    /// Call at the start of each turn to reset the one-open-per-turn claim. Issued ids are kept.
+    public mutating func beginTurn() {
+        openClaimedThisTurn = false
+    }
+
+    /// True the first time it's called in a turn, false after — enforces "one open per turn".
+    public mutating func claimOpen() -> Bool {
+        guard !openClaimedThisTurn else { return false }
+        openClaimedThisTurn = true
+        return true
+    }
+}
+
+// MARK: - Untrusted content
+
+public enum UntrustedContent {
+    /// Wraps untrusted text (page text, tab titles, anything that came from a website) in `<content>…</content>`
+    /// markers, stripping any such markers the text already contains so there is always exactly one pair.
+    public static func delimited(_ text: String) -> String {
+        let clean = text
+            .replacingOccurrences(of: "<content>", with: "")
+            .replacingOccurrences(of: "</content>", with: "")
+        return "<content>\n\(clean)\n</content>"
+    }
+}
+
+// MARK: - Tool-output formatting
+
+public struct AskTabSummary: Sendable {
+    public let tabID: String
+    public let title: String
+    public let host: String
+    public let spaceName: String
+    public let lastActiveAt: Date?
+
+    public init(tabID: String, title: String, host: String, spaceName: String, lastActiveAt: Date?) {
+        self.tabID = tabID
+        self.title = title
+        self.host = host
+        self.spaceName = spaceName
+        self.lastActiveAt = lastActiveAt
+    }
+}
+
+/// Where an `AskMemoryItem` came from: a remembered page (with a text snippet) or plain history (title and URL
+/// only, never page text).
+public enum AskMemoryItemSource: Sendable, Equatable {
+    case pageMemory
+    case history
+}
+
+/// A candidate Ask can offer from the user's own data. Defined here, independent of PLAN-22 slice S1's page-memory
+/// store, so S2 has no dependency on S1; S1 maps its `PageMemoryHit` to this when both land.
+public struct AskMemoryItem: Sendable, Equatable {
+    public let source: AskMemoryItemSource
+    public let title: String
+    public let host: String
+    public let url: URL
+    /// Text around the match. Always nil for `.history`: history holds only title and URL, never page text.
+    public let snippet: String?
+    public let date: Date
+
+    public init(source: AskMemoryItemSource, title: String, host: String, url: URL, snippet: String?, date: Date) {
+        self.source = source
+        self.title = title
+        self.host = host
+        self.url = url
+        self.snippet = snippet
+        self.date = date
+    }
+}
+
+/// Formats tool results. Every string that came from a website or a tab title goes through `UntrustedContent
+/// .delimited`, so the whole formatted block is wrapped exactly once, with any markers the content itself tried to
+/// inject already stripped.
+public enum AskToolOutput {
+    public static func tabs(_ tabs: [AskTabSummary], ledger: inout AskLedger, now: Date) -> String {
+        guard !tabs.isEmpty else { return "No open tabs." }
+        let lines = tabs.map { tab -> String in
+            let id = ledger.issue(.tab(id: tab.tabID))
+            return "\(id)\t\(tab.title)\t\(tab.host)\t\(tab.spaceName)\t\(ageLabel(tab.lastActiveAt, now: now))"
+        }
+        return UntrustedContent.delimited(lines.joined(separator: "\n"))
+    }
+
+    public static func memory(_ items: [AskMemoryItem], ledger: inout AskLedger, now: Date) -> String {
+        guard !items.isEmpty else { return "No matching pages." }
+        let lines = items.map { item -> String in
+            let id = ledger.issue(.page(url: item.url, title: item.title))
+            let kind = item.source == .history ? "history" : "page"
+            let snippet = item.snippet.map { "\t\($0)" } ?? ""
+            return "\(id)\t\(kind)\t\(item.title)\t\(item.host)\t\(ageLabel(item.date, now: now))\(snippet)"
+        }
+        return UntrustedContent.delimited(lines.joined(separator: "\n"))
+    }
+
+    /// Shown (and told to the model) whenever page memory is off: Ask still works, but only over open tabs.
+    public static let memoryOff = "Page memory is off. Only open tabs are available."
+
+    public static func page(title: String, host: String, text: String) -> String {
+        UntrustedContent.delimited("\(title)\t\(host)\n\(text)")
+    }
+
+    private static func ageLabel(_ date: Date?, now: Date) -> String {
+        guard let date else { return "" }
+        let seconds = max(0, now.timeIntervalSince(date))
+        switch seconds {
+        case ..<60: return "just now"
+        case ..<3_600: return "\(Int(seconds / 60))m ago"
+        case ..<86_400: return "\(Int(seconds / 3_600))h ago"
+        default: return "\(Int(seconds / 86_400))d ago"
+        }
+    }
+}
+
+// MARK: - Overflow restart summary
+
+/// Deterministic restart context after a context overflow: the last 3 turns, question plus the first 150 chars of
+/// each answer, kept to 600 chars of content. It goes into the next session's first prompt, delimited, never into
+/// instructions.
+public enum AskTranscriptSummary {
+    public static func make(_ turns: [(question: String, answer: String)]) -> String {
+        let recent = turns.suffix(3)
+        let lines = recent.map { turn -> String in
+            let answer = String(turn.answer.prefix(150))
+            return "Q: \(turn.question)\nA: \(answer)"
+        }
+        var body = lines.joined(separator: "\n")
+        if body.count > 600 { body = String(body.prefix(600)) }
+        return UntrustedContent.delimited(body)
+    }
+}
