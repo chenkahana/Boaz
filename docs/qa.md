@@ -141,15 +141,15 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 Measure a Release build. Write down the number for each row and compare it with the previous cycle. Anything worse
 than the previous cycle is a bug.
 
-| What | How | Baseline (Mac, Debug, before #12) | iPhone, Release simulator, trend only (49ff770, 2026-11-29) |
-|---|---|---|---|
-| Launch to first window | Time from launch until the window is drawn, warm | 1.7–2.9 s | 3.39 s (3.10–3.78, n=7): terminated app, `boaz://open` deep link until the page's load event |
-| New tab to page title | `open -a <copy> <url>` (the 150-tabs row's own mechanism), until the title shows | 0.7–3.1 s, depending on the site | 0.67 s (0.63–0.76, n=7), local page, deep link until load |
-| Typing in the command bar with a large history | Import or load about 50,000 visits, then type; each keystroke must feel instant | ~14 ms of main-thread time per keystroke | not run: no iOS history fixture |
-| Many tabs | Open 150 tabs. The time to open the next one must stay flat | Grew from 1.1 s to 1.8 s | 150 tabs, pass (no crash, same pid, 16 live pages): first 10 median 0.68 s, last 10 0.64 s |
-| Archive Today's Tabs with 150+ tabs | Time until the sidebar settles | 2.9 s | iPhone has no Archive Today's Tabs; the stale-tab sweep archived 150 aged tabs (1 kept as on screen) in 0.37 s (0.32–0.39, n=3), pass |
-| Memory | `footprint -p Boaz` with 10 and with 150 tabs | 85–150 MB for the app process, peak 273 MB | 10 local pages: app 147 MB (peak 158 MB), 10 WebContent 192 MB |
-| Memory (iPhone, simulator trend only) | `footprint` on Release iOS Simulator (`Boaz` + `WebContent`) with 1, 10, and 15 live tabs | 1 tab: app 78 MB / 1 WebContent 48 MB; 10 tabs: app 193 MB (peak 203 MB) / 10 WebContent 501 MB; 15 tabs: app 246 MB (peak 256 MB) / 15 WebContent 754 MB (~+10.6 MB app, ~+50 MB WebContent per live tab; Mac-host simulator trend until device numbers exist, 2026-11-29) | see column |
+| What | How | Baseline (Mac, Debug, before #12) | Mac, Chromium DMG v0.4.48 Release (2026-11-30) | iPhone, Release simulator, trend only (49ff770, 2026-11-29) |
+|---|---|---|---|---|
+| Launch to first window | Time from launch until the window is drawn, warm | 1.7–2.9 s | 0.81 s (0.75–0.96, n=7) | 3.39 s (3.10–3.78, n=7): terminated app, `boaz://open` deep link until the page's load event |
+| New tab to page title | `open -a <copy> <url>` (the 150-tabs row's own mechanism), until the title shows | 0.7–3.1 s, depending on the site | local page 0.14 s (0.14–0.61, n=7); real sites 0.36 s (0.14–0.74, n=4) | 0.67 s (0.63–0.76, n=7), local page, deep link until load |
+| Typing in the command bar with a large history | Import or load about 50,000 visits, then type; each keystroke must feel instant | ~14 ms of main-thread time per keystroke | not run: needs Accessibility grant (Chen) | not run: no iOS history fixture |
+| Many tabs | Open 150 tabs. The time to open the next one must stay flat | Grew from 1.1 s to 1.8 s | flat, pass: first 10 median 0.16 s, last 10 0.22 s | 150 tabs, pass (no crash, same pid, 16 live pages): first 10 median 0.68 s, last 10 0.64 s |
+| Archive Today's Tabs with 150+ tabs | Time until the sidebar settles | 2.9 s | not run: needs Accessibility grant (Chen) | iPhone has no Archive Today's Tabs; the stale-tab sweep archived 150 aged tabs (1 kept as on screen) in 0.37 s (0.32–0.39, n=3), pass |
+| Memory | `footprint -p Boaz` with 10 and with 150 tabs | 85–150 MB for the app process, peak 273 MB | 10 tabs: 229 MB over 10 processes (peak 424 MB); 150 tabs: 284 MB over 10 processes (peak 473 MB) | 10 local pages: app 147 MB (peak 158 MB), 10 WebContent 192 MB |
+| Memory (iPhone, simulator trend only) | `footprint` on Release iOS Simulator (`Boaz` + `WebContent`) with 1, 10, and 15 live tabs | 1 tab: app 78 MB / 1 WebContent 48 MB; 10 tabs: app 193 MB (peak 203 MB) / 10 WebContent 501 MB; 15 tabs: app 246 MB (peak 256 MB) / 15 WebContent 754 MB (~+10.6 MB app, ~+50 MB WebContent per live tab; Mac-host simulator trend until device numbers exist, 2026-11-29) | n/a | see column |
 
 These numbers were taken by hand on WebKit Debug builds before #12 (PR #22 added the table; no method, machine or
 run count was recorded), on an engine this product no longer ships. They are kept only for reference, one cycle,
@@ -168,9 +168,9 @@ than by hoping the isolation holds.
 
 - **Run it:** `Tools/perf/run.sh [dmg-tag] [N]` (default `v0.4.48`, `N=7`). Only on the orchestrator's go, with the
   Mac idle and on AC power, and never while Chen is screen-sharing — every row opens a real window, and typing/
-  archive (skipped by default; see below) also drive the keyboard. Chen's own production Boaz may stay running
-  (different bundle id); no other `com.chenkahana.boaz.chromium.dev` process may be, PLAN-16 dev builds included.
-  Takes about 25 minutes. Writes `results.json` and `results.md` (the table below's format) under
+  archive (skipped by default; see below) also drive the keyboard. Quit Chen's production Boaz first: it writes its
+  own library while it runs, which trips the library guard. No other `com.chenkahana.boaz.chromium.dev` process may
+  run either, PLAN-16 dev builds included. Takes about 3 minutes without typing and archive. Writes `results.json` and `results.md` (the table below's format) under
   `~/tmp/codex/boaz-perf/<UTC timestamp>/`.
 - **Fixtures:** `Tools/perf/seed` (SwiftPM, `BoazKit`'s public API only — `recordVisit`, `save`, `updateSpace`)
   seeds each row's throwaway `HOME` with the 50,000-visit history or the 10/150 Today-tab variants it needs, at
@@ -210,8 +210,10 @@ than by hoping the isolation holds.
   (download, verify, mount, re-brand, re-sign, verify) and the page server exercised for real; see
   plan/items/04-performance-baselines.md's Progress log). The first live Mac run (2026-11-29) stopped after one
   launch sample: the library guard saw Chen's running production Boaz write its own cookie file, which the guard
-  can't tell apart from a leak. The `Mac, Chromium DMG 0.4.48 Release` column waits for that guard to be revised or
-  for a run with production Boaz quit.
+  can't tell apart from a leak. The Mac column above comes from a run with production Boaz quit (2026-11-30,
+  Mac15,6 M3 Pro, macOS 26.6.2, AC power, four other sessions' simulators booted in the background); quit it before
+  every run. Launch is warm (the first, discarded sample was 4.6 s). The 150-tab memory row shows 10 processes
+  because tabs that were never shown don't load a page.
 
 To see where main-thread time goes, run `sample Boaz 5 -file out.txt` while doing the slow thing, or use Instruments
 (Time Profiler, plus Allocations for memory).

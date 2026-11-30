@@ -66,7 +66,8 @@ All notable changes to Boaz are recorded here. The format follows
   memory drive the app through the automation channel or `open -a <copy> <url>`, with no Accessibility grant
   needed; only typing and archive still need one and are skipped by default. The iPhone app now has trend-only simulator
   numbers for launch, new tab, 150 tabs, archive and memory, and the Mac launch row no longer counts the timing
-  helper's own startup.
+  helper's own startup. The Mac now has its first Chromium numbers too: launch 0.81 s, a new tab 0.14 s, and opening
+  150 tabs stays flat.
 - Mac: Boaz runs on Chromium 159.0.8154.34, up from 157.0.8103.51. That brings in the security fixes Google shipped
   in Chrome 157.0.8103.78, 158 and 159, including several rated Critical.
 

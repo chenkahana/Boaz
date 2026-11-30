@@ -221,7 +221,16 @@ def run_precheck_guards(perf_copy: Path) -> tuple[dict, Path]:
 
 def run_postcheck_guards(before: dict, dev_prefs_backup: Path) -> None:
     guard_no_other_dev_instance_running()
-    guard_library_untouched(before, snapshot_real_library())
+    after = snapshot_real_library()
+    # A walk can race a system daemon in the container and miss a few files; seen once (2026-11-30), back to the
+    # exact "before" a second later. Re-read before aborting; anything short of an exact match still aborts.
+    for _ in range(3):
+        if after == before:
+            break
+        log(f"real-library fingerprint differed, re-reading: {json.dumps(after, sort_keys=True)}")
+        time.sleep(1)
+        after = snapshot_real_library()
+    guard_library_untouched(before, after)
     restore_dev_prefs(dev_prefs_backup)
 
 
@@ -438,7 +447,21 @@ def launch_app(app_path: Path, home: Path, *, automation: bool = False) -> int:
     subprocess.run(["open", "-n", "-a", str(app_path),
                     "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}",
                     "--args", *args], check=True)
-    return wait_for_pid(app_path)
+    pid = wait_for_pid(app_path)
+    if automation:
+        wait_for_automation_record(home)
+    return pid
+
+
+def wait_for_automation_record(home: Path, timeout: float = 20.0) -> None:
+    """The host publishes its record about a second after the process appears; asking earlier exits the run."""
+    record_dir = automation_record_dir(home)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if record_dir.is_dir() and any(record_dir.glob("boaz-*.json")):
+            return
+        time.sleep(0.05)
+    raise Abort(f"no automation record in {record_dir} within {timeout}s")
 
 
 def wait_for_pid(app_path: Path, timeout: float = 15.0) -> int:

@@ -4,7 +4,7 @@
 # Only ever run this on the orchestrator's explicit go, with the Mac idle and on AC power, and never while Chen
 # is screen-sharing: every row drives a real GUI window. Typing and archive are skipped by default (they still
 # drive the keyboard through System Events and need an Accessibility grant — pass --include-accessibility-rows to
-# perf.py directly once Chen has granted one). Chen's own production Boaz may stay running — the perf copy launches
+# perf.py directly once Chen has granted one). Quit Chen's own production Boaz first: it writes its own library while running, which trips the library guard. The perf copy launches
 # under the development identity (com.chenkahana.boaz.chromium.dev), a different bundle id, so it can't reach his
 # copy — but no OTHER com.chenkahana.boaz.chromium.dev process (including a PLAN-16 dev build) may be running; see
 # perf.py's guard_no_other_dev_instance_running.
@@ -13,7 +13,7 @@
 #   dmg-tag  Published release tag to measure (default v0.4.48).
 #   N        Samples per row after one discarded warm-up (default 7; see perf.py's `summarize`).
 #
-# Writes <run-dir>/results.json and results.md; prints the markdown table to stdout. Takes roughly 25 minutes.
+# Writes <run-dir>/results.json and results.md; prints the markdown table to stdout. Takes about 3 minutes without typing and archive.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
