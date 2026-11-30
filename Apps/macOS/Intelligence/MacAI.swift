@@ -51,16 +51,23 @@ private struct ChromiumPageAssistantSheet: View {
     var explaining: String?
     @State private var adapter: ChromiumEnginePageAdapter?
     @State private var failure: String?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Group {
+        ZStack {
             if let adapter {
                 PageAssistantView(title: adapter.state.title,
                     host: adapter.state.url?.host() ?? "", mode: mode, explaining: explaining,
                     extractText: { try await PageText.extractThrowing(from: adapter) })
             } else if let failure {
-                ContentUnavailableView("Couldn't Read This Page", systemImage: "doc.text.magnifyingglass",
-                                       description: Text(failure))
+                ContentUnavailableView {
+                    Label("Couldn't Read This Page", systemImage: "doc.text.magnifyingglass")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                .frame(minWidth: 460, minHeight: 300)
             } else {
                 DelayedProgressView(isLoading: true, title: "Opening page…")
             }

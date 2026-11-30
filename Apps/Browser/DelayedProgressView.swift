@@ -9,7 +9,8 @@ struct DelayedProgressView: View {
     @State private var visible = false
 
     var body: some View {
-        Group {
+        // A ZStack, not a Group: an empty Group passes .task to no child, so the gate would never start.
+        ZStack {
             if visible {
                 if let title { ProgressView(title) } else { ProgressView() }
             }
