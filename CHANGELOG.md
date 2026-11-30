@@ -17,10 +17,11 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: The Ask Boaz chat panel (View › Ask Boaz, ⌥⌘K) beside the page. Each space has its own conversation, kept
   in memory only; the tabs and pages an answer opened or named show as chips to open again. It runs on Apple's
   on-device model and is hidden in Incognito and with Show AI features off.
-- Mac: Page Memory, off by default. Turn it on in Settings › General › Page Memory, and Boaz keeps the text of the
-  pages you read so Ask can find them by meaning. It stays in Boaz's database on this Mac for 90 days by default,
-  is never synced, and never remembers Incognito windows. Never Remember skips sites, and Forget Pages From… and
-  Forget All Pages delete what it kept.
+- Mac: Page Memory, on by default. Boaz keeps the text of the pages you read, and a short on-device summary of
+  each, so Ask can find them by meaning. It stays in Boaz's database on this Mac for 90 days by default, is never
+  synced, and never remembers Incognito windows. Turn it off, or change how long pages are kept, in Settings ›
+  General › Page Memory. Never Remember skips sites, and Forget Pages From… and Forget All Pages delete what it
+  kept.
 - Mac: Site Styles: change how a site looks with your own CSS, saved for that site. Choose View › Edit Site Style…
   on any web page, type CSS or start from Hide Cookie Banners or Bigger Text, and see it on the page as you
   type. It applies every time the site loads, in that profile only, and stays on this Mac. Settings › Site Styles

@@ -332,6 +332,10 @@ public final class BoazStore: Sendable {
                 t.uniqueKey(["profileID", "url"])
             }
         }
+        // Nullable, filled in the background after capture; never synced, like v11.
+        migrator.registerMigration("v12-page-memory-summary") { db in
+            try db.alter(table: "pageMemory") { t in t.add(column: "summary", .text) }
+        }
         return migrator
     }
 

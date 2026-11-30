@@ -14,17 +14,20 @@ public struct PageMemory: Codable, Identifiable, Hashable, Sendable, FetchableRe
     public var contentHash: String // SHA-256 hex of text, skip re-embedding when unchanged
     public var language: String?   // NLLanguage raw value the vector was made for
     public var vector: Data?       // Float32 little-endian × dimension; nil when no embedding for language
+    /// 2-3 plain sentences, filled in the background after capture; nil until then. Re-made only when `contentHash`
+    /// changes. Never synced (same as every other column here).
+    public var summary: String?
     public var capturedAt: Date
     public var lastVisitedAt: Date
 
     public static let databaseTableName = "pageMemory"
 
     public init(id: String, profileID: String, spaceID: String?, url: URL, host: String, title: String,
-                text: String, contentHash: String, language: String?, vector: Data?,
+                text: String, contentHash: String, language: String?, vector: Data?, summary: String? = nil,
                 capturedAt: Date, lastVisitedAt: Date) {
         self.id = id; self.profileID = profileID; self.spaceID = spaceID; self.url = url; self.host = host
         self.title = title; self.text = text; self.contentHash = contentHash; self.language = language
-        self.vector = vector; self.capturedAt = capturedAt; self.lastVisitedAt = lastVisitedAt
+        self.vector = vector; self.summary = summary; self.capturedAt = capturedAt; self.lastVisitedAt = lastVisitedAt
     }
 
     /// SHA-256 hex of `text`, used to skip re-embedding unchanged pages.
@@ -38,13 +41,13 @@ public enum PageMemoryError: Error, Equatable, Sendable {
 }
 
 public enum PageMemoryPolicy {
-    public static let enabledKey = "pageMemoryEnabled"        // default false
+    public static let enabledKey = "pageMemoryEnabled"        // default true
     public static let retentionDaysKey = "pageMemoryRetentionDays" // default 90; options 30/90/365
     public static let excludedHostsKey = "pageMemoryExcludedHosts"  // [String]
-    public static let defaultEnabled = false
+    public static let defaultEnabled = true
     public static let defaultRetentionDays = 90
     public static let maxExcerpt = 8_000
-    public static let maxPagesPerProfile = 5_000
+    public static let maxPagesPerProfile = 30_000
     public static let recaptureAfter: TimeInterval = 24 * 3600
     public static let privateProfileID = "incognito"
 
@@ -78,6 +81,38 @@ public enum PageMemoryPolicy {
     }
 }
 
+/// A summary made without the model: title, then the start of the excerpt. Used for a page whose language the
+/// on-device model doesn't summarize, or when summarizing it failed.
+public enum PageMemoryExtractiveSummary {
+    /// How much of the excerpt's start this keeps, before trimming to a clean boundary.
+    public static let bodyLength = 300
+
+    /// Title, then up to `bodyLength` characters of the excerpt, cut at the last sentence end in that window, else
+    /// the last word boundary, so it never stops mid-word or mid-sentence. Works the same for RTL text: Swift
+    /// strings cut on character (grapheme cluster) boundaries, never inside one.
+    public static func make(title: String, excerpt: String) -> String {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = trimmedBody(excerpt)
+        guard !title.isEmpty else { return body }
+        guard !body.isEmpty else { return title }
+        return "\(title). \(body)"
+    }
+
+    static func trimmedBody(_ text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count > bodyLength else { return text }
+        let cut = text.index(text.startIndex, offsetBy: bodyLength)
+        let window = text[text.startIndex..<cut]
+        if let lastSentence = window.lastIndex(where: { ".!?".contains($0) }) {
+            return String(text[text.startIndex...lastSentence])
+        }
+        if let lastSpace = window.lastIndex(of: " ") {
+            return String(text[text.startIndex..<lastSpace])
+        }
+        return String(window)
+    }
+}
+
 extension BoazStore {
     // MARK: Page memory
 
@@ -105,6 +140,17 @@ extension BoazStore {
         return try await writer.read { db in
             try Date.fetchOne(db, sql: "SELECT capturedAt FROM pageMemory WHERE profileID = ? AND url = ?",
                               arguments: [profileID, url.absoluteString])
+        }
+    }
+
+    /// Stores a background-made summary, but only while the row's content hasn't changed since it was requested
+    /// (`contentHash` still matches): a no-op once the page was re-captured or forgotten in the meantime.
+    public func setPageMemorySummary(profileID: String, url: URL, contentHash: String, summary: String) async throws {
+        let url = Self.normalizedPageURL(url)
+        try await writer.write { db in
+            try db.execute(sql: """
+                UPDATE pageMemory SET summary = ? WHERE profileID = ? AND url = ? AND contentHash = ?
+                """, arguments: [summary, profileID, url.absoluteString, contentHash])
         }
     }
 
@@ -141,6 +187,7 @@ extension BoazStore {
                 condition = condition || Column("title").like(pattern, escape: "\\")
                     || Column("url").like(pattern, escape: "\\")
                     || Column("text").like(pattern, escape: "\\")
+                    || Column("summary").like(pattern, escape: "\\")
             }
             return try PageMemory.filter(Column("profileID") == profileID).filter(condition)
                 .order(Column("lastVisitedAt").desc).limit(limit).fetchAll(db)

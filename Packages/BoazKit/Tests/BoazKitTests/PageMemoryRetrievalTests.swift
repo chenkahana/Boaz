@@ -86,6 +86,22 @@ struct PageMemoryRetrievalTests {
         #expect(hits.first?.page.url.absoluteString == "https://a.example/hebrew")
     }
 
+    /// The LIKE prefilter and the keyword score both look at `summary`, not just `title`/`url`/`text`: a fact the
+    /// model's summary captured but the stored excerpt doesn't happen to repeat in these words is still found.
+    @Test func keywordFallbackMatchesSummaryText() async throws {
+        let store = try BoazStore.inMemory()
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(languageOverride: { _ in nil }))
+        let url = URL(string: "https://hotel.example/booking")!
+        let text = "Reservation details attached below."
+        try await retrieval.remember(profileID: "p1", spaceID: nil, url: url, title: "Booking Confirmation",
+                                     host: "hotel.example", text: text, at: t0)
+        try await store.setPageMemorySummary(profileID: "p1", url: url, contentHash: PageMemory.contentHash(text),
+                                             summary: "Hotel Principe di Savoia, check-in at 15:00.")
+
+        let hits = try await retrieval.search("what time is check-in", profileID: "p1", preferSpaceID: nil, now: t0)
+        #expect(hits.first?.page.url == url)
+    }
+
     // MARK: T10
 
     private static func recall(embedder: any SentenceEmbedder) async throws -> Double {
