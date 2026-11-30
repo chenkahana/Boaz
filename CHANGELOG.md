@@ -73,6 +73,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac: ⌘⇧C (Copy URL) works in Quick Windows too, not only in the main window. It follows your own shortcut if
+  you changed it.
 - Mac: Summarize Page opens the assistant with the page's summary instead of an empty sheet that couldn't be
   closed. If the page can't be read, the message has a Done button. (#206)
 - Mac: A Quick Window's address field follows the page when you click a link, instead of keeping the address

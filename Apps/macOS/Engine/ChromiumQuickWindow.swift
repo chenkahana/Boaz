@@ -124,6 +124,16 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
     private func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // The app menu's Copy URL only acts on browser windows, so the Quick Window handles the shortcut itself.
+        if model.keyBindings.shortcut(.copyURL)?.matches(event) == true {
+            queue { owner in
+                guard let url = owner.page?.state.url else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                owner.model.showToast("Copied URL")
+            }
+            return true
+        }
         if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
             queue { owner in
                 do {
