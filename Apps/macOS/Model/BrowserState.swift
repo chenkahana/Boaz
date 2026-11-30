@@ -118,6 +118,8 @@ final class BrowserState {
     #endif
     /// Summarize/Ask or a tidy preview (`MacAISheet`).
     var ai: AIRequest?
+    /// Each space's Ask conversation in this window, in memory only; dropped with the window or when AI is off.
+    @ObservationIgnored private var askConversations: [String: AskConversation] = [:]
     var showImport = false
     var onboarding: OnboardingView.Step?
     /// The Library popover (Media, Downloads, Spaces, Archive), opened from the sidebar's bottom-left
@@ -578,6 +580,25 @@ final class BrowserState {
 
     var activeTab: SidebarItem? { tab(activeTabID) }
 
+    /// Whether Ask runs here: Apple Intelligence is ready, "Show AI features" is on, and the window isn't Incognito.
+    var canAsk: Bool {
+        let shown = UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true
+        return !isIncognito && !UITestMode.isActive && shown && AIFeatures.status == .available
+    }
+
+    /// The current space's Ask conversation; nil wherever Ask doesn't run (`canAsk`).
+    func askConversation() -> AskConversation? {
+        guard canAsk else {
+            askConversations.removeAll()
+            return nil
+        }
+        guard let spaceID else { return nil }
+        if let conversation = askConversations[spaceID] { return conversation }
+        let conversation = AskConversation(spaceID: spaceID, browser: self)
+        askConversations[spaceID] = conversation
+        return conversation
+    }
+
     @ObservationIgnored private var handoff: NSUserActivity?
     /// Handoff: this window's page shows on the user's iPhone (in Boaz there, or its default browser). A normal tab's
     /// web page only; never Incognito, never history (must-have 11).
@@ -762,6 +783,11 @@ final class BrowserState {
                 recency.removeAll { $0 == id }
                 recency.append(id)
                 Task { try? await PageState.returnToPlace(page) }
+                // A page that settled out of view wasn't read; coming into view starts its dwell.
+                let state = page.state
+                if state.lifecycle == .active, !state.isLoading, state.loadFailure == nil, !page.profile.isPrivate {
+                    PageMemoryCapture.shared.pageSettled(tabID: id, page: page, in: self)
+                }
             }
         }
         #endif

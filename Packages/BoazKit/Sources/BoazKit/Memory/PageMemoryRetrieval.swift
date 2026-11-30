@@ -101,7 +101,7 @@ public actor PageMemoryRetrieval {
                     .map(\.id)
                 let missingIDs = topIDs.filter { byID[$0] == nil }
                 if !missingIDs.isEmpty {
-                    for page in try await store.pageMemory(ids: missingIDs) { byID[page.id] = page }
+                    for page in try await store.pageMemory(ids: missingIDs, profileID: profileID) { byID[page.id] = page }
                 }
             }
             // Else: the query embedded, but there are no stored vectors in that language (e.g. the recognizer
@@ -195,7 +195,8 @@ public actor PageMemoryRetrieval {
         "my", "me", "on", "in", "and", "with", "did", "do", "it", "this",
     ]
 
-    static func terms(from query: String) -> [String] {
+    /// The words of a query that ranking looks for: lowercased, at least two characters, stopwords dropped.
+    public static func terms(from query: String) -> [String] {
         query.lowercased()
             .components(separatedBy: CharacterSet.alphanumerics.inverted)
             .filter { $0.count >= 2 && !stopwords.contains($0) }

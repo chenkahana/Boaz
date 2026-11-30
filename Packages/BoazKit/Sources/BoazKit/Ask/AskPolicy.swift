@@ -171,7 +171,7 @@ public enum AskToolOutput {
         guard !tabs.isEmpty else { return "No open tabs." }
         let lines = tabs.map { tab -> String in
             let id = ledger.issue(.tab(id: tab.tabID))
-            return "\(id)\t\(tab.title)\t\(tab.host)\t\(tab.spaceName)\t\(ageLabel(tab.lastActiveAt, now: now))"
+            return "\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(field(tab.spaceName))\t\(ageLabel(tab.lastActiveAt, now: now))"
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
@@ -181,17 +181,24 @@ public enum AskToolOutput {
         let lines = items.map { item -> String in
             let id = ledger.issue(.page(url: item.url, title: item.title))
             let kind = item.source == .history ? "history" : "page"
-            let snippet = item.snippet.map { "\t\($0)" } ?? ""
-            return "\(id)\t\(kind)\t\(item.title)\t\(item.host)\t\(ageLabel(item.date, now: now))\(snippet)"
+            let snippet = item.snippet.map { "\t\(field($0))" } ?? ""
+            return "\(id)\t\(kind)\t\(field(item.title))\t\(field(item.host))\t\(ageLabel(item.date, now: now))\(snippet)"
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
 
-    /// Shown (and told to the model) whenever page memory is off: Ask still works, but only over open tabs.
-    public static let memoryOff = "Page memory is off. Only open tabs are available."
+    /// Shown (and told to the model) whenever page memory is off: Ask still works, over open tabs and history.
+    public static let memoryOff = "Page memory is off. Using open tabs and history."
 
     public static func page(title: String, host: String, text: String) -> String {
-        UntrustedContent.delimited("\(title)\t\(host)\n\(text)")
+        UntrustedContent.delimited("\(field(title))\t\(field(host))\n\(text)")
+    }
+
+    /// One tab-separated field: tabs, line breaks and other control characters in a title, host or snippet become
+    /// spaces, so a page can't forge extra columns or rows (an id line of its own) in the listing.
+    static func field(_ text: String) -> String {
+        let breaks = CharacterSet.controlCharacters.union(.newlines)
+        return String(String.UnicodeScalarView(text.unicodeScalars.map { breaks.contains($0) ? " " : $0 }))
     }
 
     private static func ageLabel(_ date: Date?, now: Date) -> String {

@@ -140,7 +140,7 @@ struct AskPolicyTests {
     }
 
     @Test func memoryOffOutput() {
-        #expect(AskToolOutput.memoryOff == "Page memory is off. Only open tabs are available.")
+        #expect(AskToolOutput.memoryOff == "Page memory is off. Using open tabs and history.")
 
         var ledger = AskLedger()
         let output = AskToolOutput.tabs([], ledger: &ledger, now: Date())

@@ -161,6 +161,14 @@ extension BoazStore {
         return try await writer.read { db in try PageMemory.fetchAll(db, keys: ids) }
     }
 
+    /// `pageMemory(ids:)` limited to one profile: an id from another profile returns nothing.
+    public func pageMemory(ids: [String], profileID: String) async throws -> [PageMemory] {
+        guard !ids.isEmpty else { return [] }
+        return try await writer.read { db in
+            try PageMemory.filter(keys: ids).filter(Column("profileID") == profileID).fetchAll(db)
+        }
+    }
+
     public func pageMemoryCount(profileID: String? = nil) async throws -> Int {
         try await writer.read { db in
             if let profileID {

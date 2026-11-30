@@ -31,6 +31,17 @@ struct CommandBar: View {
     /// Settings › Sidebar text size, the Mac's text size for all of Boaz's chrome (`ChromeType`).
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @FocusState private var focused: Bool
+    /// Ask mode (⇥ or the last row): the on-device model finds the person's own tab or page. Nothing typed while
+    /// asking goes to the search engine.
+    @State private var asking = false
+    @State private var askTask: Task<Void, Never>?
+    @State private var askStatus: AskStatus?
+    /// The deterministic matches shown while asking, clickable whatever the model does.
+    @State private var askCandidates = AskCandidates()
+    /// The current space's conversation, taken when Ask mode begins.
+    @State private var conversation: AskConversation?
+
+    enum AskStatus: Equatable { case running, nothing, failed(String), answer(String) }
 
     enum Suggestion: Identifiable {
         case go(URL, label: String, isSearch: Bool)
@@ -38,6 +49,7 @@ struct CommandBar: View {
         case search(String)
         case history(HistoryVisit)
         case memory(PageMemoryHit)
+        case ask(String)
 
         var id: String {
             switch self {
@@ -46,13 +58,14 @@ struct CommandBar: View {
             case .search(let suggestion): "search:\(suggestion)"
             case .history(let visit): "history:\(visit.id)"
             case .memory(let hit): "memory:\(hit.page.id)"
+            case .ask(let question): "ask:\(question)"
             }
         }
 
         /// What the field shows while this row is selected: what was typed for the first row.
         func preview(typed: String) -> String {
             switch self {
-            case .go: typed
+            case .go, .ask: typed
             case .tab(let tab): tab.url?.absoluteString ?? typed
             case .search(let suggestion): suggestion
             case .history(let visit): visit.url.absoluteString
@@ -69,42 +82,40 @@ struct CommandBar: View {
                 .onTapGesture { browser.commandMode = nil }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Image(systemName: icon)
+                    Image(systemName: asking ? "sparkles" : icon)
                         .font(.system(size: ChromeType(base: textSize).scaled(17), weight: .medium))
                         .foregroundStyle(tint)
                         .accessibilityHidden(true)
+                    if asking {
+                        Text("Ask")
+                            .font(ChromeType(base: textSize).commandCaption.weight(.semibold))
+                            .foregroundStyle(tint)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(tint.opacity(0.18), in: .rect(cornerRadius: Radius.row, style: .continuous))
+                            .accessibilityLabel("Ask mode")
+                    }
                     #if BOAZ_CHROMIUM
                     if let field = browser.chromiumAddressField {
                         ChromiumAddressField(field: field, text: fieldText, placeholder: placeholder,
                             moveUp: { select(selection - 1, in: suggestions) },
                             moveDown: { select(selection + 1, in: suggestions) },
-                            submit: { run(suggestions.indices.contains(selection) ? suggestions[selection] : nil) },
-                            cancel: { browser.commandMode = nil },
+                            submit: { submit(suggestions) },
+                            cancel: { if asking { leaveAsk() } else { browser.commandMode = nil } },
+                            tab: { enterAsk() },
+                            deleteBackwardOnEmpty: { guard asking else { return false }; leaveAsk(); return true },
                             fontSize: ChromeType(base: textSize).commandFieldSize)
                     } else {
-                    TextField(placeholder, text: fieldText)
-                        .textFieldStyle(.plain)
-                        .font(ChromeType(base: textSize).commandField)
-                        .focused($focused)
-                        .onSubmit { run(suggestions.indices.contains(selection) ? suggestions[selection] : nil) }
-                        .onKeyPress(.downArrow) { select(selection + 1, in: suggestions); return .handled }
-                        .onKeyPress(.upArrow) { select(selection - 1, in: suggestions); return .handled }
-                        .onKeyPress(.escape) { browser.commandMode = nil; return .handled }
-                        .accessibilityIdentifier("control.commandBar.field")
+                        plainField(suggestions)
                     }
                     #else
-                    TextField(placeholder, text: fieldText)
-                        .textFieldStyle(.plain)
-                        .font(ChromeType(base: textSize).commandField)
-                        .focused($focused)
-                        .onSubmit { run(suggestions.indices.contains(selection) ? suggestions[selection] : nil) }
-                        .onKeyPress(.downArrow) { select(selection + 1, in: suggestions); return .handled }
-                        .onKeyPress(.upArrow) { select(selection - 1, in: suggestions); return .handled }
-                        .onKeyPress(.escape) { browser.commandMode = nil; return .handled }
-                        .accessibilityIdentifier("control.commandBar.field")
+                    plainField(suggestions)
                     #endif
                 }
                 .padding(.horizontal, 18).frame(height: 56)
+                if asking, askStatus != nil || !PageMemoryCapture.shared.isEnabled {
+                    Divider().opacity(0.5)
+                    askStatusRow
+                }
                 if !suggestions.isEmpty {
                     Divider().opacity(0.5)
                     VStack(spacing: 2) {
@@ -137,6 +148,7 @@ struct CommandBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.commandBar")
+        .onDisappear { askTask?.cancel() }
         .onAppear {
             if mode == .currentTab { text = browser.activeURL?.absoluteString ?? ""; query = text }
             if !browser.isIncognito { browser.searchSuggestions.warm(Preferences.searchEngine) }
@@ -193,6 +205,65 @@ struct CommandBar: View {
             let pages = await PageMemoryCapture.shared.search(query, in: browser.currentSpace)
             if !Task.isCancelled { memory = pages }
         }
+        // While asking, the rows are the deterministic candidates, looked up once typing pauses.
+        .task(id: asking ? query : nil) {
+            guard asking, let conversation else { askCandidates = AskCandidates(); return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            let found = await conversation.candidates(for: query)
+            if !Task.isCancelled { askCandidates = found }
+        }
+    }
+
+    /// The SwiftUI field, where the Chromium build's AppKit field isn't available.
+    private func plainField(_ suggestions: [Suggestion]) -> some View {
+        TextField(placeholder, text: fieldText)
+            .textFieldStyle(.plain)
+            .font(ChromeType(base: textSize).commandField)
+            .focused($focused)
+            .onSubmit { submit(suggestions) }
+            .onKeyPress(.downArrow) { select(selection + 1, in: suggestions); return .handled }
+            .onKeyPress(.upArrow) { select(selection - 1, in: suggestions); return .handled }
+            .onKeyPress(.escape) {
+                if asking { leaveAsk() } else { browser.commandMode = nil }
+                return .handled
+            }
+            .onKeyPress(.tab) { enterAsk() ? .handled : .ignored }
+            .onKeyPress(.delete) {
+                guard asking, text.isEmpty else { return .ignored }
+                leaveAsk()
+                return .handled
+            }
+            .accessibilityIdentifier("control.commandBar.field")
+    }
+
+    private var askStatusRow: some View {
+        HStack(spacing: 10) {
+            switch askStatus {
+            case .running:
+                ProgressView().controlSize(.small).frame(width: 20)
+                Text("Looking through your tabs and pages…")
+            case .nothing:
+                Image(systemName: "questionmark.circle").frame(width: 20)
+                Text("Nothing matched in your tabs or pages.")
+            case .failed(let message):
+                Image(systemName: "exclamationmark.triangle").frame(width: 20)
+                Text(message)
+            case .answer(let answer):
+                Image(systemName: "sparkles").frame(width: 20).foregroundStyle(.secondary)
+                Text(answer).foregroundStyle(.primary).textSelection(.enabled)
+            case nil:
+                Image(systemName: "info.circle").frame(width: 20)
+                Text(AskToolOutput.memoryOff)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(ChromeType(base: textSize).commandRow)
+        .foregroundStyle(.secondary)
+        .lineLimit(6)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 18).padding(.vertical, 10)
+        .accessibilityElement(children: .combine)
     }
 
     private func takeTypeAhead() {
@@ -213,10 +284,16 @@ struct CommandBar: View {
         guard newText != text else { return }
         text = newText
         query = newText
-        selection = 0
+        selection = asking ? -1 : 0
         frozen = nil
-        // Neither Incognito typing nor an address is sent to the search engine.
-        if browser.isIncognito || SearchSuggestions.looksLikeAddress(newText) {
+        if asking {
+            // A new question: the last one's run and answer no longer apply.
+            askTask?.cancel()
+            askTask = nil
+            askStatus = nil
+        }
+        // Neither Incognito typing, nor an address, nor a question asked of Boaz is sent to the search engine.
+        if asking || browser.isIncognito || SearchSuggestions.looksLikeAddress(newText) {
             browser.searchSuggestions.clear()
         } else {
             browser.searchSuggestions.update(newText, engine: Preferences.searchEngine)
@@ -225,9 +302,17 @@ struct CommandBar: View {
 
     /// Selects a row and shows its text in the field, as Chrome's address bar does; the rows stay as they are.
     private func select(_ index: Int, in suggestions: [Suggestion]) {
+        // While asking, no row is selected until an arrow picks one, so Return asks; ↑ from the first goes back.
+        if asking, index == -1, selection == 0 {
+            selection = -1
+            frozen = nil
+            text = query
+            showTextInField()
+            return
+        }
         guard index != selection, suggestions.indices.contains(index) else { return }
         selection = index
-        frozen = index == 0 ? nil : frozen ?? suggestions
+        frozen = index == 0 && !asking ? nil : frozen ?? suggestions
         text = suggestions[index].preview(typed: query)
         showTextInField()
     }
@@ -270,7 +355,8 @@ struct CommandBar: View {
     }
 
     private var placeholder: String {
-        switch mode {
+        if asking { return "Ask about your tabs and pages" }
+        return switch mode {
         case .newTab: "Search or enter address"
         case .currentTab: "Go to…"
         case .split: "Open in split view…"
@@ -279,6 +365,10 @@ struct CommandBar: View {
 
     private var suggestions: [Suggestion] {
         let query = self.query.trimmingCharacters(in: .whitespaces)
+        if asking {
+            return askCandidates.tabs.map(Suggestion.tab) + askCandidates.memory.map(Suggestion.memory)
+                + askCandidates.history.map(Suggestion.history)
+        }
         var result: [Suggestion] = []
         let engine = Preferences.searchEngine
         if let url = SearchInput.url(for: query, searchTemplate: engine.template, schemes: SearchInput.typedSchemes) {
@@ -304,7 +394,75 @@ struct CommandBar: View {
         let shownURLs = Array(tabURLs) + visits.map(\.url)
         result += memory.filter { hit in !shownURLs.contains { $0.isSamePage(as: hit.page.url) } }.prefix(2)
             .map(Suggestion.memory)
+        if canAsk, !query.isEmpty, !SearchSuggestions.looksLikeAddress(query) { result.append(.ask(query)) }
         return result
+    }
+
+    /// Ask runs only from a new tab's bar, and only where `BrowserState.canAsk`.
+    private var canAsk: Bool { mode == .newTab && browser.canAsk }
+
+    /// ⇥: Ask mode, for a question or an empty field (so a question can be typed after it); never for an address.
+    private func enterAsk() -> Bool {
+        if asking { return true }
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        guard canAsk, typed.isEmpty || !SearchSuggestions.looksLikeAddress(typed),
+              let conversation = browser.askConversation() else { return false }
+        self.conversation = conversation
+        asking = true
+        selection = -1
+        frozen = nil
+        text = query
+        showTextInField()
+        browser.searchSuggestions.clear()
+        conversation.prewarm()
+        return true
+    }
+
+    /// Escape, or Delete in an empty field: back to addresses and search.
+    private func leaveAsk() {
+        askTask?.cancel()
+        askTask = nil
+        askStatus = nil
+        askCandidates = AskCandidates()
+        asking = false
+        selection = 0
+        frozen = nil
+        text = query
+        showTextInField()
+        if !browser.isIncognito, !query.isEmpty, !SearchSuggestions.looksLikeAddress(query) {
+            browser.searchSuggestions.update(query, engine: Preferences.searchEngine)
+        }
+    }
+
+    /// Return: the selected row, or while asking with no row picked, the question.
+    private func submit(_ suggestions: [Suggestion]) {
+        if asking, !suggestions.indices.contains(selection) { runAsk(); return }
+        run(suggestions.indices.contains(selection) ? suggestions[selection] : nil)
+    }
+
+    /// Asks the on-device model. It opens what it picks (the bar closes then) or answers; when it can't, the
+    /// candidates stay for the person to pick, so nothing wrong opens on its own.
+    private func runAsk() {
+        let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, let conversation, !conversation.isAnswering else { return }
+        // Apple Intelligence went away since Ask began (turned off, or the model is being updated).
+        guard browser.canAsk else {
+            askStatus = .failed("Apple Intelligence isn't available right now. Pick a match below.")
+            return
+        }
+        askTask?.cancel()
+        askStatus = .running
+        askTask = Task {
+            let outcome = await conversation.ask(question, from: .commandBar)
+            guard !Task.isCancelled else { return }
+            askTask = nil
+            switch outcome {
+            case .opened: browser.commandMode = nil
+            case .answered: askStatus = .answer(conversation.turns.last?.answer ?? "")
+            case .nothing: askStatus = .nothing
+            case .failed(let message): askStatus = .failed(message)
+            }
+        }
     }
 
     private var openTabs: [SidebarItem] {
@@ -316,6 +474,9 @@ struct CommandBar: View {
     private func run(_ suggestion: Suggestion?) {
         guard let suggestion else { return }
         switch suggestion {
+        case .ask:
+            if enterAsk() { runAsk() }
+            return
         case .go(let url, _, let isSearch): open(url, routable: !isSearch)
         case .search(let suggestion):
             // Like iOS, a suggestion opens as if typed: a suggested address goes to the site.
@@ -379,6 +540,11 @@ private struct SuggestionRow: View {
                 Text(hit.page.title.isEmpty ? hit.page.url.absoluteString : hit.page.title).lineLimit(1)
                 Spacer()
                 Text("From your pages · \(hit.page.host)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            case .ask(let question):
+                Image(systemName: "sparkles").frame(width: 20)
+                Text("Ask Boaz “\(question)”").lineLimit(1)
+                Spacer()
+                Text("Ask · ⇥").font(.caption).foregroundStyle(.secondary)
             }
         }
         .font(ChromeType(base: textSize).commandRow)

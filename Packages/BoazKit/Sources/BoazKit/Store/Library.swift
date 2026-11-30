@@ -109,6 +109,26 @@ extension BoazStore {
         }
     }
 
+    /// One entry per address in `profileID`'s history whose title or address contains any of `terms`, best match
+    /// first: a title hit counts 3, an address hit 2, then the most recent visit. Never reads another profile.
+    public func historyCandidates(profileID: String, terms: [String], limit: Int = 20) async throws -> [HistoryVisit] {
+        guard !terms.isEmpty else { return [] }
+        let patterns = terms.map(Self.containsPattern)
+        let score = patterns.map { _ in "3 * (IFNULL(title, '') LIKE ? ESCAPE '\\') + 2 * (url LIKE ? ESCAPE '\\')" }
+            .joined(separator: " + ")
+        let match = patterns.map { _ in "title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'" }
+            .joined(separator: " OR ")
+        let pairs = patterns.flatMap { [$0, $0] }
+        let arguments = StatementArguments(pairs + [profileID] + pairs)
+        return try await writer.read { db in
+            try HistoryVisit.fetchAll(db, sql: """
+                SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt, \(score) AS score FROM historyVisit
+                WHERE profileID = ? AND (\(match))
+                GROUP BY url ORDER BY score DESC, visitedAt DESC LIMIT \(max(1, limit))
+                """, arguments: arguments)
+        }
+    }
+
     /// A LIKE pattern for text containing `query`, with `%` and `_` in it matched as themselves.
     private static func containsPattern(_ query: String) -> String {
         let escaped = query.replacingOccurrences(of: "\\", with: "\\\\")
