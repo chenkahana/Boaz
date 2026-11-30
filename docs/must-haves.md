@@ -42,7 +42,11 @@ something else. Each one is Chen's call, with the date he made it.
 10. **WebKit, as App Store rules require.** The iPhone app uses WebKit. On Mac, Boaz is the Chromium DMG only;
     there is no Mac App Store app. *(updated 2026-11-27)*
 11. **iPhone and Mac stay in sync.** Pins, folders, favorites and Today sync through the user's private iCloud
-    database, and the iPhone can open the Mac's tabs. History and Incognito tabs never leave the device.
+    database, and the iPhone can open the Mac's tabs. History and Incognito tabs never leave the device. The one
+    exception: with Remember Pages I Read on, the iPhone sends a short summary of each page read there (its address,
+    title, a 2–3 sentence summary and when it was read, encrypted) so Ask on the Mac knows it too. Never the page's
+    text, never Incognito pages, and every summary is deleted everywhere after 90 days. *(updated 2026-11-30: Chen,
+    "Sync summaries")*
 
 ## Privacy and data
 

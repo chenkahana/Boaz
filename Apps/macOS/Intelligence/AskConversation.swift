@@ -323,7 +323,7 @@ final class AskConversation {
         if context.opened == nil { ids += matchIDs.prefix(3) }
         for id in ids {
             guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
-            chips.append(Chip(id: id, title: title, opened: false))
+            chips.append(Chip(id: id, title: context.isReadOnIPhone(id) ? "\(title) · on your iPhone" : title, opened: false))
         }
         return Array(chips.prefix(4))
     }

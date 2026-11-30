@@ -4,7 +4,8 @@ import Foundation
 /// Keeps the text of pages the user reads, while Page Memory is on (Settings › General › Page Memory; on by
 /// default). Event-driven, as `PinnedTabNamer` is: one capture per document, after the page has been in view for a
 /// while, one at a time, never for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off
-/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary.
+/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary. Pages read
+/// on the iPhone arrive as synced summaries (`PageSummary`) and are copied in while memory is on (`ingest`).
 final class PageMemoryCapture {
     static let shared = PageMemoryCapture()
     /// Posted after pages are remembered or forgotten, so Settings' count follows while it stays open.
@@ -35,6 +36,12 @@ final class PageMemoryCapture {
         UserDefaults.standard.stringArray(forKey: PageMemoryPolicy.excludedHostsKey) ?? []
     }
 
+    /// When the user last forgot iPhone pages here (Forget All, or Pages Read on iPhone): a summary of a visit before
+    /// it that reaches this Mac later (an upload that was still on its way) is deleted, not copied in.
+    private static let summariesForgottenBeforeKey = "pageSummaryForgottenBefore"
+
+    private var summaryWatch: Task<Void, Never>?
+
     /// Opens the memory over the library's store and drops what retention no longer keeps.
     func start(_ model: MacModel) {
         guard retrieval == nil, let store = model.store else { return }
@@ -44,6 +51,35 @@ final class PageMemoryCapture {
         guard !UITestMode.isActive else { return }
         PageMemorySummarizer.shared.start(store)
         purge()
+        watchSyncedSummaries(store)
+    }
+
+    /// Copies in iPhone summaries 2 s after the synced ones last changed.
+    private func watchSyncedSummaries(_ store: BoazStore) {
+        summaryWatch = Task { [weak self] in
+            var debounce: Task<Void, Never>?
+            do {
+                for try await _ in store.pageSummaryUpdates() {
+                    debounce?.cancel()
+                    debounce = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(2))
+                        guard !Task.isCancelled else { return }
+                        await self?.ingest()
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    /// Copies the iPhone summaries that this Mac keeps into page memory, while memory is on; the rest wait in the
+    /// table until it's turned back on (or expire). Those it won't keep are deleted everywhere.
+    func ingest() async {
+        guard isEnabled, let retrieval else { return }
+        let cutoff = Date.now.addingTimeInterval(-Double(Self.retentionDays) * 86_400)
+        let forgotten = UserDefaults.standard.object(forKey: Self.summariesForgottenBeforeKey) as? Date
+        let written = try? await retrieval.ingestSyncedSummaries(cutoff: cutoff, excludedHosts: Set(Self.excludedHosts),
+                                                                 forgottenBefore: forgotten)
+        if (written ?? 0) > 0 { Self.postChange() }
     }
 
     func purge() {
@@ -66,6 +102,20 @@ final class PageMemoryCapture {
         return (try? await store.pageMemoryCount()) ?? 0
     }
 
+    /// Summaries of pages read on the iPhone that reached this Mac.
+    func iPhoneCount() async -> Int {
+        guard let store else { return 0 }
+        return (try? await store.pageSummaryCount(deviceID: nil)) ?? 0
+    }
+
+    /// Forgets every page read on the iPhone: here, in iCloud and on the iPhone.
+    func forgetIPhonePages() async {
+        guard let retrieval else { return }
+        UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)
+        try? await retrieval.forgetSyncedSummaries()
+        Self.postChange()
+    }
+
     /// Forgets the pages read in a space, as after the space is deleted.
     @discardableResult
     func forget(spaceID: String) -> Task<Void, Never>? {
@@ -81,8 +131,10 @@ final class PageMemoryCapture {
         }
     }
 
+    /// Forgets every page, those read on the iPhone too (everywhere).
     func forgetAll() async {
         guard let retrieval else { return }
+        UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)
         generation += 1
         #if BOAZ_CHROMIUM
         pending.removeAll()

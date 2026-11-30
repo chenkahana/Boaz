@@ -223,6 +223,10 @@ struct PageSummarySyncTests {
             #expect(hits.first?.page.syncedSummaryID == value.id)
         }
         #expect(try store.pendingSyncChanges().isEmpty)
+        // Forget Pages From… › Pages Read on iPhone (V2): gone here and queued to leave iCloud.
+        try await retrieval.forgetSyncedSummaries()
+        #expect(try await retrieval.search("milan hotel check-in", profileID: "p1", preferSpaceID: nil, now: t0).isEmpty)
+        #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, value.id, isDeletion: true)])
     }
 
     // MARK: T12

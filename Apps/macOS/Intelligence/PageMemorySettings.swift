@@ -11,6 +11,7 @@ struct PageMemorySettingsSection: View {
     @State private var excludedHosts = PageMemoryCapture.excludedHosts
     @State private var newHost = ""
     @State private var count = 0
+    @State private var iPhoneCount = 0
     @State private var confirmForgetAll = false
 
     var body: some View {
@@ -48,6 +49,15 @@ struct PageMemorySettingsSection: View {
                                     }
                                 }
                             }
+                            if iPhoneCount > 0 {
+                                Divider()
+                                Button("Pages Read on iPhone") {
+                                    Task {
+                                        await PageMemoryCapture.shared.forgetIPhonePages()
+                                        await reload()
+                                    }
+                                }
+                            }
                         }
                         .fixedSize()
                         Button("Forget All Pages…", role: .destructive) { confirmForgetAll = true }
@@ -64,12 +74,12 @@ struct PageMemorySettingsSection: View {
                         }
                     }
                 } message: {
-                    Text("This can't be undone.")
+                    Text("This also forgets pages read on your iPhone. This can't be undone.")
                 }
             } header: {
                 Text("Page Memory")
             } footer: {
-                Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. Never in Incognito windows, and never synced. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
+                Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. Never in Incognito windows, and never synced. Summaries of pages you read on your iPhone come here through iCloud and are kept for up to 90 days. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
                     .foregroundStyle(.secondary)
             }
             .task {
@@ -80,11 +90,13 @@ struct PageMemorySettingsSection: View {
                 }
             }
             .onChange(of: retentionDays) { PageMemoryCapture.shared.purge() }
+            .onChange(of: enabled) { if enabled { Task { await PageMemoryCapture.shared.ingest() } } }
         }
     }
 
     private func reload() async {
         count = await PageMemoryCapture.shared.count()
+        iPhoneCount = await PageMemoryCapture.shared.iPhoneCount()
     }
 
     /// The host typed, as "bank.com" from "https://www.bank.com/login" too.

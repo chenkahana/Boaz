@@ -135,10 +135,25 @@ final class AskToolContext {
         tab.spaceID.flatMap { browser?.model.space($0)?.title } ?? "Favorites"
     }
 
+    /// Pages this conversation listed that were read on the iPhone (`PageMemory.sourceDeviceID`), for the chips.
+    private(set) var readOnIPhone: Set<URL> = []
+
+    /// Whether `id` names a page read on the iPhone.
+    func isReadOnIPhone(_ id: String) -> Bool {
+        if case .page(let url, _) = ledger.resolve(id) { return readOnIPhone.contains(url) }
+        return false
+    }
+
     func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit]) -> String {
         let pages = memory.map { hit in
             // The summary says what the page is; the matched passage keeps the fact asked about (a check-in time).
-            let parts = [hit.page.summary.flatMap(readable), readable(hit.snippet)].compactMap { $0 }
+            // A page read on the iPhone holds only its summary, so that's all it has to say. Only iPhones sync
+            // summaries, so any other device is one.
+            let fromIPhone = hit.page.sourceDeviceID != nil
+            if fromIPhone { readOnIPhone.insert(hit.page.url) }
+            let passage = fromIPhone ? nil : readable(hit.snippet)
+            let parts = [fromIPhone ? "read on your iPhone" : nil, hit.page.summary.flatMap(readable), passage]
+                .compactMap { $0 }
             return AskMemoryItem(source: .pageMemory, title: hit.page.title, host: hit.page.host, url: hit.page.url,
                                  snippet: parts.isEmpty ? nil : parts.joined(separator: " … "),
                                  date: hit.page.lastVisitedAt)

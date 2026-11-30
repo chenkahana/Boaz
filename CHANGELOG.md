@@ -22,6 +22,12 @@ All notable changes to Boaz are recorded here. The format follows
   synced, and never remembers Incognito windows. Turn it off, or change how long pages are kept, in Settings ›
   General › Page Memory. Never Remember skips sites, and Forget Pages From… and Forget All Pages delete what it
   kept.
+- iPhone: Remember Pages I Read, on by default where Apple Intelligence runs. For each page you read for 8 seconds,
+  the iPhone keeps a short on-device summary and syncs it, encrypted, through your iCloud, so Ask on the Mac finds
+  pages you read on the iPhone too, from any space, labeled "on your iPhone". Never the page itself, never
+  Incognito tabs, never through a sync folder, and deleted everywhere after 90 days. Settings › Page Memory on the
+  iPhone turns it off and has Forget Pages Read on This iPhone; on the Mac, Forget Pages From… › Pages Read on
+  iPhone and Forget All Pages forget them everywhere.
 - Mac: Site Styles: change how a site looks with your own CSS, saved for that site. Choose View › Edit Site Style…
   on any web page, type CSS or start from Hide Cookie Banners or Bigger Text, and see it on the page as you
   type. It applies every time the site loads, in that profile only, and stays on this Mac. Settings › Site Styles

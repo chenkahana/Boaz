@@ -564,7 +564,8 @@ private struct SuggestionRow: View {
                 Image(systemName: "doc.text.magnifyingglass").frame(width: 20)
                 Text(hit.page.title.isEmpty ? hit.page.url.absoluteString : hit.page.title).lineLimit(1)
                 Spacer()
-                Text("From your pages · \(hit.page.host)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(hit.page.sourceDeviceID == nil ? "From your pages · \(hit.page.host)" : "From your pages · on your iPhone")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             case .ask(let question):
                 Image(systemName: "sparkles").frame(width: 20)
                 Text("Ask Boaz “\(question)”").lineLimit(1)
