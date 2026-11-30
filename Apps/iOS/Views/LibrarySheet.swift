@@ -217,6 +217,7 @@ struct SettingsSheet: View {
                     NavigationLink { PasswordsSettings(signedOutOfICloud: model.sync?.status == .signedOut) } label: { Label("Passwords", systemImage: "key") }
                 }
                 AISettingsSection()
+                PhonePageMemorySection()
                 SyncSettingsSection()
                 AppIconPicker()
                 AboutSection { url in
@@ -229,6 +230,59 @@ struct SettingsSheet: View {
             .navigationBarTitleDisplayMode(dynamicTypeSize.isAccessibilitySize ? .large : .inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
         }
+    }
+}
+
+/// Remember Pages I Read: summaries of pages read here, for Ask on the Mac. Shown where the Mac shows its Page Memory
+/// section: while AI features show on a device that runs Apple Intelligence. No Spaces, retention or site list here;
+/// the Mac applies its own when it receives them.
+private struct PhonePageMemorySection: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
+    @AppStorage(PageMemoryPolicy.enabledKey) private var enabled = PageMemoryPolicy.defaultEnabled
+    @State private var count = 0
+    @State private var confirmForget = false
+
+    var body: some View {
+        if showAIFeatures, AIFeatures.status != .unsupportedDevice {
+            Section {
+                Toggle("Remember Pages I Read", isOn: $enabled)
+                Button("Forget Pages Read on This iPhone…", role: .destructive) { confirmForget = true }
+                    .disabled(count == 0)
+                    .badge(count)
+                    .confirmationDialog("Forget pages read on this iPhone?", isPresented: $confirmForget,
+                                        titleVisibility: .visible) {
+                        Button("Forget Pages", role: .destructive) {
+                            Task {
+                                await model.pageSummaries.forget()
+                                await reload()
+                            }
+                        }
+                    } message: {
+                        Text("Their summaries are deleted here, in iCloud and on your Mac. This can't be undone.")
+                    }
+            } header: {
+                Text("Page Memory")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Boaz keeps a short summary of each page you read here so Ask on your Mac can find it. Summaries sync through your iCloud, encrypted, and are deleted after 90 days. Never Incognito tabs, and never the page itself. Summaries already kept stay until you forget them or they expire, even after you turn this off.")
+                    if model.sync?.refusesPageSummaries == true {
+                        Text("iCloud isn't ready for summaries yet; they'll go to your Mac later.")
+                    }
+                }
+            }
+            .task {
+                await reload()
+                // Summaries written or forgotten while Settings stays open.
+                for await _ in NotificationCenter.default.notifications(named: PhonePageMemoryCapture.didChange) {
+                    await reload()
+                }
+            }
+        }
+    }
+
+    private func reload() async {
+        count = await model.pageSummaries.count()
     }
 }
 

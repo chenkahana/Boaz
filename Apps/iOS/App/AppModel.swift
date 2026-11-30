@@ -89,6 +89,8 @@ final class AppModel {
     @ObservationIgnored private(set) var store: BoazStore?
     /// iCloud sync with the user's other devices (a picked folder only when iCloud isn't available).
     @ObservationIgnored private(set) var sync: LibrarySync?
+    /// Summaries of pages read here, for Ask on the Mac (Settings › Remember Pages I Read).
+    @ObservationIgnored let pageSummaries = PhonePageMemoryCapture()
     /// Compiled once at launch; `nil` until ready, so the very first page or two may load unblocked.
     /// `nil` until compiled. Pages opened before then (the tab reopened at launch) hold their first load until they
     /// have the lists, so no page loads with its ads.
@@ -164,6 +166,7 @@ final class AppModel {
                                                    object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.didReceiveMemoryWarning() }
         }
+        pageSummaries.attach(self)
     }
 
     // MARK: Lifecycle
@@ -195,6 +198,7 @@ final class AppModel {
             Task { await restoreSnapshots(from: store) }
             Task { await sync.start() }
             registerDevice()
+            pageSummaries.purge()
             await observeSidebar(store)
         } catch {
             Self.log.error("Opening the library failed: \(String(describing: error))")
@@ -566,13 +570,26 @@ final class AppModel {
         shownPages = now
         guard isInForeground else { return }
         for id in previous.subtracting(now) { pictureInPicture(id)?.floatOnLeaving() }
-        for id in now.subtracting(previous) { pictureInPicture(id)?.returnFromLeaving() }
+        for id in now.subtracting(previous) {
+            pictureInPicture(id)?.returnFromLeaving()
+            pageSummaries.queue(id)
+        }
     }
+
+    /// The tab and its live page, for `PhonePageMemoryCapture`.
+    func summaryCandidate(_ tabID: String) -> (tab: SidebarItem, page: WebPage)? {
+        guard let tab = item(withID: tabID), let page = pages[tabID] else { return nil }
+        return (tab, page)
+    }
+
+    /// Whether the tab is on screen (either Duo pane) with Boaz in front.
+    func isShowing(_ tabID: String) -> Bool { isInForeground && pagesInView.contains(tabID) }
 
     /// Leaving Boaz (Home, another app) floats the video on screen; coming back returns it.
     func sceneDidChange(isActive: Bool) {
         guard isActive != isInForeground else { return }
         isInForeground = isActive
+        pageSummaries.sceneDidChange(isActive: isActive, inView: pagesInView)
         if !isActive { for id in pagesInView { Task { await rememberPageState(id) } } }
         for id in pagesInView {
             if isActive { pictureInPicture(id)?.returnFromLeaving() } else { pictureInPicture(id)?.floatOnLeaving() }
@@ -969,6 +986,7 @@ final class AppModel {
         visitURLs[tab.id] = url
         // The title at commit may still be the previous page's; the page's own arrives through `didNavigate`.
         store?.recordVisit(profileID: tab.profileID, url: url, title: nil)
+        pageSummaries.queue(tab.id)
     }
 
     /// A page that isn't loading changed address on its own (`pushState`, as single-page sites navigate): a new page
@@ -979,6 +997,7 @@ final class AppModel {
               visitURLs[tab.id].map({ !url.isSamePage(as: $0) }) ?? true else { return }
         visitURLs[tab.id] = url
         store?.recordVisit(profileID: tab.profileID, url: url, title: page.title.isEmpty ? nil : page.title)
+        pageSummaries.queue(tab.id)
     }
 
     /// Pages that animate their title (unread counts, timers) would otherwise save, sync and refetch the whole

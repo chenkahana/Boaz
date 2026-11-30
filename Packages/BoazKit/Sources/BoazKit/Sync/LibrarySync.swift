@@ -66,9 +66,6 @@ public final class LibrarySync {
     /// on this device and go up once it is deployed.
     public var refusesPageSummaries: Bool { cloud.refusesPageSummaries }
 
-    /// Whether iCloud (not a folder) carries this library: page summaries only ever travel that way.
-    public var syncsThroughICloud: Bool { cloud.isRunning }
-
     /// The fallback folder in use, if any.
     public var folderURL: URL? { folder?.folderURL }
 
