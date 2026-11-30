@@ -1,0 +1,206 @@
+import CryptoKit
+import Foundation
+import GRDB
+
+/// Text Boaz kept from a page the user read. Local only: never synced, never for private tabs.
+public struct PageMemory: Codable, Identifiable, Hashable, Sendable, FetchableRecord, PersistableRecord {
+    public var id: String
+    public var profileID: String
+    public var spaceID: String?
+    public var url: URL            // fragment stripped (URL.isSamePage semantics)
+    public var host: String
+    public var title: String
+    public var text: String        // excerpt, ≤ PageMemoryPolicy.maxExcerpt chars
+    public var contentHash: String // SHA-256 hex of text, skip re-embedding when unchanged
+    public var language: String?   // NLLanguage raw value the vector was made for
+    public var vector: Data?       // Float32 little-endian × dimension; nil when no embedding for language
+    public var capturedAt: Date
+    public var lastVisitedAt: Date
+
+    public static let databaseTableName = "pageMemory"
+
+    public init(id: String, profileID: String, spaceID: String?, url: URL, host: String, title: String,
+                text: String, contentHash: String, language: String?, vector: Data?,
+                capturedAt: Date, lastVisitedAt: Date) {
+        self.id = id; self.profileID = profileID; self.spaceID = spaceID; self.url = url; self.host = host
+        self.title = title; self.text = text; self.contentHash = contentHash; self.language = language
+        self.vector = vector; self.capturedAt = capturedAt; self.lastVisitedAt = lastVisitedAt
+    }
+
+    /// SHA-256 hex of `text`, used to skip re-embedding unchanged pages.
+    static func contentHash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+public enum PageMemoryError: Error, Equatable, Sendable {
+    case privateProfile
+}
+
+public enum PageMemoryPolicy {
+    public static let enabledKey = "pageMemoryEnabled"        // default false
+    public static let retentionDaysKey = "pageMemoryRetentionDays" // default 90; options 30/90/365
+    public static let excludedHostsKey = "pageMemoryExcludedHosts"  // [String]
+    public static let defaultEnabled = false
+    public static let defaultRetentionDays = 90
+    public static let maxExcerpt = 8_000
+    public static let maxPagesPerProfile = 5_000
+    public static let recaptureAfter: TimeInterval = 24 * 3600
+    public static let privateProfileID = "incognito"
+
+    /// The single capture gate. Pure: the app passes everything in.
+    public static func shouldCapture(url: URL?, isPrivate: Bool, profileID: String,
+                                     memoryEnabled: Bool, aiFeaturesShown: Bool,
+                                     excludedHosts: Set<String>) -> Bool {
+        guard memoryEnabled, aiFeaturesShown, !isPrivate, profileID != privateProfileID else { return false }
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return false }
+        guard url.user(percentEncoded: false) == nil, url.password(percentEncoded: false) == nil else { return false }
+        guard let host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty else { return false }
+        for excluded in excludedHosts {
+            let excludedLower = excluded.lowercased()
+            guard !excludedLower.isEmpty else { continue }
+            if host == excludedLower || host.hasSuffix("." + excludedLower) { return false }
+        }
+        return true
+    }
+}
+
+extension BoazStore {
+    // MARK: Page memory
+
+    /// Upsert by (profileID, url). Throws `PageMemoryError.privateProfile` for the incognito profile (belt and braces).
+    public func rememberPage(_ page: PageMemory) async throws {
+        guard page.profileID != PageMemoryPolicy.privateProfileID else { throw PageMemoryError.privateProfile }
+        let normalizedURL = Self.normalizedPageURL(page.url)
+        try await writer.write { db in
+            var page = page
+            page.url = normalizedURL
+            if let existingID = try String.fetchOne(db, sql:
+                "SELECT id FROM pageMemory WHERE profileID = ? AND url = ?",
+                arguments: [page.profileID, normalizedURL.absoluteString]) {
+                page.id = existingID
+                try page.update(db)
+            } else {
+                try page.insert(db)
+            }
+        }
+    }
+
+    /// When this page was last captured, so a recent one is only touched, not re-read.
+    public func pageMemoryCapturedAt(profileID: String, url: URL) async throws -> Date? {
+        let url = Self.normalizedPageURL(url)
+        return try await writer.read { db in
+            try Date.fetchOne(db, sql: "SELECT capturedAt FROM pageMemory WHERE profileID = ? AND url = ?",
+                              arguments: [profileID, url.absoluteString])
+        }
+    }
+
+    /// Bumps `lastVisitedAt` without touching the stored text or vector.
+    public func touchPageMemory(profileID: String, url: URL, at date: Date = .now) {
+        let url = Self.normalizedPageURL(url)
+        writeInBackground { db in
+            try db.execute(sql: "UPDATE pageMemory SET lastVisitedAt = ? WHERE profileID = ? AND url = ?",
+                           arguments: [date, profileID, url.absoluteString])
+        }
+    }
+
+    /// LIKE prefilter: rows whose title/url/text contain any term, newest first.
+    public func pageMemoryCandidates(profileID: String, terms: [String], limit: Int) async throws -> [PageMemory] {
+        guard !terms.isEmpty else { return [] }
+        return try await writer.read { db in
+            var condition: any SQLSpecificExpressible = Column("id") == nil // always false, ORed below
+            for term in terms {
+                let pattern = Self.pageMemoryLikePattern(term)
+                condition = condition || Column("title").like(pattern, escape: "\\")
+                    || Column("url").like(pattern, escape: "\\")
+                    || Column("text").like(pattern, escape: "\\")
+            }
+            return try PageMemory.filter(Column("profileID") == profileID).filter(condition)
+                .order(Column("lastVisitedAt").desc).limit(limit).fetchAll(db)
+        }
+    }
+
+    public func pageMemoryVectors(profileID: String, language: String) async throws -> [(id: String, vector: Data)] {
+        try await writer.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT id, vector FROM pageMemory WHERE profileID = ? AND language = ? AND vector IS NOT NULL
+                """, arguments: [profileID, language])
+                .map { (id: $0["id"], vector: $0["vector"]) }
+        }
+    }
+
+    public func pageMemory(ids: [String]) async throws -> [PageMemory] {
+        guard !ids.isEmpty else { return [] }
+        return try await writer.read { db in try PageMemory.fetchAll(db, keys: ids) }
+    }
+
+    public func pageMemoryCount(profileID: String? = nil) async throws -> Int {
+        try await writer.read { db in
+            if let profileID {
+                try PageMemory.filter(Column("profileID") == profileID).fetchCount(db)
+            } else {
+                try PageMemory.fetchCount(db)
+            }
+        }
+    }
+
+    public func forgetPageMemory(spaceID: String) async throws {
+        _ = try await writer.write { db in try PageMemory.filter(Column("spaceID") == spaceID).deleteAll(db) }
+    }
+
+    /// Deletes every row, then VACUUM, so deleted text doesn't linger in free pages.
+    public func forgetAllPageMemory() async throws {
+        _ = try await writer.write { db in try PageMemory.deleteAll(db) }
+        try await writer.writeWithoutTransaction { db in try db.execute(sql: "VACUUM") }
+    }
+
+    /// Retention: drops rows with `lastVisitedAt` < cutoff, rows whose space is gone, and the oldest beyond the cap.
+    @discardableResult
+    public func purgePageMemory(before cutoff: Date) async throws -> Int {
+        try await writer.write { db in
+            var deleted = try PageMemory.filter(Column("lastVisitedAt") < cutoff).deleteAll(db)
+            try db.execute(sql: """
+                DELETE FROM pageMemory WHERE spaceID IS NOT NULL
+                AND spaceID NOT IN (SELECT id FROM space WHERE deletedAt IS NULL)
+                """)
+            deleted += db.changesCount
+            for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageMemory") {
+                let count = try PageMemory.filter(Column("profileID") == profileID).fetchCount(db)
+                let excess = count - PageMemoryPolicy.maxPagesPerProfile
+                guard excess > 0 else { continue }
+                let oldestIDs = try String.fetchAll(db, sql: """
+                    SELECT id FROM pageMemory WHERE profileID = ? ORDER BY lastVisitedAt ASC LIMIT ?
+                    """, arguments: [profileID, excess])
+                deleted += try PageMemory.filter(oldestIDs.contains(Column("id"))).deleteAll(db)
+            }
+            return deleted
+        }
+    }
+
+    // MARK: Internal helpers (shared with PageMemoryRetrieval)
+
+    /// The full row for (profileID, url), fragment-normalized. Internal: callers outside BoazKit use the ids/terms
+    /// APIs above, which never need to look an exact URL up directly.
+    func pageMemoryRow(profileID: String, url: URL) async throws -> PageMemory? {
+        let url = Self.normalizedPageURL(url)
+        return try await writer.read { db in
+            try PageMemory.filter(Column("profileID") == profileID && Column("url") == url.absoluteString).fetchOne(db)
+        }
+    }
+
+    /// Fragment stripped, as history treats "the same page" (`URL.isSamePage(as:)`).
+    static func normalizedPageURL(_ url: URL) -> URL {
+        guard url.fragment != nil else { return url }
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        components?.fragment = nil
+        return components?.url ?? url
+    }
+
+    /// A LIKE pattern for text containing `term`, with `%` and `_` matched as themselves.
+    private static func pageMemoryLikePattern(_ term: String) -> String {
+        let escaped = term.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "%", with: "\\%")
+            .replacingOccurrences(of: "_", with: "\\_")
+        return "%\(escaped)%"
+    }
+}

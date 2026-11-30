@@ -314,6 +314,24 @@ public final class BoazStore: Sendable {
             }
             try createSyncTriggers(for: .spaceRoute, in: db)
         }
+        // Page memory stays on this device: never synced (no sync triggers), never for private tabs.
+        migrator.registerMigration("v11-page-memory") { db in
+            try db.create(table: "pageMemory") { t in
+                t.primaryKey("id", .text)
+                t.column("profileID", .text).notNull()
+                t.column("spaceID", .text).indexed()
+                t.column("url", .text).notNull()
+                t.column("host", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("text", .text).notNull()
+                t.column("contentHash", .text).notNull()
+                t.column("language", .text)
+                t.column("vector", .blob)
+                t.column("capturedAt", .datetime).notNull()
+                t.column("lastVisitedAt", .datetime).notNull().indexed()
+                t.uniqueKey(["profileID", "url"])
+            }
+        }
         return migrator
     }
 
