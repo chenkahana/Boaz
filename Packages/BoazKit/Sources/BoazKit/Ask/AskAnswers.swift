@@ -68,10 +68,10 @@ public enum AskClearMatch {
 
     /// The deterministic answer naming `candidate`.
     public static func answer(for candidate: Candidate) -> String {
-        let title = "“\(shortTitle(candidate.title))”"
+        let title = AskAnswerText.quoted(candidate.title)
         switch candidate.place {
         case .currentSpace: return "\(title) is open in this space."
-        case .space(let name): return "\(title) is open in \(name)."
+        case .space(let name): return "\(title) is open in \(AskAnswerText.isolated(name))."
         case .favorites: return "\(title) is in your Favorites."
         case .visited: return "You visited \(title)."
         }
@@ -126,7 +126,7 @@ public enum AskAnswerText {
     public static func naming(_ answer: String, title: (String) -> String?) -> String {
         var text = answer.replacing(#/[“"']?\b[TP][0-9]{1,3}\b[”"']?/#) { match in
             let id = match.output.trimmingCharacters(in: CharacterSet(charactersIn: "“”\"'"))
-            return title(id).map { "“\(AskClearMatch.shortTitle($0))”" } ?? ""
+            return title(id).map(quoted) ?? ""
         }
         text = text.replacing(#/\(\s*\)/#, with: "")
             .replacing(#/\s*,(\s*,)+/#, with: ",")
@@ -134,5 +134,37 @@ public enum AskAnswerText {
             .replacing(#/[ \t]+([,.!?;:])/#) { $0.output.1 }
             .replacing(#/[ \t]{2,}/#, with: " ")
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A tab or page title as an answer names it: in quotes, and isolated (FSI…PDI) so a Hebrew or Arabic title
+    /// neither turns an English sentence right-to-left nor pulls its punctuation to the wrong side.
+    public static func quoted(_ title: String) -> String {
+        "“\(isolated(AskClearMatch.shortTitle(title)))”"
+    }
+
+    static func isolated(_ text: String) -> String {
+        "\u{2068}\(text.filter { !bidiControls.contains($0) })\u{2069}"
+    }
+
+    private static let bidiControls = Set("\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}")
+
+    /// Longer answers show as plain text: parsing is bounded, and done once per answer, never in a view's body.
+    static let maxRenderedLength = 4_000
+
+    /// The answer as the panel shows it: the model's inline Markdown (`**bold**`, `*italic*`, `code`) rendered, links
+    /// and images left as plain text, and titles (`quoted`) kept verbatim, so a title with `*` or `_` stays as is.
+    public static func rendered(_ answer: String) -> AttributedString {
+        guard answer.count <= maxRenderedLength else { return AttributedString(answer) }
+        let escaped = answer.replacing(#/\u{2068}[^\u{2069}]*\u{2069}/#) { match in
+            match.output.replacing(#/[!-\/:-@\[-`{-~]/#) { "\\" + $0.output }
+        }
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        guard var text = try? AttributedString(markdown: escaped, options: options) else { return AttributedString(answer) }
+        let linked = text.runs.filter { $0.link != nil || $0.imageURL != nil }.map(\.range)
+        for range in linked {
+            text[range].link = nil
+            text[range].imageURL = nil
+        }
+        return text
     }
 }

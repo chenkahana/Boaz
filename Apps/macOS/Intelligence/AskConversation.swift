@@ -10,7 +10,11 @@ final class AskConversation {
     struct Turn: Identifiable {
         let id = UUID()
         let question: String
-        var answer = ""
+        var answer = "" {
+            didSet { renderedAnswer = AskAnswerText.rendered(answer) }
+        }
+        /// `answer` with its Markdown rendered, once per answer rather than on every redraw.
+        private(set) var renderedAnswer = AttributedString()
         var opened: String?
         var error: String?
         var openTabsOnly = false

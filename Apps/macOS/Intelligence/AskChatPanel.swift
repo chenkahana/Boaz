@@ -114,7 +114,9 @@ struct AskChatPanel: View {
     private func transcript(_ conversation: AskConversation, tint: Color) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 16) {
+                // Not lazy: a LazyVStack of turns this uneven in height, scrolled to the bottom as a turn is added,
+                // re-placed its rows forever (100% CPU, the window hung). A chat's turns are few; measure them all.
+                VStack(alignment: .leading, spacing: 16) {
                     if conversation.turns.isEmpty {
                         Text("Find a tab or a page you read, or ask about them, like “the tab where I looked up flights to Milan”.")
                             .font(type.commandRow).foregroundStyle(.secondary)
@@ -286,7 +288,7 @@ private struct TurnView: View {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red.opacity(0.85))
             } else if !turn.answer.isEmpty {
-                Text(turn.answer).textSelection(.enabled)
+                Text(turn.renderedAnswer).textSelection(.enabled)
             } else if answering {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)

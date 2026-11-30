@@ -4,6 +4,9 @@ import Testing
 
 @Suite("AskAnswers")
 struct AskAnswersTests {
+    /// A title as answers isolate it (FSI…PDI).
+    private func i(_ title: String) -> String { "\u{2068}\(title)\u{2069}" }
+
     private let open = [
         AskClearMatch.Candidate(title: "Hotel Navigli Milano — your booking", place: .currentSpace),
         AskClearMatch.Candidate(title: "Red lentil soup recipe", place: .currentSpace),
@@ -63,21 +66,21 @@ struct AskAnswersTests {
     }
 
     @Test func deterministicAnswerNamesThePlace() {
-        #expect(AskClearMatch.answer(for: open[1]) == "“Red lentil soup recipe” is open in this space.")
-        #expect(AskClearMatch.answer(for: open[2]) == "“flights to Milan - Google Search” is open in Work.")
-        #expect(AskClearMatch.answer(for: .init(title: "Docs", place: .favorites)) == "“Docs” is in your Favorites.")
-        #expect(AskClearMatch.answer(for: .init(title: "Pasta recipe", place: .visited)) == "You visited “Pasta recipe”.")
+        #expect(AskClearMatch.answer(for: open[1]) == "“\(i("Red lentil soup recipe"))” is open in this space.")
+        #expect(AskClearMatch.answer(for: open[2]) == "“\(i("flights to Milan - Google Search"))” is open in \(i("Work")).")
+        #expect(AskClearMatch.answer(for: .init(title: "Docs", place: .favorites)) == "“\(i("Docs"))” is in your Favorites.")
+        #expect(AskClearMatch.answer(for: .init(title: "Pasta recipe", place: .visited)) == "You visited “\(i("Pasta recipe"))”.")
     }
 
     @Test func idsBecomeTitles() {
         let titles = ["P1": "flights to Milan - Google Search", "T1": "Hotel", "T2": "Recipe", "T3": "Docs"]
         let name = { (id: String) in titles[id] }
         #expect(AskAnswerText.naming("The tab you used is P1, a Google search.", title: name)
-            == "The tab you used is “flights to Milan - Google Search”, a Google search.")
-        #expect(AskAnswerText.naming("The recipe is T2.", title: name) == "The recipe is “Recipe”.")
+            == "The tab you used is “\(i("flights to Milan - Google Search"))”, a Google search.")
+        #expect(AskAnswerText.naming("The recipe is T2.", title: name) == "The recipe is “\(i("Recipe"))”.")
         #expect(AskAnswerText.naming("Open tabs: T1, T2, and T3.", title: name)
-            == "Open tabs: “Hotel”, “Recipe”, and “Docs”.")
-        #expect(AskAnswerText.naming("It's “T2”.", title: name) == "It's “Recipe”.")
+            == "Open tabs: “\(i("Hotel"))”, “\(i("Recipe"))”, and “\(i("Docs"))”.")
+        #expect(AskAnswerText.naming("It's “T2”.", title: name) == "It's “\(i("Recipe"))”.")
         // Lower case and longer runs aren't ids.
         #expect(AskAnswerText.naming("Check t2 and T1234 at 15:00.", title: name) == "Check t2 and T1234 at 15:00.")
     }
@@ -88,6 +91,29 @@ struct AskAnswersTests {
         #expect(AskAnswerText.naming("The hotel page, P4, says 15:00.", title: none) == "The hotel page, says 15:00.")
         #expect(AskAnswerText.naming("See T9 , P8.", title: none) == "See.")
         #expect(!AskAnswerText.naming("T7 and P3 match.", title: none).contains(#/[TP][0-9]/#))
+    }
+
+    @Test func rightToLeftTitlesAreIsolated() {
+        let answer = AskClearMatch.answer(for: .init(title: "תל אביב-יפו – ויקיפדיה", place: .currentSpace))
+        #expect(answer == "“\u{2068}תל אביב-יפו – ויקיפדיה\u{2069}” is open in this space.")
+        // A title can't close the isolate early or open an override of its own.
+        #expect(AskAnswerText.quoted("a\u{2069}b\u{202E}c") == "“\u{2068}abc\u{2069}”")
+    }
+
+    @Test func markdownIsRenderedOnce() {
+        let bold = AskAnswerText.rendered("The page is about **Tel Aviv-Yafo**, a city.")
+        #expect(String(bold.characters) == "The page is about Tel Aviv-Yafo, a city.")
+        let strong = bold.runs.first { $0.inlinePresentationIntent?.contains(.stronglyEmphasized) == true }
+        #expect(strong.map { String(bold[$0.range].characters) } == "Tel Aviv-Yafo")
+        // Links stay text; a title's own punctuation isn't Markdown.
+        let link = AskAnswerText.rendered("See [the site](https://evil.example).")
+        #expect(String(link.characters) == "See the site.")
+        #expect(link.runs.allSatisfy { $0.link == nil })
+        let title = AskAnswerText.rendered("Open \(AskAnswerText.quoted("*New* [arrivals]_2_")) now.")
+        #expect(String(title.characters) == "Open “\(i("*New* [arrivals]_2_"))” now.")
+        // Too long to parse: shown as it is.
+        let long = String(repeating: "**a** ", count: 1_000)
+        #expect(String(AskAnswerText.rendered(long).characters) == long)
     }
 
     @Test func tabsAreGroupedByThisSpaceFirst() {
