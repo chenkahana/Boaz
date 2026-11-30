@@ -155,8 +155,12 @@ struct BrowserWindow: View {
         }
         .dialogSuppressionToggle(isSuppressed: $skipsPinnedRemovalWarning)
         .onAppear { model.registerOpenWindow(openWindow) }
-        // "Show AI features" off closes Ask Boaz; turning it back on doesn't reopen it.
-        .onChange(of: showAIFeatures) { if !showAIFeatures { browser.askPanelVisible = false } }
+        // "Show AI features" off closes Ask Boaz and forgets its conversations; turning it back on doesn't reopen it.
+        .onChange(of: showAIFeatures) {
+            guard !showAIFeatures else { return }
+            browser.askPanelVisible = false
+            browser.dropAskConversations()
+        }
         .onChange(of: browser.currentSpaceID) { if !browser.isIncognito { model.saveOpenWindows() } }
         .onChange(of: browser.activeTabID) { if !browser.isIncognito { model.saveOpenWindows() } }
         .task {

@@ -15,10 +15,14 @@ extension BrowserState {
 struct AskChatPanel: View {
     static let width: CGFloat = 340
 
+    /// Whether Ask Boaz has any UI: "Show AI features" is on and this Mac can run Apple Intelligence.
+    static var isOffered: Bool {
+        AIFeatures.showsEntryPoints(preference: UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true)
+    }
+
     /// Whether the panel can show in this window. When Apple Intelligence isn't ready it shows why instead.
     static func isAvailable(_ browser: BrowserState) -> Bool {
-        let shown = UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true
-        return !browser.isIncognito && !UITestMode.isActive && AIFeatures.showsEntryPoints(preference: shown)
+        isOffered && !browser.isIncognito && !UITestMode.isActive
     }
 
     @Environment(MacModel.self) private var model
@@ -27,9 +31,11 @@ struct AskChatPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Settings › Sidebar text size, as for the rest of Boaz's chrome (`ChromeType`).
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
+    /// Page Memory's switch, so the memory-off note follows it while the panel is open.
+    @AppStorage(PageMemoryPolicy.enabledKey) private var memoryEnabled = PageMemoryPolicy.defaultEnabled
     @State private var status = AIFeatures.status
     @State private var draft = ""
-    /// Each space's question in flight, so closing the panel stops them.
+    /// Each space's question in flight, so closing the panel or moving to another space stops them.
     @State private var asks: [String: (conversation: AskConversation, task: Task<Void, Never>)] = [:]
     @FocusState private var inputFocused: Bool
 
@@ -63,12 +69,14 @@ struct AskChatPanel: View {
             browser.askConversation()?.prewarm()
             await focusInput()
         }
-        .onDisappear {
-            for ask in asks.values {
-                ask.task.cancel()
-                ask.conversation.cancel()
-            }
+        // `SystemLanguageModel` is observable, so Apple Intelligence going away while the panel is open shows why.
+        .onChange(of: AIFeatures.status, initial: true) { status = AIFeatures.status }
+        // The person moved on: another space's question opens nothing and is dropped.
+        .onChange(of: browser.spaceID) {
+            stopAsks { $0 != browser.spaceID }
+            browser.askConversation()?.prewarm()
         }
+        .onDisappear { stopAsks { _ in true } }
     }
 
     // MARK: Parts
@@ -139,6 +147,10 @@ struct AskChatPanel: View {
                     .focused($inputFocused)
                     // Return sends; ⇧Return starts a new line.
                     .onKeyPress(keys: [.return], phases: .down) { press in
+                        // Return first commits what an input method is composing.
+                        if let editor = browser.window?.firstResponder as? NSTextView, editor.hasMarkedText() {
+                            return .ignored
+                        }
                         if press.modifiers.contains(.shift) {
                             NSApp.sendAction(#selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
                         } else {
@@ -165,7 +177,7 @@ struct AskChatPanel: View {
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Radius.row, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                if !PageMemoryCapture.shared.isEnabled {
+                if !memoryEnabled || !PageMemoryCapture.shared.isEnabled {
                     Text(AskToolOutput.memoryOff)
                 }
                 Text("Runs on your Mac with Apple Intelligence.")
@@ -196,6 +208,14 @@ struct AskChatPanel: View {
             asks[spaceID] = nil
         }
         asks[spaceID] = (conversation, task)
+    }
+
+    private func stopAsks(where matches: (String) -> Bool) {
+        for (spaceID, ask) in asks where matches(spaceID) {
+            ask.task.cancel()
+            ask.conversation.cancel()
+            asks[spaceID] = nil
+        }
     }
 
     /// While the page is first responder, SwiftUI can report the field focused and keys still go to the page; so the

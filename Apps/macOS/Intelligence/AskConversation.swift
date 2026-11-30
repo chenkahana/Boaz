@@ -75,6 +75,7 @@ final class AskConversation {
         defer { isAnswering = false }
         context.ledger.beginTurn()
         context.opened = nil
+        context.surface = surface
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
         defer { context.liveSession = nil }
@@ -87,10 +88,10 @@ final class AskConversation {
             do {
                 try await answer(question, at: index, surface: surface)
             } catch {
-                fail(index, error)
+                fail(index, error, surface)
             }
         } catch {
-            fail(index, error)
+            fail(index, error, surface)
         }
         // Its surface went away (Escape, a new question, the bar or panel closing): no empty turn stays behind.
         if Task.isCancelled, context.opened == nil {
@@ -216,16 +217,19 @@ final class AskConversation {
     }
 
     /// A failed exchange may or may not have reached the transcript, so the next question starts a clean session.
-    private func fail(_ index: Int, _ error: any Error) {
+    private func fail(_ index: Int, _ error: any Error, _ surface: Surface) {
         session = nil
         // Its surface went away: nothing failed.
         guard !Task.isCancelled else { return }
-        turns[index].error = error is AskTimeout ? AskTimeout.message : AIFeatures.message(for: error)
+        // The command bar lists the matches under its status row; the panel lists none.
+        let timedOut = surface == .commandBar ? AskTimeout.message : AskTimeout.panelMessage
+        turns[index].error = error is AskTimeout ? timedOut : AIFeatures.message(for: error)
     }
 }
 
 private struct AskTimeout: Error {
     static let message = "Apple Intelligence took too long. Pick a match below."
+    static let panelMessage = "Apple Intelligence took too long."
 }
 
 /// One answer, delivered once: whichever of the model, the timer or a cancellation finishes first wins.

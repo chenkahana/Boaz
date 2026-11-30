@@ -149,6 +149,8 @@ struct CommandBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.commandBar")
         .onDisappear { stopAsking() }
+        // Ask is about the current space: moving to another one ends the question asked in the last.
+        .onChange(of: browser.spaceID) { if asking, conversation?.spaceID != browser.spaceID { leaveAsk() } }
         .onAppear {
             if mode == .currentTab { text = browser.activeURL?.absoluteString ?? ""; query = text }
             if !browser.isIncognito { browser.searchSuggestions.warm(Preferences.searchEngine) }
@@ -467,6 +469,8 @@ struct CommandBar: View {
             let outcome = await conversation.ask(question, from: .commandBar)
             guard !Task.isCancelled else { return }
             askTask = nil
+            // The window moved to another space or AI was turned off meanwhile: nothing here changes.
+            guard browser.canAsk, browser.spaceID == conversation.spaceID else { askStatus = nil; return }
             switch outcome {
             case .opened: browser.commandMode = nil
             case .answered:

@@ -591,7 +591,7 @@ final class BrowserState {
     /// The current space's Ask conversation; nil wherever Ask doesn't run (`canAsk`).
     func askConversation() -> AskConversation? {
         guard canAsk else {
-            askConversations.removeAll()
+            dropAskConversations()
             return nil
         }
         guard let spaceID else { return nil }
@@ -599,6 +599,22 @@ final class BrowserState {
         let conversation = AskConversation(spaceID: spaceID, browser: self)
         askConversations[spaceID] = conversation
         return conversation
+    }
+
+    /// "Show AI features" turned off: every transcript in this window is forgotten, and a turn still running opens
+    /// nothing.
+    func dropAskConversations() {
+        for conversation in askConversations.values { conversation.cancel() }
+        askConversations.removeAll()
+    }
+
+    /// Whether a switch to another profile's space is waiting for that profile's Chromium browser to open.
+    var awaitsProfileSwitch: Bool {
+        #if BOAZ_CHROMIUM
+        awaitedChromiumProfile != nil
+        #else
+        false
+        #endif
     }
 
     @ObservationIgnored private var handoff: NSUserActivity?

@@ -13,6 +13,8 @@ final class AskToolContext {
     /// The session whose turn is running. Nil between turns, and as soon as a turn is cancelled or times out, so a
     /// tool call landing late (after Escape, a new question, closing the bar or panel, or the timeout) does nothing.
     var liveSession: UUID?
+    /// Where this turn was asked. A panel turn never opens anything while the command bar is open.
+    var surface: AskConversation.Surface = .panel
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -22,8 +24,13 @@ final class AskToolContext {
     var space: Space? { browser?.model.space(spaceID) }
     var memoryOn: Bool { PageMemoryCapture.shared.isEnabled }
 
-    /// Checked on the main actor right before a tool acts; FoundationModels' own cancellation isn't relied on.
-    func isLive(_ session: UUID) -> Bool { liveSession == session && !Task.isCancelled }
+    /// Checked on the main actor right before a tool acts; FoundationModels' own cancellation isn't relied on. A turn
+    /// stops being live once the person moves on: the window shows another space, a switch to another profile's
+    /// space is still waiting, or Ask stopped running here (AI turned off).
+    func isLive(_ session: UUID) -> Bool {
+        guard liveSession == session, !Task.isCancelled, let browser else { return false }
+        return browser.spaceID == spaceID && !browser.awaitsProfileSwitch && browser.canAsk
+    }
 
     /// Whether the window still shows a space of this conversation's profile; the window may have moved to another
     /// profile's space since the question was asked.
@@ -163,7 +170,8 @@ final class AskToolContext {
     }
 
     func openTab(id: String, session: UUID) -> String {
-        guard isLive(session) else { return AskTools.notLive }
+        // The command bar the person opened since the question stays open.
+        guard isLive(session), surface == .commandBar || browser?.commandMode == nil else { return AskTools.notLive }
         guard let target = ledger.resolve(id) else { return "No tab or page has that id." }
         guard ledger.claimOpen() else { return "A tab was already opened." }
         switch show(target) {
