@@ -50,8 +50,8 @@ collect, see or sell any of it.
   the page's address, title, a short summary (at most 600 characters) and when you last saw it. Ask on every one of
   your devices can then find it, across spaces (each device keeps a copy of the others' summaries, with an
   embedding made there, in its own database). Only the ids of your Boaz profile and device are stored in the clear.
-  Each record is named by a one-way hash of the profile, address, the day the content was first seen and a
-  fingerprint of that content, so iCloud can't read any of them (it could confirm a guess only if it knew the exact
+  Each record is named by a one-way hash of the profile, the device, the address, the day the content was first
+  seen and a fingerprint of that content, so iCloud can't read any of them (it could confirm a guess only if it knew the exact
   page text). A page keeps at most one summary a day, and a summary changes at most once an hour, so a busy page
   doesn't fill your iCloud: at most 10,000 summaries per profile, about 20 MB. The page's text, its embedding, your
   history and Incognito tabs never leave the device, and summaries never go to a sync folder. Every summary is

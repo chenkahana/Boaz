@@ -42,7 +42,7 @@ All records are GRDB value types in `Model/Records.swift`:
 - **HistoryVisit**: local only. History is never synced.
 - **PageMemory**, **PageMemoryState**: local only. **PageSummary**: the one synced summary database. Each device
   writes one entry per page state it keeps (address, title, a short summary, when it was last seen), named by a
-  fingerprint of the profile, address, capture day and content hash, at most one per page per day; every other
+  fingerprint of the profile, device, address, capture day and content hash, at most one per page per day; every other
   device copies the others' entries into its page memory for Ask, across spaces. Deleted everywhere after 90 days
   or when forgotten; a forget that reaches the device that read the page also drops its states. iCloud only, never
   the sync folder.
