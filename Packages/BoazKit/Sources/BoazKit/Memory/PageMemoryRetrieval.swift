@@ -34,6 +34,9 @@ public actor PageMemoryRetrieval {
     private let embedder: any SentenceEmbedder
     /// Per (profileID, language), invalidated by `remember`, `forget*` and `purge`.
     private var vectorCache: [String: [(id: String, vector: [Float])]] = [:]
+    /// Bumped on every invalidation; guards against a read that awaited the store caching a stale snapshot
+    /// (actor reentrancy — see the vector-cache section below).
+    private var generation = 0
 
     public init(store: BoazStore, embedder: any SentenceEmbedder = NLSentenceEmbedder()) {
         self.store = store
@@ -48,7 +51,11 @@ public actor PageMemoryRetrieval {
         let normalizedURL = BoazStore.normalizedPageURL(url)
         let existing = try await store.pageMemoryRow(profileID: profileID, url: normalizedURL)
         if let existing, existing.contentHash == hash {
-            try await store.touchPageMemory(profileID: profileID, url: normalizedURL, at: date)
+            // Unchanged text: no re-extraction needed, but `capturedAt`, `spaceID` and `title` still need to move
+            // forward with this visit, or the 24 h recapture gate stays stuck on the first capture forever, and a
+            // page moved to another space keeps its old tag.
+            try await store.refreshPageMemory(profileID: profileID, url: normalizedURL, spaceID: spaceID,
+                                              title: title, at: date)
             return
         }
         let embedInput = title + "\n" + String(excerpt.prefix(1_000))
@@ -56,8 +63,7 @@ public actor PageMemoryRetrieval {
         let page = PageMemory(
             id: existing?.id ?? UUID().uuidString, profileID: profileID, spaceID: spaceID, url: normalizedURL,
             host: host, title: title, text: excerpt, contentHash: hash, language: embedded?.language,
-            vector: embedded.map { Self.encode($0.vector) }, capturedAt: existing?.capturedAt ?? date,
-            lastVisitedAt: date)
+            vector: embedded.map { Self.encode($0.vector) }, capturedAt: date, lastVisitedAt: date)
         try await store.rememberPage(page)
         if let language = embedded?.language { invalidate(profileID: profileID, language: language) }
         if let oldLanguage = existing?.language, oldLanguage != embedded?.language {
@@ -76,29 +82,40 @@ public actor PageMemoryRetrieval {
         }
 
         let queryEmbedding = embedder.embed(query)
+        // Cosine for every candidate vector, not just the top 50: the top 50 is only used below to pull in extra
+        // candidates the LIKE prefilter missed. A LIKE hit outside that cut still gets its real cosine, never 0.
         var cosineByID: [String: Double] = [:]
+        var hasUsableEmbedding = false
         if let queryEmbedding {
             let candidateVectors = try await vectors(profileID: profileID, language: queryEmbedding.language)
-            let topCosine = candidateVectors
-                .map { (id: $0.id, cos: Self.cosineSimilarity($0.vector, queryEmbedding.vector)) }
-                .sorted { $0.cos > $1.cos }
-                .prefix(50)
-            for (id, cos) in topCosine {
-                cosineByID[id] = Double(max(0, min(1, cos)))
-                if byID[id] == nil, let page = try await store.pageMemory(ids: [id]).first {
-                    byID[id] = page
+            if !candidateVectors.isEmpty {
+                hasUsableEmbedding = true
+                for (id, vector) in candidateVectors {
+                    let cos = Self.cosineSimilarity(vector, queryEmbedding.vector)
+                    cosineByID[id] = cos.isFinite ? Double(max(0, min(1, cos))) : 0
+                }
+                let topIDs = candidateVectors
+                    .map { (id: $0.id, cos: cosineByID[$0.id] ?? 0) }
+                    .sorted { $0.cos > $1.cos }
+                    .prefix(50)
+                    .map(\.id)
+                let missingIDs = topIDs.filter { byID[$0] == nil }
+                if !missingIDs.isEmpty {
+                    for page in try await store.pageMemory(ids: missingIDs) { byID[page.id] = page }
                 }
             }
+            // Else: the query embedded, but there are no stored vectors in that language (e.g. the recognizer
+            // misdetected a short query's language). Fall through to the keyword-only formula below, the same as
+            // a query with no embedding at all, rather than scoring every candidate's cosine as 0.
         }
 
-        let hasEmbedding = queryEmbedding != nil
         let hits: [PageMemoryHit] = byID.values.compactMap { page in
             let kw = Self.keywordScore(page: page, terms: terms)
             let cos = cosineByID[page.id] ?? 0
             let ageDays = max(0, now.timeIntervalSince(page.lastVisitedAt)) / 86_400
             let recency = 0.10 * exp(-ageDays / 30)
             let spaceBoost = (preferSpaceID != nil && page.spaceID == preferSpaceID) ? 0.05 : 0.0
-            let score = hasEmbedding ? (0.55 * cos + 0.45 * kw + recency + spaceBoost) : (kw + recency + spaceBoost)
+            let score = hasUsableEmbedding ? (0.55 * cos + 0.45 * kw + recency + spaceBoost) : (kw + recency + spaceBoost)
             guard score >= 0.15 else { return nil }
             return PageMemoryHit(page: Self.stripVector(page), score: score, snippet: Self.snippet(for: page, terms: terms))
         }
@@ -107,33 +124,48 @@ public actor PageMemoryRetrieval {
 
     public func forget(spaceID: String) async throws {
         try await store.forgetPageMemory(spaceID: spaceID)
-        vectorCache.removeAll()
+        invalidateAll()
     }
 
     public func forgetAll() async throws {
         try await store.forgetAllPageMemory()
-        vectorCache.removeAll()
+        invalidateAll()
     }
 
     public func purge(retentionDays: Int, now: Date = .now) async throws {
         let cutoff = now.addingTimeInterval(-Double(retentionDays) * 86_400)
         _ = try await store.purgePageMemory(before: cutoff)
-        vectorCache.removeAll()
+        invalidateAll()
     }
 
     // MARK: Vector cache
+    //
+    // `vectors(profileID:language:)` awaits a store read while this actor can run other isolated methods
+    // (`remember`, `forget*`, `purge`) to completion in between — actor reentrancy. Without a check, a write that
+    // lands during that await could invalidate a key for no reason (nothing was cached yet) or wipe the cache,
+    // and then the pending read would cache its now-stale snapshot anyway once it resumes. `generation` is bumped
+    // by every invalidation; a read only caches its result if the generation it saw before awaiting is unchanged.
 
     private func vectors(profileID: String, language: String) async throws -> [(id: String, vector: [Float])] {
         let key = "\(profileID)|\(language)"
         if let cached = vectorCache[key] { return cached }
+        let generationBeforeRead = generation
         let decoded = try await store.pageMemoryVectors(profileID: profileID, language: language)
             .map { (id: $0.id, vector: Self.decode($0.vector)) }
-        vectorCache[key] = decoded
+        if generation == generationBeforeRead {
+            vectorCache[key] = decoded
+        }
         return decoded
     }
 
     private func invalidate(profileID: String, language: String) {
         vectorCache.removeValue(forKey: "\(profileID)|\(language)")
+        generation += 1
+    }
+
+    private func invalidateAll() {
+        vectorCache.removeAll()
+        generation += 1
     }
 
     // MARK: Vector encoding
