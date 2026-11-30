@@ -17,11 +17,14 @@ public enum AskClearMatch {
         public let place: Place
         /// The page's address; only `rows` reads it.
         public let address: String
+        /// Its device and space, for a tab in another space or a visited page: the answer says them.
+        public let origin: AskOrigin?
 
-        public init(title: String, place: Place, address: String = "") {
+        public init(title: String, place: Place, address: String = "", origin: AskOrigin? = nil) {
             self.title = title
             self.place = place
             self.address = address
+            self.origin = origin
         }
 
         var isTab: Bool { place != .visited }
@@ -130,14 +133,16 @@ public enum AskClearMatch {
         answer.lowercased().contains(#/\b(no|none|nothing|not|cannot|unable)\b|n['’]t\b/#)
     }
 
-    /// The deterministic answer naming `candidate`.
+    /// The deterministic answer naming `candidate`, and where it is when it has an `origin`: "… is open in Work on
+    /// this Mac.", "… is open on your iPhone.", "You visited … in Personal on this Mac."
     public static func answer(for candidate: Candidate) -> String {
         let title = AskAnswerText.quoted(candidate.title)
         switch candidate.place {
         case .currentSpace: return "\(title) is open in this space."
-        case .space(let name): return "\(title) is open in \(AskAnswerText.isolated(name))."
+        case .space(let name):
+            return "\(title) is open \(candidate.origin?.phrase ?? "in \(AskAnswerText.isolated(name))")."
         case .favorites: return "\(title) is in your Favorites."
-        case .visited: return "You visited \(title)."
+        case .visited: return "You visited \(title)\(candidate.origin.map { " \($0.phrase)" } ?? "")."
         }
     }
 
@@ -244,7 +249,7 @@ public enum AskAnswerText {
             AskToolOutput.memoryOff].contains(line) { return true }
         if ["Open tabs:", "Visited pages that may match:", AskCarryOver.namedLead, AskCarryOver.earlierLead,
             questionLead, "The person asks:", "The person is looking at ", AskCarryOver.referentLead].contains(where: line.hasPrefix) { return true }
-        if line.contains(#/^[TP][0-9]{1,3}\t/#) || line.contains(#/^In .+, [0-9]+( of [0-9]+)? open:$/#) { return true }
+        if line.contains(#/^[TP][0-9]{1,3}\t/#) || line.contains(#/^(In|On) .+, [0-9]+( of [0-9]+)? open:$/#) { return true }
         if ["Today is ", "The current space is ", "Page memory is "].contains(where: line.hasPrefix) { return false }
         return nil
     }
@@ -284,18 +289,21 @@ public enum AskAnswerText {
 
 // MARK: - Tab listing
 
-/// "What tabs do I have open" is answered from the sidebar, not the model: every space of the profile, this one
-/// first, each with its count and titles.
+/// "What tabs do I have open" is answered from the sidebar, not the model: every space, this one first, each with
+/// its count and titles.
 public enum AskTabListing {
     public struct Space: Sendable, Equatable {
         public let name: String
         public let isCurrent: Bool
         public let titles: [String]
+        /// For another device's tabs: its device and space, which the answer names ("On your iPhone, 2 open: …").
+        public let origin: AskOrigin?
 
-        public init(name: String, isCurrent: Bool, titles: [String]) {
+        public init(name: String, isCurrent: Bool, titles: [String], origin: AskOrigin? = nil) {
             self.name = name
             self.isCurrent = isCurrent
             self.titles = titles
+            self.origin = origin
         }
     }
 
@@ -317,7 +325,8 @@ public enum AskTabListing {
         }
         for space in spaces.filter(\.isCurrent) + spaces.filter({ !$0.isCurrent }) where !space.titles.isEmpty {
             let place = space.isCurrent ? "In this space (\(AskAnswerText.isolated(space.name)))"
-                : "In \(AskAnswerText.isolated(space.name))"
+                : space.origin.map { $0.phrase.prefix(1).uppercased() + $0.phrase.dropFirst() }
+                ?? "In \(AskAnswerText.isolated(space.name))"
             var list = space.titles.prefix(maxTitles).map(AskAnswerText.quoted).joined(separator: ", ")
             if space.titles.count > maxTitles { list += ", and \(space.titles.count - maxTitles) more" }
             sentences.append("\(place), \(space.titles.count) open: \(list).")

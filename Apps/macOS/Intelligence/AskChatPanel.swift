@@ -306,6 +306,9 @@ private struct TurnView: View {
                         Text(chip.opened ? "Opened · \(chip.title)" : chip.title)
                             .lineLimit(1)
                             .truncationMode(.middle)
+                        if let place = chip.place {
+                            Text(place).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                        }
                     }
                     .font(caption)
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -313,7 +316,7 @@ private struct TurnView: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .help(chip.title)
+                .help(chip.place.map { "\(chip.title) · \($0)" } ?? chip.title)
             }
         }
         .font(type.commandRow)

@@ -122,7 +122,8 @@ struct CommandBar: View {
                     VStack(spacing: 2) {
                         ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, suggestion in
                             Button { run(suggestion) } label: {
-                                SuggestionRow(suggestion: suggestion, selected: index == selection, tint: tint)
+                                SuggestionRow(suggestion: suggestion, place: place(of: suggestion), selected: index == selection,
+                                              tint: tint)
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(index == selection ? .isSelected : [])
@@ -501,8 +502,33 @@ struct CommandBar: View {
         return model.allTodayTabs(in: space) + model.allPinnedTabs(in: space) + model.favorites(profileID: space.profileID)
     }
 
+    /// While asking, a row's device and space (`AskConversation.place`); otherwise a remembered page's, when another
+    /// device read it.
+    private func place(of suggestion: Suggestion) -> String? {
+        if asking, let conversation, let row = askRow(suggestion) { return conversation.place(of: row) }
+        guard case .memory(let hit) = suggestion, let device = hit.page.sourceDeviceID, device != model.deviceID
+        else { return nil }
+        return AskOrigin.of(deviceID: device, spaceID: hit.page.spaceID, profileID: hit.page.profileID,
+                            in: model.sidebar, localDeviceID: model.deviceID).label
+    }
+
+    private func askRow(_ suggestion: Suggestion) -> AskRow? {
+        switch suggestion {
+        case .tab(let tab): .tab(tab)
+        case .memory(let hit): .memory(hit)
+        case .history(let visit): .history(visit)
+        case .go, .search, .ask: nil
+        }
+    }
+
     private func run(_ suggestion: Suggestion?) {
         guard let suggestion else { return }
+        // Asking, a row opens in its own profile, as the model's pick would.
+        if asking, let conversation, let row = askRow(suggestion) {
+            conversation.open(row)
+            browser.commandMode = nil
+            return
+        }
         switch suggestion {
         case .ask:
             if enterAsk() { runAsk() }
@@ -538,6 +564,8 @@ struct CommandBar: View {
 private struct SuggestionRow: View {
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     let suggestion: CommandBar.Suggestion
+    /// The row's device and space, when it says one.
+    var place: String?
     let selected: Bool
     let tint: Color
 
@@ -553,7 +581,7 @@ private struct SuggestionRow: View {
                 SiteMonogram(url: tab.url, tint: tint, size: 20)
                 Text(tab.title ?? tab.url?.host() ?? "New Tab").lineLimit(1)
                 Spacer()
-                Text("Switch to Tab").font(.caption).foregroundStyle(.secondary)
+                Text(place.map { "Tab · \($0)" } ?? "Switch to Tab").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             case .search(let suggestion):
                 Image(systemName: "magnifyingglass").frame(width: 20)
                 Text(suggestion).lineLimit(1)
@@ -564,12 +592,12 @@ private struct SuggestionRow: View {
                 Text(visit.title ?? visit.url.absoluteString).lineLimit(1)
                 Spacer()
                 // Safari's word: a history row is told apart from a typed address, which also shows a host.
-                Text("History · \(visit.url.host() ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text("History · \(place ?? visit.url.host() ?? "")").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             case .memory(let hit):
                 Image(systemName: "doc.text.magnifyingglass").frame(width: 20)
                 Text(hit.page.title.isEmpty ? hit.page.url.absoluteString : hit.page.title).lineLimit(1)
                 Spacer()
-                Text(hit.page.sourceDeviceID == nil ? "From your pages · \(hit.page.host)" : "From your pages · on your iPhone")
+                Text("From your pages · \(place ?? hit.page.host)")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             case .ask(let question):
                 Image(systemName: "sparkles").frame(width: 20)

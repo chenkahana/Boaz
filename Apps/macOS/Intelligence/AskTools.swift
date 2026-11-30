@@ -3,8 +3,10 @@ import Foundation
 import FoundationModels
 import NaturalLanguage
 
-/// What one Ask conversation can see and open: the space's profile's open tabs, its history and, when the user
-/// turned it on, its page memory. Never Incognito, never another profile. `openTab` takes only ids `ledger` issued.
+/// What one Ask conversation can see and open: the open tabs of every space and profile on this Mac and the tabs the
+/// other devices sync, the history of every profile and, when the user turned it on, page memory with the pages read
+/// on the other devices. Never Incognito. Every result says its device and space (`AskOrigin`), and opens in its own
+/// profile (`show`). `openTab` takes only ids `ledger` issued.
 final class AskToolContext {
     weak var browser: BrowserState?
     let spaceID: String
@@ -50,43 +52,59 @@ final class AskToolContext {
 
     // MARK: Candidates
 
-    /// The profile's tabs across its spaces: this space's first, each space's most recently used first.
-    func profileTabs() -> [SidebarItem] {
+    /// Every open tab Ask knows, never Incognito: this space's first, then this Mac's other spaces of every profile
+    /// in sidebar order, each space's most recently used first; then every profile's favorites, this one's first;
+    /// then the tabs the other devices sync (an iPhone's tabs, another Mac's Today).
+    func openTabs() -> [SidebarItem] {
         guard let browser, !browser.isIncognito, let space else { return [] }
         let model = browser.model
-        let spaces = [space] + model.sidebar.spaces.filter { $0.id != space.id && $0.profileID == space.profileID }
+        let spaces = [space] + model.sidebar.spaces.filter { $0.id != space.id }
         var seen = Set<String>()
         var result: [SidebarItem] = []
         func add(_ tabs: [SidebarItem]) {
-            for tab in tabs where tab.kind == .tab && tab.url != nil && seen.insert(tab.id).inserted { result.append(tab) }
+            for tab in tabs where tab.kind == .tab && tab.url != nil && tab.profileID != PageMemoryPolicy.privateProfileID
+                && seen.insert(tab.id).inserted { result.append(tab) }
         }
         for space in spaces {
             add((model.allTodayTabs(in: space) + model.allPinnedTabs(in: space)).sorted(by: Self.recentFirst))
         }
-        add(model.favorites(profileID: space.profileID))
+        for profile in [space.profileID] + model.sidebar.profiles.map(\.id).filter({ $0 != space.profileID }) {
+            add(model.favorites(profileID: profile))
+        }
+        for device in model.otherDevices {
+            switch device.platform {
+            case .iOS: add(model.sidebar.mobileTabs(onDevice: device.id))
+            case .macOS:
+                for space in spaces {
+                    add(model.sidebar.clearable(in: space.id, onDevice: device.id).tabs.sorted(by: Self.recentFirst))
+                }
+            }
+        }
         return result
     }
 
+    /// Whether `tab` is in this Mac's sidebar: a pinned tab or favorite, or a Today tab of this Mac's.
+    private func isOnThisMac(_ tab: SidebarItem) -> Bool {
+        tab.deviceID == nil || tab.deviceID == browser?.model.deviceID
+    }
+
     /// Deterministic matches for `query`, no model: open tabs by their words, page memory by meaning, history by
-    /// words. Each list is the profile's own; history and memory skip pages already open, and a remembered page
-    /// that is open lends its snippet to its tab instead. The command bar's rows leave out the tab being looked at;
-    /// the model's candidates (`includeActive`) keep it.
+    /// words, each across every profile. History and memory skip pages already open in their profile, and a
+    /// remembered page that is open lends its snippet to its tab instead. The command bar's rows leave out the tab
+    /// being looked at; the model's candidates (`includeActive`) keep it.
     func candidates(for query: String, limit: Int = 5, includeActive: Bool = false) async -> AskCandidates {
         let terms = PageMemoryRetrieval.terms(from: query)
         guard let browser, let space, !browser.isIncognito, !terms.isEmpty else { return AskCandidates() }
-        let allTabs = profileTabs()
+        let allTabs = openTabs()
         let listable = includeActive ? allTabs : allTabs.filter { $0.id != browser.activeTabID }
-        let profileID = space.profileID
-        let memory = await PageMemoryCapture.shared.search(query, in: space, limit: limit)
-            .filter { $0.page.profileID == profileID }
+        let memory = await PageMemoryCapture.shared.search(query, in: space, limit: limit, everyProfile: true)
         // States of pages the person stayed on, even one still open: what it showed earlier is the point.
-        let states = await PageMemoryCapture.shared.searchStates(query, in: space, limit: limit)
-            .filter { $0.state.profileID == profileID }
+        let states = await PageMemoryCapture.shared.searchStates(query, limit: limit)
         // An open hotel booking answers "the hotel's check-in time" from its remembered text.
         var snippets: [String: String] = [:]
         var remembered: [SidebarItem] = []
         for hit in memory {
-            for tab in listable where snippets[tab.id] == nil && tab.url?.isSamePage(as: hit.page.url) == true {
+            for tab in listable where snippets[tab.id] == nil && Self.shows(tab, hit.page.url, of: hit.page.profileID) {
                 snippets[tab.id] = hit.snippet
                 remembered.append(tab)
             }
@@ -95,17 +113,25 @@ final class AskToolContext {
         tabs += remembered.filter { tab in !tabs.contains { $0.id == tab.id } }
         // History titles and addresses are offered even with page memory off (orchestrator decision, PLAN-22 review
         // M4), so "the tab I used to search flights to Milan" still works once that tab is closed. Never page text.
-        let visits = (try? await browser.model.store?.historyCandidates(profileID: profileID, terms: terms)) ?? []
-        var shown = allTabs.compactMap(\.url) + memory.map(\.page.url)
+        let visits = (try? await browser.model.store?.historyCandidates(profileID: nil, terms: terms)) ?? []
+        var shown: [(url: URL?, profileID: String)] = allTabs.map { ($0.url, $0.profileID) }
+            + memory.map { ($0.page.url, $0.page.profileID) }
         var history: [HistoryVisit] = []
-        for visit in visits where !shown.contains(where: { $0.isSamePage(as: visit.url) }) {
+        for visit in visits where !shown.contains(where: {
+            $0.profileID == visit.profileID && $0.url?.isSamePage(as: visit.url) == true
+        }) {
             history.append(visit)
-            shown.append(visit.url)
+            shown.append((visit.url, visit.profileID))
             if history.count == limit { break }
         }
         return AskCandidates(tabs: Array(tabs.prefix(limit)), memory: memory.filter { hit in
-            !allTabs.contains { $0.url?.isSamePage(as: hit.page.url) == true }
+            !allTabs.contains { Self.shows($0, hit.page.url, of: hit.page.profileID) }
         }, history: history, states: states, snippets: snippets)
+    }
+
+    /// Whether `tab` shows the page at `url` of `profileID`.
+    private static func shows(_ tab: SidebarItem, _ url: URL, of profileID: String) -> Bool {
+        tab.profileID == profileID && tab.url?.isSamePage(as: url) == true
     }
 
     /// The command bar's rows for `query`: the tabs and the remembered and visited pages `candidates` found, in one
@@ -116,18 +142,100 @@ final class AskToolContext {
         return AskClearMatch.rows(for: query, among: rows.map(candidate)).map { rows[$0] }
     }
 
+    /// A command bar row's device and space ("this Mac · Work", "your iPhone").
+    func place(of row: AskRow) -> String {
+        switch row {
+        case .tab(let tab): origin(of: tab).label
+        case .memory(let hit): origin(of: hit).label
+        case .history(let visit): origin(of: visit).label
+        }
+    }
+
+    /// A command bar row picked while asking: it opens where `openTab` would open it (`show`).
+    func open(_ row: AskRow) {
+        switch row {
+        case .tab(let tab): _ = show(.tab(id: tab.id))
+        case .memory(let hit): _ = show(target(of: hit))
+        case .history(let visit): _ = show(target(of: visit))
+        }
+    }
+
     private func candidate(_ row: AskRow) -> AskClearMatch.Candidate {
         switch row {
         case .tab(let tab):
-            .init(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab), address: tab.url?.absoluteString ?? "")
-        case .memory(let hit): .init(title: hit.page.title, place: .visited, address: hit.page.url.absoluteString)
+            .init(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab), address: tab.url?.absoluteString ?? "",
+                  origin: origin(of: tab))
+        case .memory(let hit):
+            .init(title: hit.page.title, place: .visited, address: hit.page.url.absoluteString, origin: origin(of: hit))
         case .history(let visit):
-            .init(title: visit.title ?? visit.url.absoluteString, place: .visited, address: visit.url.absoluteString)
+            .init(title: visit.title ?? visit.url.absoluteString, place: .visited, address: visit.url.absoluteString,
+                  origin: origin(of: visit))
         }
     }
 
     private func place(of tab: SidebarItem) -> AskClearMatch.Candidate.Place {
-        tab.spaceID == spaceID ? .currentSpace : tab.spaceID == nil ? .favorites : .space(spaceName(of: tab))
+        if tab.spaceID == spaceID { return .currentSpace }
+        if tab.spaceID == nil, isOnThisMac(tab), tab.profileID == space?.profileID { return .favorites }
+        return .space(spaceName(of: tab))
+    }
+
+    // MARK: Origins
+
+    /// The device and space of each page this conversation listed, for its chips.
+    private var origins: [AskTarget: AskOrigin] = [:]
+
+    private func origin(device: String?, spaceID: String?, profileID: String) -> AskOrigin {
+        guard let model = browser?.model else { return AskOrigin(device: AskOrigin.thisMac, space: nil) }
+        return AskOrigin.of(deviceID: device, spaceID: spaceID, profileID: profileID, in: model.sidebar,
+                            localDeviceID: model.deviceID)
+    }
+
+    /// A favorite's space is its profile's Favorites.
+    private func origin(of tab: SidebarItem) -> AskOrigin {
+        let origin = origin(device: tab.deviceID, spaceID: tab.spaceID, profileID: tab.profileID)
+        guard tab.spaceID == nil, isOnThisMac(tab) else { return origin }
+        return AskOrigin(device: origin.device, space: spaceName(of: tab))
+    }
+
+    private func origin(of hit: PageMemoryHit) -> AskOrigin {
+        origin(device: hit.page.sourceDeviceID, spaceID: hit.page.spaceID, profileID: hit.page.profileID)
+    }
+
+    /// States stay on the device that made them.
+    private func origin(of hit: PageStateHit) -> AskOrigin {
+        origin(device: nil, spaceID: hit.state.spaceID, profileID: hit.state.profileID)
+    }
+
+    /// History stays on the device it was made on, and records no space.
+    private func origin(of visit: HistoryVisit) -> AskOrigin {
+        origin(device: nil, spaceID: nil, profileID: visit.profileID)
+    }
+
+    private func target(of hit: PageMemoryHit) -> AskTarget {
+        .pageInProfile(url: hit.page.url, title: hit.page.title, profileID: hit.page.profileID)
+    }
+
+    private func target(of hit: PageStateHit) -> AskTarget {
+        .pageInProfile(url: hit.state.url, title: hit.state.title, profileID: hit.state.profileID)
+    }
+
+    private func target(of visit: HistoryVisit) -> AskTarget {
+        .pageInProfile(url: visit.url, title: visit.title ?? visit.url.absoluteString, profileID: visit.profileID)
+    }
+
+    /// `target`'s id, its origin kept for `place(of:)`.
+    private func issue(_ target: AskTarget, from origin: AskOrigin) -> String {
+        origins[target] = origin
+        return ledger.issue(target)
+    }
+
+    /// The device and space of what `id` names, while this conversation's ledger holds it.
+    func place(of id: String) -> String? {
+        switch ledger.resolve(id) {
+        case .tab(let tabID)?: openTabs().first { $0.id == tabID }.map { origin(of: $0).label }
+        case let target?: origins[target]?.label
+        case nil: nil
+        }
     }
 
     /// Tabs whose title or address contains a term, best first: a title hit counts 3, an address hit 2.
@@ -162,12 +270,13 @@ final class AskToolContext {
         var found = found
         switch ledger.resolve(id) {
         case .tab(let tabID)?:
-            guard let tab = profileTabs().first(where: { $0.id == tabID }) else { break }
+            guard let tab = openTabs().first(where: { $0.id == tabID }) else { break }
             found.tabs = [tab] + found.tabs.filter { $0.id != tabID }
-            if let url = tab.url, let passage = await PageMemoryCapture.shared.passage(of: url, in: space, query: question) {
+            if let url = tab.url,
+               let passage = await PageMemoryCapture.shared.passage(of: url, profileID: tab.profileID, query: question) {
                 found.snippets[tabID] = passage
             }
-        case .page(let url, _)?:
+        case .page(let url, _)?, .pageInProfile(let url, _, _)?:
             if let index = found.memory.firstIndex(where: { $0.page.url.isSamePage(as: url) }) {
                 found.memory.insert(found.memory.remove(at: index), at: 0)
             }
@@ -178,55 +287,61 @@ final class AskToolContext {
 
     // MARK: Formatting
 
-    /// Grouped by space, this space's first, each group counting all of its space's open tabs.
+    /// Grouped by device and space, this space's first, each group counting all of its space's open tabs.
     func tabsOutput(_ tabs: [SidebarItem], snippets: [String: String] = [:]) -> String {
-        let counts = Dictionary(grouping: profileTabs()) { $0.spaceID ?? "" }.mapValues(\.count)
+        let counts = Dictionary(grouping: openTabs()) { group(of: $0) }.mapValues(\.count)
         let summaries = tabs.map { tab in
             AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
                           spaceName: spaceName(of: tab), lastActiveAt: tab.lastActiveAt,
                           snippet: snippets[tab.id].flatMap(readable), isCurrentSpace: tab.spaceID == spaceID,
-                          spaceTabCount: counts[tab.spaceID ?? ""])
+                          spaceTabCount: counts[group(of: tab)], origin: origin(of: tab))
         }
         return AskToolOutput.tabs(summaries, ledger: &ledger, now: .now)
     }
 
-    private func spaceName(of tab: SidebarItem) -> String {
-        tab.spaceID.flatMap { browser?.model.space($0)?.title } ?? "Favorites"
+    /// Which listing group a tab is in: its space on this Mac, its profile's favorites, or a device's space.
+    private func group(of tab: SidebarItem) -> String {
+        guard isOnThisMac(tab) else { return "\(tab.deviceID ?? "")/\(tab.spaceID ?? "")" }
+        return tab.spaceID ?? "favorites/\(tab.profileID)"
     }
 
-    /// Pages this conversation listed that were read on the iPhone (`PageMemory.sourceDeviceID`), for the chips.
-    private(set) var readOnIPhone: Set<URL> = []
-
-    /// Whether `id` names a page read on the iPhone.
-    func isReadOnIPhone(_ id: String) -> Bool {
-        if case .page(let url, _) = ledger.resolve(id) { return readOnIPhone.contains(url) }
-        return false
+    /// A tab's space; a favorite's is its profile's Favorites, and an iPhone's tab has none.
+    private func spaceName(of tab: SidebarItem) -> String {
+        if let id = tab.spaceID { return browser?.model.space(id)?.title ?? "" }
+        guard isOnThisMac(tab) else { return "" }
+        guard tab.profileID != space?.profileID, let model = browser?.model,
+              let profile = AskOrigin.profileName(tab.profileID, in: model.sidebar) else { return "Favorites" }
+        return "\(profile) Favorites"
     }
 
     func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit], states: [PageStateHit] = []) -> String {
         let pages = memory.map { hit in
             // The summary says what the page is; the matched passage keeps the fact asked about (a check-in time), so
             // it comes first: a listing field holds 400 characters, and a summary first would push the passage out.
-            // A page read on the iPhone holds only its summary, so that's all it has to say. Only iPhones sync
-            // summaries, so any other device is one.
-            let fromIPhone = hit.page.sourceDeviceID != nil
-            if fromIPhone { readOnIPhone.insert(hit.page.url) }
-            let passage = fromIPhone ? nil : readable(hit.snippet)
-            let parts = [fromIPhone ? "read on your iPhone" : nil, passage, hit.page.summary.flatMap(readable)]
-                .compactMap { $0 }
+            // A page read on another device holds only its summary, so that's all it has to say.
+            let elsewhere = hit.page.sourceDeviceID.map { $0 != browser?.model.deviceID } ?? false
+            let passage = elsewhere ? nil : readable(hit.snippet)
+            let parts = [passage, hit.page.summary.flatMap(readable)].compactMap { $0 }
+            let origin = origin(of: hit)
+            origins[target(of: hit)] = origin
             return AskMemoryItem(source: .pageMemory, title: hit.page.title, host: hit.page.host, url: hit.page.url,
                                  snippet: parts.isEmpty ? nil : parts.joined(separator: " … "),
-                                 date: hit.page.lastVisitedAt)
+                                 date: hit.page.lastVisitedAt, origin: origin, profileID: hit.page.profileID)
         }
         let visits = history.map { visit in
-            AskMemoryItem(source: .history, title: visit.title ?? visit.url.absoluteString,
-                          host: visit.url.host() ?? "", url: visit.url, snippet: nil, date: visit.visitedAt)
+            let origin = origin(of: visit)
+            origins[target(of: visit)] = origin
+            return AskMemoryItem(source: .history, title: visit.title ?? visit.url.absoluteString,
+                                 host: visit.url.host() ?? "", url: visit.url, snippet: nil, date: visit.visitedAt,
+                                 origin: origin, profileID: visit.profileID)
         }
         // Each state's summary, labeled with when it was seen ("Seen 14:05 — …").
         let seen = states.map { hit in
-            AskMemoryItem(source: .pageState, title: hit.state.title, host: hit.state.host, url: hit.state.url,
-                          snippet: readable(hit.state.summary), date: hit.state.capturedAt,
-                          until: hit.state.lastSeenAt)
+            let origin = origin(of: hit)
+            origins[target(of: hit)] = origin
+            return AskMemoryItem(source: .pageState, title: hit.state.title, host: hit.state.host, url: hit.state.url,
+                                 snippet: readable(hit.state.summary), date: hit.state.capturedAt,
+                                 until: hit.state.lastSeenAt, origin: origin, profileID: hit.state.profileID)
         }
         return AskToolOutput.memory(pages + seen + visits, ledger: &ledger, now: .now)
     }
@@ -238,55 +353,62 @@ final class AskToolContext {
         return AskLanguage.isReadable(snippet) ? snippet : nil
     }
 
-    /// Every space of the profile with its open tabs, this space first, as `AskTabListing` answers "what tabs do I
-    /// have open"; the chips are this space's tabs. Favorites, other profiles and Incognito stay out (`profileTabs`).
+    /// Every space with its open tabs, this space first, then this Mac's other spaces of every profile, then each
+    /// other device's, as `AskTabListing` answers "what tabs do I have open"; the chips are this space's tabs.
+    /// Favorites and Incognito stay out (`openTabs`).
     func tabListing() -> (answer: String, chips: [(id: String, title: String)]) {
-        var spaces: [(id: String, tabs: [SidebarItem])] = space.map { [($0.id, [])] } ?? []
-        for tab in profileTabs() {
-            guard let id = tab.spaceID else { continue }
-            if let index = spaces.firstIndex(where: { $0.id == id }) { spaces[index].tabs.append(tab) }
-            else { spaces.append((id, [tab])) }
+        var spaces: [(key: String, name: String, origin: AskOrigin?, tabs: [SidebarItem])] =
+            space.map { [($0.id, $0.title, nil, [])] } ?? []
+        for tab in openTabs() {
+            let here = isOnThisMac(tab)
+            guard tab.spaceID != nil || !here else { continue }
+            let key = group(of: tab)
+            if let index = spaces.firstIndex(where: { $0.key == key }) { spaces[index].tabs.append(tab) }
+            else { spaces.append((key, spaceName(of: tab), here ? nil : origin(of: tab), [tab])) }
         }
         let title = { (tab: SidebarItem) in tab.title ?? tab.url?.host() ?? "Tab" }
         let answer = AskTabListing.answer(spaces.map { space in
-            AskTabListing.Space(name: browser?.model.space(space.id)?.title ?? "", isCurrent: space.id == spaceID,
-                                titles: space.tabs.map(title))
+            AskTabListing.Space(name: space.name, isCurrent: space.key == spaceID, titles: space.tabs.map(title),
+                                origin: space.origin)
         })
-        let here = spaces.first { $0.id == spaceID }?.tabs ?? []
+        let here = spaces.first { $0.key == spaceID }?.tabs ?? []
         let chips = here.prefix(4).map { (id: ledger.issue(.tab(id: $0.id)), title: title($0)) }
         return (answer, chips)
     }
 
-    /// "Which tabs did I close": the profile's history for `period`, newest first, minus whatever is open in the
-    /// profile now (`profileTabs`). Chips, like `tabListing`'s, open through the same `.page` path. Never Incognito.
+    /// "Which tabs did I close": every profile's history for `period`, newest first, minus whatever is open in its
+    /// profile now (`openTabs`). Chips, like `tabListing`'s, open through the same page path. Never Incognito.
     func historyListing(period: AskHistoryListing.Period) async -> (answer: String, chips: [(id: String, title: String)]) {
-        guard let browser, !browser.isIncognito, let space else { return (AskHistoryListing.answer([], period: period), []) }
+        guard let browser, !browser.isIncognito, space != nil else { return (AskHistoryListing.answer([], period: period), []) }
         let (since, until) = AskHistoryListing.range(for: period)
-        let open = profileTabs().compactMap(\.url)
-        let visits = (try? await browser.model.store?.recentHistory(profileID: space.profileID, since: since, until: until))
-            ?? []
-        let closed = visits.filter { visit in !open.contains { $0.isSamePage(as: visit.url) } }
+        let open = openTabs()
+        let visits = (try? await browser.model.store?.recentHistory(profileID: nil, since: since, until: until)) ?? []
+        let closed = visits.filter { visit in !open.contains { Self.shows($0, visit.url, of: visit.profileID) } }
         let title = { (visit: HistoryVisit) in visit.title?.isEmpty == false ? visit.title! : (visit.url.host() ?? visit.url.absoluteString) }
         let answer = AskHistoryListing.answer(closed.map(title), period: period)
-        let chips = closed.prefix(4).map { visit in (id: ledger.issue(.page(url: visit.url, title: title(visit))), title: title(visit)) }
+        let chips = closed.prefix(4).map { visit in
+            (id: issue(.pageInProfile(url: visit.url, title: title(visit), profileID: visit.profileID), from: origin(of: visit)),
+             title: title(visit))
+        }
         return (answer, chips)
     }
 
     /// The one tab or page whose title settles `question` (`AskClearMatch`), with its id and the answer naming it.
     func clearMatch(for question: String, in found: AskCandidates, allWords: Bool = false)
         -> (id: String, title: String, answer: String)? {
-        var targets: [(target: AskTarget, candidate: AskClearMatch.Candidate)] = profileTabs().map { tab in
-            (.tab(id: tab.id), AskClearMatch.Candidate(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab)))
+        var targets: [(target: AskTarget, candidate: AskClearMatch.Candidate)] = openTabs().map { tab in
+            (.tab(id: tab.id), AskClearMatch.Candidate(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab),
+                                                       origin: origin(of: tab)))
         }
-        targets += found.memory.map { (.page(url: $0.page.url, title: $0.page.title), .init(title: $0.page.title, place: .visited)) }
+        targets += found.memory.map { (target(of: $0), .init(title: $0.page.title, place: .visited, origin: origin(of: $0))) }
         targets += found.history.map { visit in
-            let title = visit.title ?? visit.url.absoluteString
-            return (.page(url: visit.url, title: title), .init(title: title, place: .visited))
+            (target(of: visit), .init(title: visit.title ?? visit.url.absoluteString, place: .visited, origin: origin(of: visit)))
         }
         guard let index = AskClearMatch.winner(for: question, among: targets.map(\.candidate), allWords: allWords)
         else { return nil }
         let match = targets[index]
-        return (ledger.issue(match.target), match.candidate.title, AskClearMatch.answer(for: match.candidate))
+        let id = match.candidate.origin.map { issue(match.target, from: $0) } ?? ledger.issue(match.target)
+        return (id, match.candidate.title, AskClearMatch.answer(for: match.candidate))
     }
 
     /// Opens what this conversation listed under `id`, for a described tab with a clear match (no model), as
@@ -301,9 +423,9 @@ final class AskToolContext {
     /// The ledger ids of `found`'s entries, as `tabsOutput` and `pagesOutput` issued them, best first.
     func ids(of found: AskCandidates) -> [String] {
         found.tabs.map { ledger.issue(.tab(id: $0.id)) }
-            + found.memory.map { ledger.issue(.page(url: $0.page.url, title: $0.page.title)) }
-            + found.states.map { ledger.issue(.page(url: $0.state.url, title: $0.state.title)) }
-            + found.history.map { ledger.issue(.page(url: $0.url, title: $0.title ?? $0.url.absoluteString)) }
+            + found.memory.map { issue(target(of: $0), from: origin(of: $0)) }
+            + found.states.map { issue(target(of: $0), from: origin(of: $0)) }
+            + found.history.map { issue(target(of: $0), from: origin(of: $0)) }
     }
 
     /// The id of the tab the person is looking at, when `listing` (a `tabsOutput` of `tabs`) kept it.
@@ -325,10 +447,10 @@ final class AskToolContext {
 
     // MARK: Tools
 
-    /// Every open tab of the profile, the ones matching `query`'s words first: the model judges "a recipe" or "about
-    /// work" by the titles, which a word match alone would miss.
+    /// Every open tab, the ones matching `query`'s words first: the model judges "a recipe" or "about work" by the
+    /// titles, which a word match alone would miss.
     func listTabs(matching query: String) async -> String {
-        let ranked = Self.matchesFirst(profileTabs(), terms: PageMemoryRetrieval.terms(from: query))
+        let ranked = Self.matchesFirst(openTabs(), terms: PageMemoryRetrieval.terms(from: query))
         // This space's tabs first, so a long listing that gets cut keeps them.
         let tabs = ranked.filter { $0.spaceID == spaceID } + ranked.filter { $0.spaceID != spaceID }
         return record(await Self.fitting(min(tabs.count, 30), tokens: AIFeatures.contextSize / 5) {
@@ -406,41 +528,56 @@ final class AskToolContext {
     func title(of id: String) -> String? {
         switch ledger.resolve(id) {
         case .tab(let tabID): browser?.tab(tabID).map { $0.title ?? $0.url?.host() ?? "Tab" }
-        case .page(let url, let title): title.isEmpty ? url.host() ?? url.absoluteString : title
+        case .page(let url, let title), .pageInProfile(let url, let title, _):
+            title.isEmpty ? url.host() ?? url.absoluteString : title
         case nil: nil
         }
     }
 
     private enum Shown { case opened(String), failed(String) }
 
+    /// Where a result opens: always in its own profile, so a page keeps its profile's sign-ins (must-have #3).
+    /// - A tab open on this Mac: the window switches to it, in its space (another profile's favorite, in that
+    ///   profile's most recently used space).
+    /// - A page, or a tab open on another device: the profile's tab on this Mac already showing it is switched to.
+    ///   Otherwise it opens as a new tab: in the current space when it's of the window's profile, else in its
+    ///   profile's most recently used space, and the window switches there.
     private func show(_ target: AskTarget) -> Shown {
         guard let browser, !browser.isIncognito, let space else { return .failed("Nothing was opened.") }
         switch target {
         case .tab(let tabID):
-            guard let tab = browser.tab(tabID), profileTabs().contains(where: { $0.id == tabID }) else {
-                return .failed("That tab is closed.")
+            guard let tab = openTabs().first(where: { $0.id == tabID }) else { return .failed("That tab is closed.") }
+            guard isOnThisMac(tab) else {
+                guard let url = tab.url else { return .failed("That tab is closed.") }
+                return show(.pageInProfile(url: url, title: tab.title ?? "", profileID: tab.profileID))
             }
             let title = tab.title ?? tab.url?.host() ?? "Tab"
+            var home: String?
+            if tab.spaceID == nil, tab.profileID != browser.currentSpace?.profileID {
+                guard let recent = recentSpace(of: tab.profileID) else { return .failed("Nothing was opened.") }
+                home = recent.id
+            }
             browser.model.reveal(tab)
-            browser.activate(tab)
+            browser.activate(tab, in: home)
             browser.model.showToast("Opened “\(title)”")
             return .opened(title)
         case .page(let url, let title):
+            return show(.pageInProfile(url: url, title: title, profileID: space.profileID))
+        case .pageInProfile(let url, let title, let profileID):
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
                 return .failed("That page can't be opened.")
             }
-            // Opened again since it was listed (an earlier turn opened it): switch to that tab, no second copy.
-            if let tab = profileTabs().first(where: { $0.url?.isSamePage(as: url) == true }) {
+            // Open here already (an earlier turn opened it): switch to that tab, no second copy.
+            if let tab = openTabs().first(where: { isOnThisMac($0) && Self.shows($0, url, of: profileID) }) {
                 return show(.tab(id: tab.id))
             }
             let name = title.isEmpty ? url.host() ?? url.absoluteString : title
-            if showsOwnProfile(browser, space) {
+            if profileID == browser.currentSpace?.profileID {
                 // In the current space, whichever of the profile's spaces the page was read in.
                 browser.openTab(url, below: browser.newTabAnchor, routing: .none)
             } else {
-                // The window moved to another profile's space: open in the conversation's own space and switch to
-                // it, never in the other profile's session (must-have #3).
-                guard let tab = browser.model.newTab(url, title: title.isEmpty ? nil : title, in: space.id) else {
+                guard let home = recentSpace(of: profileID),
+                      let tab = browser.model.newTab(url, title: title.isEmpty ? nil : title, in: home.id) else {
                     return .failed("Nothing was opened.")
                 }
                 browser.activate(tab)
@@ -449,6 +586,16 @@ final class AskToolContext {
             browser.model.showToast("Opened “\(name)”")
             return .opened(name)
         }
+    }
+
+    /// The profile's space holding its most recently used tab on this Mac; the first in the sidebar if none was used.
+    private func recentSpace(of profileID: String) -> Space? {
+        guard let model = browser?.model else { return nil }
+        let used = { (space: Space) in
+            (model.allTodayTabs(in: space) + model.allPinnedTabs(in: space)).compactMap(\.lastActiveAt).max() ?? .distantPast
+        }
+        return model.sidebar.spaces.filter { $0.profileID == profileID }
+            .reduce(Space?.none) { best, space in best.map { used(space) > used($0) ? space : $0 } ?? space }
     }
 }
 
