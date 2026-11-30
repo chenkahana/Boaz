@@ -2,7 +2,8 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Text Boaz kept from a page the user read. Local only: never synced, never for private tabs.
+/// Text Boaz kept from a page the user read. Local only: never synced, never for private tabs. A row copied from an
+/// iPhone's synced `PageSummary` holds only that summary and says where it came from (`sourceDeviceID`).
 public struct PageMemory: Codable, Identifiable, Hashable, Sendable, FetchableRecord, PersistableRecord {
     public var id: String
     public var profileID: String
@@ -19,15 +20,21 @@ public struct PageMemory: Codable, Identifiable, Hashable, Sendable, FetchableRe
     public var summary: String?
     public var capturedAt: Date
     public var lastVisitedAt: Date
+    /// The `PageSummary` this row was copied from; nil for a page read on this device. Deleting that summary deletes
+    /// this row (`pageSummary_unproject`); this device reading the page itself makes it its own row again.
+    public var syncedSummaryID: String?
+    /// The device the page was read on (an iPhone's `Device.id`); nil when read here.
+    public var sourceDeviceID: String?
 
     public static let databaseTableName = "pageMemory"
 
     public init(id: String, profileID: String, spaceID: String?, url: URL, host: String, title: String,
                 text: String, contentHash: String, language: String?, vector: Data?, summary: String? = nil,
-                capturedAt: Date, lastVisitedAt: Date) {
+                capturedAt: Date, lastVisitedAt: Date, syncedSummaryID: String? = nil, sourceDeviceID: String? = nil) {
         self.id = id; self.profileID = profileID; self.spaceID = spaceID; self.url = url; self.host = host
         self.title = title; self.text = text; self.contentHash = contentHash; self.language = language
         self.vector = vector; self.summary = summary; self.capturedAt = capturedAt; self.lastVisitedAt = lastVisitedAt
+        self.syncedSummaryID = syncedSummaryID; self.sourceDeviceID = sourceDeviceID
     }
 
     /// SHA-256 hex of `text`, used to skip re-embedding unchanged pages.

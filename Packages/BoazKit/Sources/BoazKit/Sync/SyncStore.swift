@@ -17,6 +17,9 @@ public struct SyncPendingChange: Codable, Hashable, Sendable, FetchableRecord, P
         SyncRecordType(rawValue: recordType).map { SyncMapping.recordID($0, recordID) }
     }
 
+    /// Whether the folder transport sends this change (unknown types count: they are skipped on flush anyway).
+    var travelsByFolder: Bool { SyncRecordType(rawValue: recordType)?.travelsByFolder ?? true }
+
     public var engineChange: CKSyncEngine.PendingRecordZoneChange? {
         cloudRecordID.map { isDeletion ? .deleteRecord($0) : .saveRecord($0) }
     }
