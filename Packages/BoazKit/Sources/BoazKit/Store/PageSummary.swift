@@ -3,8 +3,8 @@ import Foundation
 import GRDB
 
 /// A short summary of a page read on the iPhone, synced so Ask on the Mac knows it too. The only piece of reading
-/// that leaves a device: address, title, a 2–3 sentence summary and when it was read (url, title and summary
-/// encrypted). Never the page's text, vectors or space, never Incognito. Only iPhones write rows; the Mac copies them
+/// that leaves a device: address, title, a 2–3 sentence summary and when it was read, all encrypted (only the
+/// profile and device ids are plain). Never the page's text, vectors or space, never Incognito. Only iPhones write rows; the Mac copies them
 /// into its page memory and deletes them when it expires or forgets them. Hard deletes only: `deletedAt` stays nil.
 public struct PageSummary: Codable, Identifiable, Hashable, Sendable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "pageSummary"
@@ -105,13 +105,14 @@ extension BoazStore {
     }
 
     /// Retention: deletes summaries read before `cutoff`, those of deleted profiles, and the oldest beyond the cap.
-    /// Ordinary deletes, so they leave iCloud and every device too.
+    /// Ordinary deletes, so they leave iCloud and every device too. A summary whose profile hasn't reached this
+    /// device yet stays: the expiry and the cap bound it.
     @discardableResult
     public func purgePageSummaries(before cutoff: Date) async throws -> Int {
         try await writer.write { db in
             var deleted = try PageSummary.filter(Column("visitedAt") < cutoff).deleteAll(db)
             try db.execute(sql: """
-                DELETE FROM pageSummary WHERE profileID NOT IN (SELECT id FROM profile WHERE deletedAt IS NULL)
+                DELETE FROM pageSummary WHERE profileID IN (SELECT id FROM profile WHERE deletedAt IS NOT NULL)
                 """)
             deleted += db.changesCount
             for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageSummary") {
@@ -127,13 +128,29 @@ extension BoazStore {
         }
     }
 
-    /// Deletes the summaries read on `deviceID` (every summary when nil), everywhere, then checkpoints the WAL.
-    /// On the Mac, prefer `PageMemoryRetrieval.forgetSyncedSummaries()`, which also clears its vector cache.
+    /// Deletes the summaries read on `deviceID` (every summary when nil), everywhere, then VACUUM and checkpoints
+    /// the WAL, so their text doesn't linger in free pages or in `boaz.sqlite-wal`. On the Mac, prefer
+    /// `PageMemoryRetrieval.forgetSyncedSummaries()`, which also clears its vector cache.
     public func forgetPageSummaries(deviceID: String?) async throws {
         _ = try await writer.write { db in
             try (deviceID.map { PageSummary.filter(Column("deviceID") == $0) } ?? PageSummary.all()).deleteAll(db)
         }
-        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
+        try await vacuumForgottenText()
+    }
+
+    /// Deletes, everywhere, the summaries `matching` picks (then VACUUM, as above).
+    func forgetPageSummaries(matching: @escaping @Sendable (PageSummary) -> Bool) async throws {
+        _ = try await writer.write { db in
+            try PageSummary.deleteAll(db, keys: try PageSummary.fetchAll(db).filter(matching).map(\.id))
+        }
+        try await vacuumForgottenText()
+    }
+
+    func vacuumForgottenText() async throws {
+        try await writer.writeWithoutTransaction { db in
+            try db.execute(sql: "VACUUM")
+            try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+        }
     }
 
     public func pageSummaryCount(deviceID: String?) async throws -> Int {
@@ -148,11 +165,13 @@ extension BoazStore {
     }
 
     /// Summaries the Mac's page memory doesn't reflect yet: no row for the page, a row last visited before the
-    /// summary's visit, or a copy holding an older summary. Newest first.
+    /// summary's visit, or a copy holding an older summary. Newest first. Only those of live profiles: one whose
+    /// profile hasn't arrived yet waits without holding back newer ones.
     func pageSummariesToProject(limit: Int) async throws -> [PageSummary] {
         try await writer.read { db in
             try PageSummary.fetchAll(db, sql: """
                 SELECT ps.* FROM pageSummary ps
+                JOIN profile p ON p.id = ps.profileID AND p.deletedAt IS NULL
                 LEFT JOIN pageMemory pm ON pm.profileID = ps.profileID AND pm.url = ps.url
                 WHERE pm.id IS NULL OR pm.lastVisitedAt < ps.visitedAt
                    OR (pm.syncedSummaryID = ps.id AND pm.summary IS NOT ps.summary)

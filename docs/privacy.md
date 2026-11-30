@@ -38,8 +38,9 @@ collect, see or sell any of it.
 - **Pages read on the iPhone.** Remember Pages I Read is on by default where Apple Intelligence runs; turn it off in
   Settings › Page Memory on the iPhone. For each page you read there for a few seconds, the iPhone keeps a short
   summary (the page's address, title, two or three sentences made on-device and when you read it) and syncs it
-  through your private iCloud database, with the address, title and summary end-to-end encrypted, so Ask on your
-  Mac can find it. This is the only part of your reading that leaves a device. The page's text, its embedding and
+  through your private iCloud database, all of it end-to-end encrypted, so Ask on your Mac can find it. Only the
+  ids of your Boaz profile and device are stored in the clear. Each record is named by a one-way hash of the
+  profile and address, so iCloud can't read the address, but it could confirm one it guessed. This is the only part of your reading that leaves a device. The page's text, its embedding and
   Incognito tabs never do, and summaries never go to a sync folder. Every summary is deleted everywhere after 90
   days, or sooner if the Mac keeps pages for less. Forget Pages Read on This iPhone, the Mac's Forget Pages From… ›
   Pages Read on iPhone, and Forget All Pages delete them on every device. A page on a site the Mac lists under Never

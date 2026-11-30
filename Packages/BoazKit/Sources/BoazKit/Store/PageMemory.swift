@@ -174,13 +174,15 @@ extension BoazStore {
 
     /// Refreshes capture metadata without re-embedding: for a page whose text hasn't changed since the last
     /// capture, updates `capturedAt` (so the 24 h recapture gate reflects this visit, not just the first one),
-    /// `lastVisitedAt`, `spaceID` (a page moved to another space is retagged) and `title`.
+    /// `lastVisitedAt`, `spaceID` (a page moved to another space is retagged) and `title`. A copy of an iPhone
+    /// summary becomes this device's own row: it read the page itself.
     public func refreshPageMemory(profileID: String, url: URL, spaceID: String?, title: String,
                                   at date: Date = .now) async throws {
         let url = Self.normalizedPageURL(url)
         try await writer.write { db in
             try db.execute(sql: """
-                UPDATE pageMemory SET capturedAt = ?, lastVisitedAt = ?, spaceID = ?, title = ?
+                UPDATE pageMemory SET capturedAt = ?, lastVisitedAt = ?, spaceID = ?, title = ?,
+                    syncedSummaryID = NULL, sourceDeviceID = NULL
                 WHERE profileID = ? AND url = ?
                 """, arguments: [date, date, spaceID, title, profileID, url.absoluteString])
         }

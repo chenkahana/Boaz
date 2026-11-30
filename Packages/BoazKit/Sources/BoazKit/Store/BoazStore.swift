@@ -357,9 +357,14 @@ public final class BoazStore: Sendable {
                 t.add(column: "syncedSummaryID", .text).indexed()
                 t.add(column: "sourceDeviceID", .text)
             }
+            // A deleted summary's copy goes with it, and so does the summary text kept as its merge base (a delete
+            // only needs the record ID).
             try db.execute(sql: """
                 CREATE TRIGGER pageSummary_unproject AFTER DELETE ON pageSummary
-                BEGIN DELETE FROM pageMemory WHERE syncedSummaryID = OLD.id; END;
+                BEGIN
+                    DELETE FROM pageMemory WHERE syncedSummaryID = OLD.id;
+                    UPDATE syncRecordMeta SET base = NULL WHERE recordType = 'PageSummary' AND recordID = OLD.id;
+                END;
                 """)
             try createSyncTriggers(for: .pageSummary, in: db)
         }

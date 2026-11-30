@@ -162,6 +162,7 @@ extension CKRecord {
     func bool(_ key: String) -> Bool? { (self[key] as? NSNumber)?.boolValue }
     func secretString(_ key: String) -> String? { encryptedValues[key] as? String }
     func secretData(_ key: String) -> Data? { encryptedValues[key] as? Data }
+    func secretDate(_ key: String) -> Date? { encryptedValues[key] as? Date }
 }
 
 // MARK: - Conformances

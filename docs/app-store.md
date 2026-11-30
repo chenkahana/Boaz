@@ -133,8 +133,8 @@ iPad screenshots aren't needed for an iPhone-only app.
    `modifiedAt`, `deletedAt`, encrypted `host` and `pathPrefix`, from `Sync/SpaceRouteRecord.swift`). Until it is
    deployed, release builds keep site rules on the Mac and Settings › Sites says so; the rest of the library syncs.
    Also pending as of 0.5.0 / iPhone 1.5.0: record type `PageSummary` (iPhone page summaries for Ask on the Mac;
-   plain `profileID`, `deviceID` (String), `visitedAt`, `modifiedAt` (Date/Time); encrypted `url`, `title`,
-   `summary` (String), from `Sync/PageSummaryRecord.swift`). It has no `deletedAt`. Until it is deployed, iPhones
+   plain `profileID`, `deviceID` (String); encrypted `url`, `title`, `summary` (String) and `visitedAt`,
+   `modifiedAt` (Date/Time), from `Sync/PageSummaryRecord.swift`). It has no `deletedAt`. Until it is deployed, iPhones
    keep summaries queued and their Settings says so; the rest of the library syncs.
 2. **App Store Connect** › Apps › New App: iOS, name Boaz Browser, bundle ID `com.chenkahana.boaz`, SKU `boaz`.
 3. **Upload builds**: double-click `build/archives/Boaz-iOS.xcarchive` (opens it in

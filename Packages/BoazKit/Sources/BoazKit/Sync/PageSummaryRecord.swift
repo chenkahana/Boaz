@@ -1,7 +1,8 @@
 import CloudKit
 import Foundation
 
-/// `PageSummary` on CloudKit. Address, title and summary are encrypted; profile, device and dates are plain. The
+/// `PageSummary` on CloudKit. Address, title, summary and both dates are encrypted; only the profile and device ids
+/// are plain. The
 /// record merges as one unit (the newer write wins), and one whose name doesn't belong to its profile and address,
 /// that is Incognito's, or that is over the limits is refused.
 extension PageSummary: SyncableRecord {
@@ -12,10 +13,10 @@ extension PageSummary: SyncableRecord {
         record.encryptedValues["url"] = url.absoluteString
         record.encryptedValues["title"] = title
         record.encryptedValues["summary"] = summary
+        record.encryptedValues["visitedAt"] = visitedAt
+        record.encryptedValues["modifiedAt"] = modifiedAt
         record["profileID"] = profileID
         record["deviceID"] = deviceID
-        record["visitedAt"] = visitedAt
-        record["modifiedAt"] = modifiedAt
     }
 
     public init(cloudRecord r: CKRecord) throws {
@@ -30,8 +31,8 @@ extension PageSummary: SyncableRecord {
                   deviceID: try r.required("deviceID", r.string("deviceID")),
                   url: try r.required("url", r.secretString("url").flatMap(URL.init(string:))),
                   title: title, summary: summary,
-                  visitedAt: try r.required("visitedAt", r.date("visitedAt")),
-                  modifiedAt: try r.required("modifiedAt", r.date("modifiedAt")))
+                  visitedAt: try r.required("visitedAt", r.secretDate("visitedAt")),
+                  modifiedAt: try r.required("modifiedAt", r.secretDate("modifiedAt")))
         guard self.id == id else { throw SyncMappingError.badRecordName(r.recordID.recordName) }
     }
 

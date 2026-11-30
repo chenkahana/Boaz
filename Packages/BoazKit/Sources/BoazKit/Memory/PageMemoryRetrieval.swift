@@ -165,12 +165,23 @@ public actor PageMemoryRetrieval {
         invalidateAll()
     }
 
+    /// Forgets, everywhere, the iPhone pages on a host just added to Never Remember.
+    public func forgetSyncedSummaries(onHost host: String) async throws {
+        forgetCount += 1
+        try await store.forgetPageSummaries { summary in
+            !PageMemoryPolicy.shouldCapture(url: summary.url, isPrivate: false, profileID: summary.profileID,
+                                            memoryEnabled: true, aiFeaturesShown: true, excludedHosts: [host])
+        }
+        invalidateAll()
+    }
+
     // MARK: Pages read on the iPhone
 
     /// Copies synced iPhone summaries (`PageSummary`) into page memory, 200 at a time, so search finds them from
-    /// every space. A summary this device wouldn't keep is deleted instead, everywhere: Incognito's or a deleted
-    /// profile's, read before `cutoff` or before `forgottenBefore` (a Forget All that its upload missed), or on a
-    /// Never Remember host. A page this device read itself keeps its own row; only its last visit moves. Returns how
+    /// every space. A summary this device wouldn't keep is deleted instead, everywhere: Incognito's, read before
+    /// `cutoff` or before `forgottenBefore` (a Forget All that its upload missed), or on a Never Remember host. One
+    /// whose profile hasn't reached this device yet waits (`pageSummariesToProject` leaves it out); a deleted
+    /// profile's are deleted by `BoazStore.purgePageSummaries`. A page this device read itself keeps its own row; only its last visit moves. Returns how
     /// many rows were written.
     @discardableResult
     public func ingestSyncedSummaries(cutoff: Date, excludedHosts: Set<String>, forgottenBefore: Date?) async throws -> Int {
@@ -181,12 +192,9 @@ public actor PageMemoryRetrieval {
             let batch = try await store.pageSummariesToProject(limit: 200).filter { !seen.contains($0.id) }
             guard !batch.isEmpty, forgets == forgetCount else { return written }
             seen.formUnion(batch.map(\.id))
-            let liveProfiles = try await store.writer.read { db in
-                Set(try String.fetchAll(db, sql: "SELECT id FROM profile WHERE deletedAt IS NULL"))
-            }
             var dropped: [String] = []
             for summary in batch {
-                guard liveProfiles.contains(summary.profileID), summary.visitedAt >= cutoff,
+                guard summary.visitedAt >= cutoff,
                       forgottenBefore.map({ summary.visitedAt >= $0 }) ?? true,
                       PageMemoryPolicy.shouldCapture(url: summary.url, isPrivate: false, profileID: summary.profileID,
                                                      memoryEnabled: true, aiFeaturesShown: true,

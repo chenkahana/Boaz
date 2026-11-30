@@ -57,12 +57,12 @@ struct PageSummarySyncTests {
 
     // MARK: T2
 
-    @Test func addressTitleAndSummaryAreEncrypted() {
+    @Test func everythingButTheIdsIsEncrypted() {
         let value = summary()
         let record = SyncMapping.record(for: value)
-        #expect(Set(record.encryptedValues.allKeys()) == ["url", "title", "summary"])
+        #expect(Set(record.encryptedValues.allKeys()) == ["url", "title", "summary", "visitedAt", "modifiedAt"])
         let plain = Set(record.allKeys()).subtracting(record.encryptedValues.allKeys())
-        #expect(plain == ["profileID", "deviceID", "visitedAt", "modifiedAt"])
+        #expect(plain == ["profileID", "deviceID"])
         #expect(record.recordID.recordName == "PageSummary:\(value.id)")
         #expect(!record.recordID.recordName.contains("example"))
         // One page read on two iPhones is one record.
@@ -87,7 +87,7 @@ struct PageSummarySyncTests {
         let oversize = SyncMapping.record(for: summary(url: URL(string: "https://example.com/long")!))
         oversize.encryptedValues["summary"] = String(repeating: "a", count: PageSummaryPolicy.maxSummary + 1)
         let missing = SyncMapping.record(for: summary(url: URL(string: "https://example.com/missing")!))
-        missing["visitedAt"] = nil
+        missing.encryptedValues["visitedAt"] = nil
 
         for record in [wrongName, incognito, oversize, missing] {
             #expect(throws: (any Error).self) { _ = try PageSummary(cloudRecord: record) }
@@ -192,15 +192,19 @@ struct PageSummarySyncTests {
         let store = try store()
         let old = summary(url: URL(string: "https://example.com/old")!, visitedAt: t0.addingTimeInterval(-91 * 86_400))
         let orphan = summary(profileID: "gone", url: URL(string: "https://example.com/orphan")!)
-        var rows: [PageSummary] = [old, orphan]
+        let notYetHere = summary(profileID: "later", url: URL(string: "https://example.com/later")!)
+        try store.save([Profile(id: "gone", name: "Gone", isDefault: false, modifiedAt: t0, deletedAt: t0)])
+        try store.resetSyncState(reuploadAll: false)
+        var rows: [PageSummary] = [old, orphan, notYetHere]
         for i in 0...PageSummaryPolicy.maxPerProfile {
             rows.append(summary(url: URL(string: "https://example.com/\(i)")!, visitedAt: t0.addingTimeInterval(Double(i))))
         }
         try insertUnderSuppress(store, rows)
         let deleted = try await store.purgePageSummaries(before: t0.addingTimeInterval(-90 * 86_400))
         #expect(deleted == 3)
-        #expect(try await store.pageSummaryCount(deviceID: nil) == PageSummaryPolicy.maxPerProfile)
-        let oldestKept = rows[2]
+        // The cap's survivors, plus the summary whose profile hasn't arrived yet.
+        #expect(try await store.pageSummaryCount(deviceID: nil) == PageSummaryPolicy.maxPerProfile + 1)
+        let oldestKept = rows[3]
         let pending = Set(try store.pendingSyncChanges())
         #expect(pending == [SyncPendingChange(.pageSummary, old.id, isDeletion: true),
                             SyncPendingChange(.pageSummary, orphan.id, isDeletion: true),
@@ -321,6 +325,69 @@ struct PageSummarySyncTests {
         #expect(try await store.pageMemory(ids: ["copy"]).isEmpty)
         #expect(try await store.pageSummaryCount(deviceID: nil) == 0)
         #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, copied.id, isDeletion: true)])
+    }
+
+    // MARK: Review fixes
+
+    @Test func aSummaryArrivingBeforeItsProfileWaitsAndIsCopiedLater() async throws {
+        let store = try store()
+        let early = summary(profileID: "p2")
+        try await store.applyServerChanges(modified: [SyncMapping.record(for: early)])
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder())
+        #expect(try await retrieval.ingestSyncedSummaries(cutoff: .distantPast, excludedHosts: [], forgottenBefore: nil) == 0)
+        _ = try await store.purgePageSummaries(before: .distantPast)
+        #expect(try await store.pageSummaryCount(deviceID: nil) == 1)
+        #expect(try store.pendingSyncChanges().isEmpty)
+
+        let profile = Profile(id: "p2", name: "Work", isDefault: false, modifiedAt: t0)
+        try await store.applyServerChanges(modified: [SyncMapping.record(for: profile)])
+        #expect(try await retrieval.ingestSyncedSummaries(cutoff: .distantPast, excludedHosts: [], forgottenBefore: nil) == 1)
+        #expect(try await store.pageMemoryRow(profileID: "p2", url: pageURL)?.syncedSummaryID == early.id)
+    }
+
+    @Test func forgettingLeavesNoSummaryTextInSyncBookkeeping() async throws {
+        let store = try store()
+        let values = [summary(), summary(url: URL(string: "https://example.com/b")!)]
+        try store.save(values)
+        _ = try await store.didSave(serverRecords: values.map { SyncMapping.record(for: $0) })
+        let baseHasText = { try store.writer.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM syncRecordMeta WHERE base IS NOT NULL AND recordType = 'PageSummary'")
+        } }
+        #expect(try baseHasText() == 2)
+        try await store.forgetPageSummaries(deviceID: "phone")
+        #expect(try baseHasText() == 0)
+        // The deletes still go up: they need only the record IDs.
+        #expect(Set(try store.pendingSyncChanges()) == Set(values.map { SyncPendingChange(.pageSummary, $0.id, isDeletion: true) }))
+    }
+
+    @Test func theMacReadingACopiedPageMakesItItsOwn() async throws {
+        let store = try store()
+        let copied = summary()
+        let alsoCopied = summary(url: URL(string: "https://example.com/same-text")!)
+        try insertUnderSuppress(store, [copied, alsoCopied, memory("copy", copiedFrom: copied),
+                                        memory("copy2", url: alsoCopied.url, copiedFrom: alsoCopied)])
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder())
+        // New text: stored over the copy. The same text as the summary: only refreshed. Both become Mac rows.
+        try await retrieval.remember(profileID: "p1", spaceID: "s1", url: pageURL, title: "An Article",
+                                     host: "example.com", text: "The page as the Mac read it.")
+        try await retrieval.remember(profileID: "p1", spaceID: "s1", url: alsoCopied.url, title: "An Article",
+                                     host: "example.com", text: alsoCopied.summary)
+        try await store.forgetPageSummaries(deviceID: nil)
+        let rows = try await store.pageMemory(ids: ["copy", "copy2"])
+        #expect(rows.count == 2)
+        #expect(rows.allSatisfy { $0.syncedSummaryID == nil && $0.sourceDeviceID == nil })
+    }
+
+    @Test func neverRememberForgetsCopiedPagesOnThatHost() async throws {
+        let store = try store()
+        let bank = summary(url: URL(string: "https://www.bank.com/statement")!)
+        let other = summary()
+        try insertUnderSuppress(store, [bank, other, memory("bank", url: bank.url, copiedFrom: bank)])
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder())
+        try await retrieval.forgetSyncedSummaries(onHost: "bank.com")
+        #expect(try await store.pageSummaryCount(deviceID: nil) == 1)
+        #expect(try await store.pageMemory(ids: ["bank"]).isEmpty)
+        #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, bank.id, isDeletion: true)])
     }
 
     // MARK: Energy

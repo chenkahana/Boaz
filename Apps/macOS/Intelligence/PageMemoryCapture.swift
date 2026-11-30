@@ -131,6 +131,15 @@ final class PageMemoryCapture {
         }
     }
 
+    /// A host just added to Never Remember: its pages already copied from the iPhone are forgotten everywhere.
+    func forgetIPhonePages(onHost host: String) {
+        guard let retrieval else { return }
+        Task {
+            try? await retrieval.forgetSyncedSummaries(onHost: host)
+            Self.postChange()
+        }
+    }
+
     /// Forgets every page, those read on the iPhone too (everywhere).
     func forgetAll() async {
         guard let retrieval else { return }

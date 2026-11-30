@@ -113,6 +113,7 @@ struct PageMemorySettingsSection: View {
         if !excludedHosts.contains(host) { excludedHosts.append(host) }
         newHost = ""
         saveHosts()
+        PageMemoryCapture.shared.forgetIPhonePages(onHost: host)
     }
 
     private func saveHosts() {
