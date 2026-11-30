@@ -247,6 +247,17 @@ final class MacModel {
         }
     }
 
+    /// Right before Ask answers: what other devices changed since the last check (at most every 15 seconds), with
+    /// the iPhone's new page summaries copied into page memory, so a page just read on the iPhone is found. The
+    /// Mac app gets no iCloud pushes, so otherwise it waits for the next check below.
+    func catchUpForAsk() async {
+        guard let sync, Date.now.timeIntervalSince(lastAskCatchUp) > 15 else { return }
+        lastAskCatchUp = .now
+        await sync.syncNow()
+        await PageMemoryCapture.shared.ingest()
+    }
+    @ObservationIgnored private var lastAskCatchUp = Date.distantPast
+
     /// CloudKit pushes can go missing, and a Mac browser can stay frontmost for hours, so the app checks for
     /// changes from other devices every couple of minutes while it's in use, or every ten in Low Power Mode.
     private func fetchLoop(_ sync: LibrarySync) async {

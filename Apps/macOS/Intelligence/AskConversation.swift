@@ -114,6 +114,7 @@ final class AskConversation {
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
         defer { context.liveSession = nil }
+        await MacModel.shared.catchUpForAsk()
         // "What tabs do I have open": the sidebar answers it, every space of the profile, this one first.
         if AskTabListing.isListing(question) {
             let listing = context.tabListing()
