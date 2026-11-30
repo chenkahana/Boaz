@@ -22,6 +22,13 @@ public struct NLSentenceEmbedder: SentenceEmbedder {
     }
 }
 
+/// Whether `PageMemoryRetrieval.remember` found this page's content unchanged (nothing to re-summarize) or stored
+/// new text under a new `contentHash` (worth summarizing again).
+public enum PageMemoryRememberResult: Sendable, Equatable {
+    case unchanged
+    case stored(contentHash: String)
+}
+
 public struct PageMemoryHit: Sendable, Hashable {
     public let page: PageMemory   // vector stripped
     public let score: Double
@@ -46,21 +53,24 @@ public actor PageMemoryRetrieval {
         self.embedder = embedder
     }
 
-    /// Hash → skip re-embedding if the text is unchanged; embed title + lead(1_000) otherwise.
+    /// Hash → skip re-embedding if the text is unchanged; embed title + lead(1_000) otherwise. Returns whether the
+    /// content was new, so a caller can re-summarize only then.
+    @discardableResult
     public func remember(profileID: String, spaceID: String?, url: URL, title: String, host: String,
-                         text: String, at date: Date = .now, unlessForgottenSince expected: Int? = nil) async throws {
+                         text: String, at date: Date = .now,
+                         unlessForgottenSince expected: Int? = nil) async throws -> PageMemoryRememberResult {
         let excerpt = String(text.prefix(PageMemoryPolicy.maxExcerpt))
         let hash = PageMemory.contentHash(excerpt)
         let normalizedURL = BoazStore.normalizedPageURL(url)
         let existing = try await store.pageMemoryRow(profileID: profileID, url: normalizedURL)
-        if let expected, expected != forgetCount { return }
+        if let expected, expected != forgetCount { return .unchanged }
         if let existing, existing.contentHash == hash {
             // Unchanged text: no re-extraction needed, but `capturedAt`, `spaceID` and `title` still need to move
             // forward with this visit, or the 24 h recapture gate stays stuck on the first capture forever, and a
             // page moved to another space keeps its old tag.
             try await store.refreshPageMemory(profileID: profileID, url: normalizedURL, spaceID: spaceID,
                                               title: title, at: date)
-            return
+            return .unchanged
         }
         let embedInput = title + "\n" + String(excerpt.prefix(1_000))
         let embedded = embedder.embed(embedInput)
@@ -73,6 +83,7 @@ public actor PageMemoryRetrieval {
         if let oldLanguage = existing?.language, oldLanguage != embedded?.language {
             invalidate(profileID: profileID, language: oldLanguage)
         }
+        return .stored(contentHash: hash)
     }
 
     public func search(_ query: String, profileID: String, preferSpaceID: String?,
@@ -209,7 +220,7 @@ public actor PageMemoryRetrieval {
             .filter { $0.count >= 2 && !stopwords.contains($0) }
     }
 
-    /// Title hit 3, url/host hit 2, text hit 1. Divided by 3 × termCount, so it lands in [0, 1].
+    /// Title hit 3, url/host hit 2, text or summary hit 1. Divided by 3 × termCount, so it lands in [0, 1].
     static func keywordScore(page: PageMemory, terms: [String]) -> Double {
         guard !terms.isEmpty else { return 0 }
         var hits = 0.0
@@ -217,7 +228,8 @@ public actor PageMemoryRetrieval {
             if page.title.localizedCaseInsensitiveContains(term) { hits += 3 }
             if page.url.absoluteString.localizedCaseInsensitiveContains(term)
                 || page.host.localizedCaseInsensitiveContains(term) { hits += 2 }
-            if page.text.localizedCaseInsensitiveContains(term) { hits += 1 }
+            if page.text.localizedCaseInsensitiveContains(term)
+                || page.summary?.localizedCaseInsensitiveContains(term) == true { hits += 1 }
         }
         return min(1, hits / (3 * Double(terms.count)))
     }

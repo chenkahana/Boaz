@@ -19,11 +19,22 @@ struct PageMemoryTests {
 
     // MARK: T1
 
-    @Test func defaultOffCapturesNothing() {
-        #expect(PageMemoryPolicy.defaultEnabled == false)
+    @Test func onByDefaultCapturesWhenAIFeaturesShow() {
+        #expect(PageMemoryPolicy.defaultEnabled == true)
+        #expect(PageMemoryPolicy.defaultRetentionDays == 90)
+        #expect(PageMemoryPolicy.maxPagesPerProfile == 30_000)
         #expect(PageMemoryPolicy.shouldCapture(
             url: URL(string: "https://example.com"), isPrivate: false, profileID: "p1",
-            memoryEnabled: PageMemoryPolicy.defaultEnabled, aiFeaturesShown: true, excludedHosts: []) == false)
+            memoryEnabled: PageMemoryPolicy.defaultEnabled, aiFeaturesShown: true, excludedHosts: []) == true)
+        // The default applies only where the app's UserDefaults lookup is unset; an explicit off (the value the
+        // app reads when the user turned it off) still blocks capture.
+        #expect(PageMemoryPolicy.shouldCapture(
+            url: URL(string: "https://example.com"), isPrivate: false, profileID: "p1",
+            memoryEnabled: false, aiFeaturesShown: true, excludedHosts: []) == false)
+        // Never captured without "Show AI features", default on or not.
+        #expect(PageMemoryPolicy.shouldCapture(
+            url: URL(string: "https://example.com"), isPrivate: false, profileID: "p1",
+            memoryEnabled: true, aiFeaturesShown: false, excludedHosts: []) == false)
     }
 
     // MARK: T2
@@ -241,6 +252,114 @@ struct PageMemoryTests {
         try await retrieval.remember(profileID: "p1", spaceID: "spaceB", url: url, title: "Daily Page (updated)",
                                      host: "example.com", text: "Completely different content now.", at: after50h)
         #expect(try await store.pageMemoryCapturedAt(profileID: "p1", url: url) == after50h)
+    }
+
+    // MARK: M2 — summaries
+
+    /// `remember` reports `.stored` only when the content actually changed, so a caller (the app's summarizer)
+    /// re-summarizes only then, never on a plain revisit.
+    @Test func rememberResultDistinguishesChangedContentForSummarizing() async throws {
+        let store = try BoazStore.inMemory()
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder())
+        let url = URL(string: "https://example.com/a")!
+
+        let first = try await retrieval.remember(profileID: "p1", spaceID: nil, url: url, title: "A",
+                                                 host: "example.com", text: "Hello world", at: t0)
+        guard case .stored(let hash1) = first else { Issue.record("expected .stored on first capture"); return }
+
+        let revisit = try await retrieval.remember(profileID: "p1", spaceID: nil, url: url, title: "A",
+                                                   host: "example.com", text: "Hello world",
+                                                   at: t0.addingTimeInterval(86_500))
+        #expect(revisit == .unchanged)
+
+        let changed = try await retrieval.remember(profileID: "p1", spaceID: nil, url: url, title: "A",
+                                                    host: "example.com", text: "Completely different content",
+                                                    at: t0.addingTimeInterval(200_000))
+        guard case .stored(let hash2) = changed else { Issue.record("expected .stored on changed content"); return }
+        #expect(hash1 != hash2)
+    }
+
+    /// A summary lands only while the row's `contentHash` still matches what was asked to be summarized: a page
+    /// re-captured (or forgotten) while the model worked must not get the stale summary written over it.
+    @Test func summaryOnlyAppliesWhileContentHashMatches() async throws {
+        let store = try BoazStore.inMemory()
+        let url = URL(string: "https://example.com/a")!
+        try await store.rememberPage(page(id: "m1", url: url.absoluteString, text: "Original text"))
+        let originalHash = PageMemory.contentHash("Original text")
+
+        try await store.setPageMemorySummary(profileID: "p1", url: url, contentHash: originalHash,
+                                             summary: "A short summary.")
+        #expect(try await store.pageMemory(ids: ["m1"]).first?.summary == "A short summary.")
+
+        // The page changed (new contentHash) before the summary for the old content arrives; it must not land.
+        try await store.rememberPage(page(id: "m1", url: url.absoluteString, text: "New text entirely"))
+        try await store.setPageMemorySummary(profileID: "p1", url: url, contentHash: originalHash,
+                                             summary: "Stale summary for the old text.")
+        #expect(try await store.pageMemory(ids: ["m1"]).first?.summary == nil)
+    }
+
+    // MARK: M3 — migration
+
+    @Test func migrationAddsSummaryColumnAndKeepsV11Rows() async throws {
+        let queue = try DatabaseQueue()
+        try BoazStore.migrator.migrate(queue, upTo: "v11-page-memory")
+        try await queue.write { db in
+            try db.execute(sql: """
+                INSERT INTO pageMemory
+                    (id, profileID, spaceID, url, host, title, text, contentHash, language, vector, capturedAt,
+                     lastVisitedAt)
+                VALUES ('m1', 'p1', NULL, 'https://example.com/a', 'example.com', 'A Page', 'Some text', 'hash1',
+                        NULL, NULL, '2026-01-01 00:00:00.000', '2026-01-01 00:00:00.000')
+                """)
+        }
+
+        // Opening through BoazStore (default `migrate: true`) runs v12 over this pre-v12 database.
+        let store = try BoazStore(writer: queue)
+        let rows = try await store.pageMemory(ids: ["m1"])
+        #expect(rows.count == 1)
+        #expect(rows.first?.title == "A Page")
+        #expect(rows.first?.summary == nil)
+
+        try await store.setPageMemorySummary(profileID: "p1", url: URL(string: "https://example.com/a")!,
+                                             contentHash: "hash1", summary: "A short summary.")
+        #expect(try await store.pageMemory(ids: ["m1"]).first?.summary == "A short summary.")
+    }
+
+    // MARK: M4 — extractive summary (no model)
+
+    @Test func extractiveSummaryJoinsTitleAndBody() {
+        #expect(PageMemoryExtractiveSummary.make(title: "A Page", excerpt: "Short text.") == "A Page. Short text.")
+        #expect(PageMemoryExtractiveSummary.make(title: "", excerpt: "Short text.") == "Short text.")
+        #expect(PageMemoryExtractiveSummary.make(title: "Only Title", excerpt: "") == "Only Title")
+    }
+
+    @Test func extractiveSummaryTrimsAtSentenceBoundary() {
+        let sentence = "This sentence repeats to pad the excerpt out long enough. "
+        let longText = String(repeating: sentence, count: 20)
+        let trimmed = PageMemoryExtractiveSummary.trimmedBody(longText)
+        #expect(trimmed.count <= PageMemoryExtractiveSummary.bodyLength)
+        #expect(trimmed.hasSuffix("enough."))
+        #expect(longText.hasPrefix(trimmed))
+    }
+
+    @Test func extractiveSummaryTrimsAtWordBoundaryWithoutPunctuation() {
+        let noPunctuation = String(repeating: "word ", count: 100)
+        let trimmed = PageMemoryExtractiveSummary.trimmedBody(noPunctuation)
+        #expect(trimmed.count <= PageMemoryExtractiveSummary.bodyLength)
+        #expect(noPunctuation.hasPrefix(trimmed))
+        // Cut after a whole "word", never mid-word.
+        #expect(trimmed.isEmpty || trimmed.hasSuffix("word"))
+    }
+
+    /// Hebrew (RTL) text is cut on character (grapheme cluster) boundaries like any other text: the kept body is
+    /// always an exact prefix of the excerpt, never a mangled or split character.
+    @Test func extractiveSummaryKeepsRTLTextIntact() {
+        let title = "מזג האוויר מחר במילאנו"
+        let text = PageMemoryFixtures.pages.first { $0.id == "trv10" }!.text
+        let summary = PageMemoryExtractiveSummary.make(title: title, excerpt: text)
+        #expect(summary.hasPrefix(title))
+        let body = String(summary.dropFirst(title.count + 2)) // ". " joiner
+        #expect(text.hasPrefix(body))
     }
 }
 

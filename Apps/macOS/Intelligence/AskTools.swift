@@ -137,8 +137,9 @@ final class AskToolContext {
 
     func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit]) -> String {
         let pages = memory.map { hit in
+            // A summary says more in fewer characters than the matched snippet, so more pages fit the prompt.
             AskMemoryItem(source: .pageMemory, title: hit.page.title, host: hit.page.host, url: hit.page.url,
-                          snippet: readable(hit.snippet), date: hit.page.lastVisitedAt)
+                          snippet: hit.page.summary.flatMap(readable) ?? readable(hit.snippet), date: hit.page.lastVisitedAt)
         }
         let visits = history.map { visit in
             AskMemoryItem(source: .history, title: visit.title ?? visit.url.absoluteString,

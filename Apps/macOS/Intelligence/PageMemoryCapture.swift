@@ -1,9 +1,10 @@
 import BoazKit
 import Foundation
 
-/// Keeps the text of pages the user reads, when they opted in (Settings › General › Page Memory). Event-driven, as
-/// `PinnedTabNamer` is: one capture per document, after the page has been in view for a while, one at a time, never
-/// for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off the main thread.
+/// Keeps the text of pages the user reads, while Page Memory is on (Settings › General › Page Memory; on by
+/// default). Event-driven, as `PinnedTabNamer` is: one capture per document, after the page has been in view for a
+/// while, one at a time, never for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off
+/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary.
 final class PageMemoryCapture {
     static let shared = PageMemoryCapture()
     /// Posted after pages are remembered or forgotten, so Settings' count follows while it stays open.
@@ -12,7 +13,7 @@ final class PageMemoryCapture {
     private(set) var retrieval: PageMemoryRetrieval?
     private var store: BoazStore?
     /// How long a page stays settled and in view before it is read.
-    private static let dwell: TimeInterval = 4
+    private static let dwell: TimeInterval = 1.5
 
     /// Whether pages are remembered and offered: the user turned it on, AI features show, and this isn't a UI test.
     var isEnabled: Bool { !UITestMode.isActive && Self.memoryEnabled && Self.aiFeaturesShown }
@@ -41,6 +42,7 @@ final class PageMemoryCapture {
         let retrieval = PageMemoryRetrieval(store: store)
         self.retrieval = retrieval
         guard !UITestMode.isActive else { return }
+        PageMemorySummarizer.shared.start(store)
         purge()
     }
 
@@ -178,10 +180,14 @@ final class PageMemoryCapture {
         }
         guard let text = try? await PageText.extractThrowing(from: page),
               generation == self.generation, canCapture(tabID: item.tabID, page: page, in: browser) else { return }
-        try? await retrieval.remember(profileID: profileID, spaceID: spaceID, url: url,
-                                      title: text.title.isEmpty ? state.title : text.title, host: text.host,
-                                      text: String(text.text.prefix(PageMemoryPolicy.maxExcerpt)),
-                                      unlessForgottenSince: forgetCount)
+        let title = text.title.isEmpty ? state.title : text.title
+        let excerpt = String(text.text.prefix(PageMemoryPolicy.maxExcerpt))
+        let result = try? await retrieval.remember(profileID: profileID, spaceID: spaceID, url: url, title: title,
+                                                    host: text.host, text: excerpt, unlessForgottenSince: forgetCount)
+        if case .stored(let contentHash) = result {
+            PageMemorySummarizer.shared.queue(profileID: profileID, url: url, title: title, excerpt: excerpt,
+                                              contentHash: contentHash)
+        }
         Self.postChange()
     }
     #endif

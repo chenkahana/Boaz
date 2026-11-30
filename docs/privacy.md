@@ -27,14 +27,14 @@ collect, see or sell any of it.
   Incognito tabs never write either to disk.
 - **Spotlight.** On iPhone, your pinned tabs and favorites (their titles and addresses) are added to the device's
   own Spotlight index so a system search finds them. Nothing else is indexed, and the index never leaves the device.
-- **Page Memory and Ask (Mac).** Page Memory is off until you turn it on in Settings › General › Page Memory.
-  Then, for each page you read, Boaz keeps an excerpt of its text, its title, its address and an embedding (a list
-  of numbers that lets Ask find a page by meaning). They are kept on this Mac, in Boaz's local database, for 90 days
-  by default (30 days or a year if you choose). They are never synced or uploaded, and pages in Incognito windows
-  are never remembered. Never Remember skips sites you list, and Forget Pages From… and Forget All Pages delete
-  what was kept. Ask, in the ⌘T new-tab bar and the Ask Boaz panel, uses Apple's on-device model and reads only the
-  current profile's open tabs, its local history and, when it's on, its Page Memory. Its conversations are kept in
-  memory only and end when you close the window.
+- **Page Memory and Ask (Mac).** Page Memory is on by default; turn it off in Settings › General › Page Memory.
+  For each page you read, Boaz keeps an excerpt of its text, its title, its address, a short plain-language summary
+  made on-device, and an embedding (a list of numbers that lets Ask find a page by meaning). They are kept on this
+  Mac, in Boaz's local database, for 90 days by default (30 days or a year if you choose). They are never synced or
+  uploaded, and pages in Incognito windows are never remembered. Never Remember skips sites you list, and Forget
+  Pages From… and Forget All Pages delete what was kept. Ask, in the ⌘T new-tab bar and the Ask Boaz panel, uses
+  Apple's on-device model and reads only the current profile's open tabs, its local history and, when it's on, its
+  Page Memory. Its conversations are kept in memory only and end when you close the window.
 - **Optional sync folder.** If iCloud isn't available you can choose a folder (for example in iCloud Drive) to sync
   through. Boaz writes your library there and nowhere else.
 
