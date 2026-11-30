@@ -103,6 +103,7 @@ All notable changes to Boaz are recorded here. The format follows
 
 - Mac: ⌘W on the window's last open page, or Ask switching tabs, no longer closes the whole window. The page
   unloads and the window stays; Close Window still closes it.
+- Mac: ⌘W with the ⌘T bar open closes only the bar, not the tab behind it.
 - iPhone and Mac: Sync no longer shows "Couldn't sync: Failed to send changes" after an iPhone moves from a
   development build to the App Store one, when iCloud holds a copy of a tab it refuses to read (#209).
 - Mac: Ask checks iCloud for your other devices' changes before it answers, so a page or tab you just opened on

@@ -1229,8 +1229,10 @@ final class BrowserState {
         for id in pagesInView { Task { await rememberPageState(id) } }
     }
 
-    /// ⌘W: archives a Today tab; a pinned or favorite tab just unloads (it stays in the sidebar).
+    /// ⌘W: archives a Today tab; a pinned or favorite tab just unloads (it stays in the sidebar). With the command
+    /// bar open, it only closes the bar.
     func closeActive() {
+        if commandMode != nil { commandMode = nil; return }
         guard let tab = activeTab else { window?.performClose(nil); return }
         close(tab)
     }
