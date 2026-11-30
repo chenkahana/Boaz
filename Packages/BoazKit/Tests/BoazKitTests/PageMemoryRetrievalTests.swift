@@ -44,6 +44,23 @@ struct PageMemoryRetrievalTests {
         #expect(snippet.count <= PageMemoryRetrieval.snippetLength + 20)
     }
 
+    /// A follow-up reads the page an earlier answer named, at the passage its words point to.
+    @Test func passageOfANamedPage() async throws {
+        let retrieval = try retrievalWithoutEmbedding()
+        let url = URL(string: "https://recipes.example/red-lentil-soup")!
+        let filler = String(repeating: "This soup is cozy, bright and easy to make on a weeknight. ", count: 12)
+        try await retrieval.remember(profileID: "p1", spaceID: nil, url: url, title: "Red Lentil Soup Recipe",
+                                     host: "recipes.example",
+                                     text: filler + "Ingredients: red lentils, onion, garlic, carrot, cumin. " + filler,
+                                     at: t0)
+
+        let passage = try #require(try await retrieval.passage(of: url, profileID: "p1", query: "what are its ingredients?"))
+        #expect(passage.contains("Ingredients: red lentils"))
+        #expect(try await retrieval.passage(of: url, profileID: "p2", query: "ingredients") == nil)
+        #expect(try await retrieval.passage(of: URL(string: "https://other.example/")!, profileID: "p1",
+                                            query: "ingredients") == nil)
+    }
+
     @Test func recencyBreaksTies() async throws {
         let retrieval = try retrievalWithoutEmbedding()
         try await retrieval.remember(profileID: "p1", spaceID: nil, url: URL(string: "https://a.example/old")!,

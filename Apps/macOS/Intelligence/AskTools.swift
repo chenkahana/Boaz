@@ -148,10 +148,32 @@ final class AskToolContext {
         (a.lastActiveAt ?? .distantPast) > (b.lastActiveAt ?? .distantPast)
     }
 
-    /// Whether `question` is about the tab the person is looking at (`AskClearMatch.isAbout`).
-    func asksAboutActivePage(_ question: String) -> Bool {
+    /// Whether `question` is about the tab the person is looking at: the tab "it" stands for, when the question
+    /// says "it" (`referent`), else the one its words point to.
+    func asksAboutActivePage(_ question: String, referent: String?) -> Bool {
         guard let tab = browser?.activeTab else { return false }
+        if let referent { return ledger.resolve(referent) == .tab(id: tab.id) }
         return AskClearMatch.isAbout(question, title: tab.title ?? tab.url?.host() ?? "")
+    }
+
+    /// `found` with what `id` names first, a tab with its remembered passage for `question`: "what are its
+    /// ingredients?" reads the recipe the last answer named, not the tab being looked at.
+    func focusing(_ found: AskCandidates, on id: String, question: String) async -> AskCandidates {
+        var found = found
+        switch ledger.resolve(id) {
+        case .tab(let tabID)?:
+            guard let tab = profileTabs().first(where: { $0.id == tabID }) else { break }
+            found.tabs = [tab] + found.tabs.filter { $0.id != tabID }
+            if let url = tab.url, let passage = await PageMemoryCapture.shared.passage(of: url, in: space, query: question) {
+                found.snippets[tabID] = passage
+            }
+        case .page(let url, _)?:
+            if let index = found.memory.firstIndex(where: { $0.page.url.isSamePage(as: url) }) {
+                found.memory.insert(found.memory.remove(at: index), at: 0)
+            }
+        case nil: break
+        }
+        return found
     }
 
     // MARK: Formatting

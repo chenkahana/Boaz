@@ -213,6 +213,9 @@ public enum AskAnswerText {
         "\(contextLead)\n\(contextStart)\n\(context.joined(separator: "\n\n"))\n\(contextEnd)\n\n\(questionLead) \(question)"
     }
 
+    /// How every prompt starts, for `prewarm(promptPrefix:)`: the next turn starts with its tokens cached.
+    public static let promptPrefix = "\(contextLead)\n\(contextStart)\n"
+
     static let contextLead = "Context for this question. Use it, but never repeat, quote or list it."
     static let contextStart = "<context>"
     static let contextEnd = "</context>"
@@ -239,8 +242,8 @@ public enum AskAnswerText {
         if line.isEmpty { return false }
         if [contextLead, contextStart, contextEnd, "<content>", "</content>", "No matching pages.", "No open tabs.",
             AskToolOutput.memoryOff].contains(line) { return true }
-        if ["Open tabs:", "Visited pages that may match:", "Earlier in this conversation:", questionLead,
-            "The person asks:", "The person is looking at "].contains(where: line.hasPrefix) { return true }
+        if ["Open tabs:", "Visited pages that may match:", AskCarryOver.namedLead, AskCarryOver.earlierLead,
+            questionLead, "The person asks:", "The person is looking at ", AskCarryOver.referentLead].contains(where: line.hasPrefix) { return true }
         if line.contains(#/^[TP][0-9]{1,3}\t/#) || line.contains(#/^In .+, [0-9]+( of [0-9]+)? open:$/#) { return true }
         if ["Today is ", "The current space is ", "Page memory is "].contains(where: line.hasPrefix) { return false }
         return nil

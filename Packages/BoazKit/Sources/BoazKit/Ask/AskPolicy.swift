@@ -296,20 +296,101 @@ public enum AskToolOutput {
     }
 }
 
-// MARK: - Overflow restart summary
+// MARK: - Carried-over turns
 
-/// Deterministic restart context after a context overflow: the last 3 turns, question plus the first 150 chars of
-/// each answer, kept to 600 chars of content. It goes into the next session's first prompt, delimited, never into
-/// instructions.
-public enum AskTranscriptSummary {
-    public static func make(_ turns: [(question: String, answer: String)]) -> String {
-        let recent = turns.suffix(3)
-        let lines = recent.map { turn -> String in
-            let answer = String(turn.answer.prefix(150))
-            return "Q: \(turn.question)\nA: \(answer)"
+/// The earlier turns a new session of the same conversation starts with, so a follow-up still reads as one after
+/// the session had to be replaced: a failed turn, a restart to make room or for the language check, a command-bar
+/// question in between. Each turn is replayed as its question, with the ids of the tabs and pages it named so "open
+/// it" still resolves, and its answer. Only turns with something to carry (an error or a stopped turn has none),
+/// the last `maxTurns`, each answer cut to `maxAnswerLength`: the carried turns stay a small, fixed share of the
+/// window, never instructions.
+public enum AskCarryOver {
+    public struct Turn: Sendable, Equatable {
+        public let question: String
+        public let answer: String
+        /// The title of what the turn opened, if anything.
+        public let opened: String?
+        /// The tabs and pages the turn opened or named, by the ids the conversation's ledger issued.
+        public let named: [Named]
+
+        public init(question: String, answer: String, opened: String? = nil, named: [Named] = []) {
+            self.question = question
+            self.answer = answer
+            self.opened = opened
+            self.named = named
         }
-        var body = lines.joined(separator: "\n")
-        if body.count > 600 { body = String(body.prefix(600)) }
-        return UntrustedContent.delimited(body)
     }
+
+    public struct Named: Sendable, Equatable {
+        public let id: String
+        public let title: String
+
+        public init(id: String, title: String) {
+            self.id = id
+            self.title = title
+        }
+    }
+
+    public static let maxTurns = 3
+    public static let maxAnswerLength = 200
+    static let maxNamed = 4
+    static let maxTitleLength = 80
+
+    /// `turns`, oldest first, as a new session replays them: each one's prompt and response.
+    public static func replay(_ turns: [Turn]) -> [(prompt: String, response: String)] {
+        carried(turns).map { turn, response in
+            let context = turn.named.isEmpty ? [] : ["\(namedLead)\n\(UntrustedContent.delimited(named(turn)))"]
+            return (AskAnswerText.prompt(context: context, question: turn.question), response)
+        }
+    }
+
+    /// The turns the session didn't answer itself (a clear match, a tab or history listing), for the next prompt's
+    /// context, so "what are its ingredients?" after "which tab has the recipe?" knows what "its" is. Nil for none.
+    public static func context(_ turns: [Turn]) -> String? {
+        let blocks = carried(turns).map { turn, response in
+            (["Q: \(turn.question)", "A: \(response)"] + (turn.named.isEmpty ? [] : [named(turn)]))
+                .joined(separator: "\n")
+        }
+        guard !blocks.isEmpty else { return nil }
+        return "\(earlierLead)\n\(UntrustedContent.delimited(blocks.joined(separator: "\n")))"
+    }
+
+    /// A question about something an earlier turn named: "what are its ingredients?", "open it".
+    public static func refersBack(_ question: String) -> Bool {
+        AskClearMatch.words(question).contains(where: backReferences.contains)
+    }
+
+    static let backReferences: Set<String> = ["it", "its", "itself", "them", "they", "their"]
+
+    /// What "it" is: the first tab or page the latest turn that named any named.
+    public static func referent(in turns: [Turn]) -> Named? {
+        turns.last { !$0.named.isEmpty }?.named.first
+    }
+
+    /// The prompt line saying what "it" is, by its id.
+    public static func referentLine(_ referent: Named) -> String {
+        "\(referentLead) \(referent.id)."
+    }
+
+    static let referentLead = "In the question, “it” is"
+
+    /// The last `maxTurns` turns with something to carry, each with its response cut to `maxAnswerLength`.
+    private static func carried(_ turns: [Turn]) -> [(turn: Turn, response: String)] {
+        let carried = turns.compactMap { turn -> (turn: Turn, response: String)? in
+            let answer = turn.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let response = answer.isEmpty ? turn.opened.map({ "Opened \(AskAnswerText.quoted($0))." }) : answer
+            else { return nil }
+            return (turn, response.count > maxAnswerLength ? String(response.prefix(maxAnswerLength - 1)) + "…" : response)
+        }
+        return Array(carried.suffix(maxTurns))
+    }
+
+    /// One line per tab or page the turn named: its id, then its title.
+    private static func named(_ turn: Turn) -> String {
+        turn.named.prefix(maxNamed).map { "\($0.id)\t\(AskToolOutput.field($0.title, limit: maxTitleLength))" }
+            .joined(separator: "\n")
+    }
+
+    static let namedLead = "Tabs and pages named:"
+    static let earlierLead = "Earlier in this conversation:"
 }
