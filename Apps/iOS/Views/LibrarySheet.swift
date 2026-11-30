@@ -233,15 +233,17 @@ struct SettingsSheet: View {
     }
 }
 
-/// Remember Pages I Read: summaries of pages read here, for Ask on the Mac. Shown where the Mac shows its Page Memory
-/// section: while AI features show on a device that runs Apple Intelligence. No Spaces, retention or site list here;
-/// the Mac applies its own when it receives them.
+/// Remember Pages I Read: summaries of pages read here, for Ask on every device, and Forget for them. Shown where the
+/// Mac shows its Page Memory section: while AI features show on a device that runs Apple Intelligence. No Spaces,
+/// retention or site list here; the Mac applies its own when it receives them.
 private struct PhonePageMemorySection: View {
     @Environment(AppModel.self) private var model
     @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
     @AppStorage(PageMemoryPolicy.enabledKey) private var enabled = PageMemoryPolicy.defaultEnabled
     @State private var count = 0
+    @State private var total = 0
     @State private var confirmForget = false
+    @State private var confirmForgetAll = false
 
     var body: some View {
         if showAIFeatures, AIFeatures.status != .unsupportedDevice {
@@ -259,15 +261,27 @@ private struct PhonePageMemorySection: View {
                             }
                         }
                     } message: {
-                        Text("Their summaries are deleted here, in iCloud and on your Mac. This can't be undone.")
+                        Text("Their summaries are deleted here, in iCloud and on your other devices. This can't be undone.")
+                    }
+                Button("Forget All Pages…", role: .destructive) { confirmForgetAll = true }
+                    .disabled(total == 0)
+                    .confirmationDialog("Forget all pages?", isPresented: $confirmForgetAll, titleVisibility: .visible) {
+                        Button("Forget All Pages", role: .destructive) {
+                            Task {
+                                await model.pageSummaries.forgetAll()
+                                await reload()
+                            }
+                        }
+                    } message: {
+                        Text("Every page summary, wherever it was read, is deleted here, in iCloud and on your other devices. This can't be undone.")
                     }
             } header: {
                 Text("Page Memory")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Boaz keeps a short summary of each page you read here so Ask on your Mac can find it. Summaries sync through your iCloud, encrypted, and are deleted after 90 days. Never Incognito tabs, and never the page itself. Summaries already kept stay until you forget them or they expire, even after you turn this off.")
+                    Text("Boaz keeps a short summary of each page you read here. Summaries sync both ways through your iCloud, encrypted, so Ask on every one of your devices finds the pages read on all of them. They're deleted everywhere after 90 days. Never Incognito tabs, and never the page itself. Summaries already kept stay until you forget them or they expire, even after you turn this off.")
                     if model.sync?.refusesPageSummaries == true {
-                        Text("iCloud isn't ready for summaries yet; they'll go to your Mac later.")
+                        Text("iCloud isn't ready for summaries yet; they'll sync to your other devices later.")
                     }
                 }
             }
@@ -283,6 +297,7 @@ private struct PhonePageMemorySection: View {
 
     private func reload() async {
         count = await model.pageSummaries.count()
+        total = await model.pageSummaries.totalCount()
     }
 }
 

@@ -45,8 +45,21 @@ final class AppModel {
     private static let lastTabKey = "lastTabID"
     /// The tab order a run of swipes between tabs follows (see `pageTab`).
     @ObservationIgnored private var swipeOrder: [String]?
-    var searchTarget: SearchTarget? { didSet { if searchTarget == nil { remoteSuggestions.clear() } } }
-    var searchText = "" { didSet { refreshHistorySuggestions(); refreshRemoteSuggestions() } }
+    var searchTarget: SearchTarget? {
+        didSet {
+            guard searchTarget == nil else { return }
+            remoteSuggestions.clear()
+            ask.exit()
+        }
+    }
+    var searchText = "" {
+        didSet {
+            // ".." typed right after "." is the way into Ask (`SearchPanel`), not a query: no lookups for it.
+            guard !ask.isTrigger(from: oldValue, to: searchText) else { return }
+            refreshHistorySuggestions()
+            refreshRemoteSuggestions()
+        }
+    }
     var historySuggestions: [HistoryVisit] = []
     /// The search engine's suggestions for `searchText`.
     let remoteSuggestions = SearchSuggestions()
@@ -94,6 +107,8 @@ final class AppModel {
     /// This iPhone's page memory (its own page states and other devices' pages), for Ask; nil until the library
     /// opens.
     var pageMemory: PageMemoryRetrieval? { pageSummaries.retrieval }
+    /// Ask in the search panel's field, entered by typing ".." (`PhoneAsk`).
+    @ObservationIgnored let ask = PhoneAsk()
     /// Compiled once at launch; `nil` until ready, so the very first page or two may load unblocked.
     /// `nil` until compiled. Pages opened before then (the tab reopened at launch) hold their first load until they
     /// have the lists, so no page loads with its ads.
@@ -170,6 +185,7 @@ final class AppModel {
             MainActor.assumeIsolated { self?.didReceiveMemoryWarning() }
         }
         pageSummaries.attach(self)
+        ask.attach(self)
     }
 
     // MARK: Lifecycle

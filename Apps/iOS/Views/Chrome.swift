@@ -4,7 +4,8 @@ import SwiftUI
 
 /// Address and search entry: a panel in the page area, riding above the keyboard, with the field on top and
 /// suggestions below it. Local matches (completion, open tabs, history) update on every keystroke; the search
-/// engine's suggestions follow as they arrive (`SearchSuggestions`).
+/// engine's suggestions follow as they arrive (`SearchSuggestions`). Typing ".." turns the field into Ask
+/// (`PhoneAsk`), whose answer and cards take the suggestions' place.
 struct SearchPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -15,6 +16,9 @@ struct SearchPanel: View {
     @State private var completes = true
     /// No network: the engine can't suggest anything, so the panel says why instead of growing for rows that won't come.
     @State private var offline = false
+    @AppStorage(PhoneAsk.hintShownKey) private var askHintShown = false
+    /// "Type .. to ask your tabs", once: the first time the panel opens with Ask available.
+    @State private var showsAskHint = false
 
     var body: some View {
         // Matched once per keystroke, however many times the rows are laid out.
@@ -22,7 +26,21 @@ struct SearchPanel: View {
         BottomPanel(site: site, maxHeight: 0.85, onDismiss: dismiss) {
             VStack(spacing: 4) {
                 field
-                if expanded {
+                if model.ask.isAsking {
+                    ViewThatFits(in: .vertical) {
+                        AskResults()
+                        ScrollView { AskResults() }
+                    }
+                    .transition(.opacity)
+                } else if showsAskHint, query.isEmpty {
+                    row {
+                        Image(systemName: "sparkles").frame(width: 24)
+                        Text("Type .. to ask your tabs").font(.footnote)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Theme.textSecondary)
+                    .accessibilityElement(children: .combine)
+                } else if expanded {
                     ScrollView { VStack(spacing: 0) { rows(tabs) } }
                         .scrollBounceBehavior(.basedOnSize)
                         .transition(.opacity)
@@ -36,12 +54,26 @@ struct SearchPanel: View {
             }
             .padding(8)
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            if !askHintShown, query.isEmpty, model.ask.offersHint {
+                showsAskHint = true
+                askHintShown = true
+            }
+        }
         .task {
             for await path in NWPathMonitor() { offline = path.status != .satisfied }
         }
-        .onChange(of: model.searchText) { old, new in completes = new.count >= old.count }
+        .onChange(of: model.searchText) { old, new in
+            completes = new.count >= old.count
+            // The two dots go nowhere: the field empties into Ask, keyboard up.
+            if model.ask.enter(from: old, to: new) {
+                showsAskHint = false
+                model.searchText = ""
+            }
+        }
         .animation(BottomPanelStyle.motion, value: expanded)
+        .animation(BottomPanelStyle.motion, value: model.ask.isAsking)
     }
 
     /// A query grows the panel to its full height on the first keystroke and keeps it there, so the field doesn't
@@ -60,16 +92,36 @@ struct SearchPanel: View {
 
     private var field: some View {
         @Bindable var model = model
+        @Bindable var ask = model.ask
+        // One field for both, so focus and the keyboard stay as Ask comes and goes.
+        let asking = ask.isAsking
         return HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(Theme.textSecondary)
-            TextField("Search or enter address", text: $model.searchText)
+            if asking {
+                Label("Ask", systemImage: "sparkles")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.brand)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Theme.brand.opacity(contrast == .increased ? 0.3 : 0.15), in: .capsule)
+            } else {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textSecondary)
+            }
+            // Autocorrection off also turns off smart punctuation, so ".." arrives as two plain periods.
+            TextField(asking ? "Ask about your tabs" : "Search or enter address",
+                      text: asking ? $ask.question : $model.searchText)
                 .focused($focused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .keyboardType(.webSearch)
-                .submitLabel(.go)
-                .onSubmit(submit)
-            if !model.searchText.isEmpty {
+                .submitLabel(asking ? .search : .go)
+                .onSubmit { asking ? ask.submit() : submit() }
+            if asking {
+                Button { ask.exit() } label: {
+                    Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                }
+                .padding(-8)
+                .foregroundStyle(Theme.textSecondary)
+                .accessibilityLabel("Leave Ask")
+            } else if !model.searchText.isEmpty {
                 // A 44 pt target that lays out as 28, so the field keeps its height.
                 Button { model.searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
