@@ -139,15 +139,48 @@ public final class CloudKitSync {
         status = .syncing
         do {
             try await engine.fetchChanges()
-            // A plain fetch only visits zones the engine already knows changed, and that knowledge arrives by push.
-            // Pushes can be late or missing (macOS debug builds, a sleeping Mac), so ask for Boaz's zone directly.
-            try await engine.fetchChanges(.init(scope: .zoneIDs([SyncMapping.zoneID])))
+            try await fetchZoneDirectly(engine)
             try await engine.sendChanges()
             // An error or a sign-out reported meanwhile stands.
             if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
         } catch {
             Self.log.error("Sync failed: \(error, privacy: .public)")
             if engine === self.engine { status = .error(error.localizedDescription) }
+        }
+    }
+
+    /// The engine fetches only what it already knows changed (from a push, or the app coming to the front), so its
+    /// fetch while the app stays in front never reaches the server, and pushes can be late or missing. This asks
+    /// for Boaz's zone itself, from a change token of its own; changes the engine fetches again apply as no-ops.
+    private func fetchZoneDirectly(_ engine: CKSyncEngine) async throws {
+        var token = store.syncSetting(BoazStore.directFetchTokenKey).flatMap { Data(base64Encoded: $0) }
+            .flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
+        var moreComing = true
+        while moreComing {
+            let changes: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>],
+                          deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
+            do {
+                changes = try await engine.database.recordZoneChanges(inZoneWith: SyncMapping.zoneID, since: token)
+            } catch let error as CKError where error.code == .changeTokenExpired && token != nil {
+                token = nil
+                continue
+            } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
+                // No zone yet (the engine creates it) or the user deleted it (the engine's fetch handles that).
+                return
+            } catch let error as CKError where [.networkUnavailable, .networkFailure, .serviceUnavailable,
+                                                .requestRateLimited, .zoneBusy].contains(error.code) {
+                // Offline or busy: the next check tries again, and the engine reports its own failures.
+                return
+            }
+            guard engine === self.engine else { return }
+            let modified = changes.modificationResultsByID.values.compactMap { try? $0.get().record }
+            let requeue = try await store.applyServerChanges(modified: modified, deleted: changes.deletions.map(\.recordID))
+            engine.state.add(pendingRecordZoneChanges: requeue.compactMap(\.engineChange))
+            token = changes.changeToken
+            moreComing = changes.moreComing
+            if let data = try? NSKeyedArchiver.archivedData(withRootObject: changes.changeToken, requiringSecureCoding: true) {
+                try? store.setSyncSetting(data.base64EncodedString(), for: BoazStore.directFetchTokenKey)
+            }
         }
     }
 

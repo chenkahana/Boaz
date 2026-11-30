@@ -120,6 +120,8 @@ extension BoazStore {
     static let cloudPurgedKey = "cloudPurged"
     /// The record types the build that saved the engine state syncs (`SyncRecordType`, comma-separated).
     static let syncedTypesKey = "syncedTypes"
+    /// The server change token of `CloudKitSync`'s own fetch of Boaz's zone (base64 of the archived token).
+    static let directFetchTokenKey = "directFetchToken"
 
     // MARK: Outgoing
 

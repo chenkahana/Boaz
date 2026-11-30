@@ -108,6 +108,8 @@ All notable changes to Boaz are recorded here. The format follows
   development build to the App Store one, when iCloud holds a copy of a tab it refuses to read (#209).
 - Mac: Ask checks iCloud for your other devices' changes before it answers, so a page or tab you just opened on
   the iPhone is found right away instead of after the Mac's next check, up to two minutes later.
+- iPhone and Mac: Sync Now and the regular checks for changes from your other devices reach iCloud even while Boaz
+  stays in front. Before, they waited for a push or for Boaz to come back to the front.
 - Mac: Page summaries read on the iPhone reach a Mac that updated from 0.4: the first launch after the update
   fetches the iCloud library once more.
 - Mac: ⌘⇧C (Copy URL) works in Quick Windows too, not only in the main window. It follows your own shortcut if
