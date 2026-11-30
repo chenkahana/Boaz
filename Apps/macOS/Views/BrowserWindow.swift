@@ -16,6 +16,7 @@ struct BrowserWindow: View {
     @State private var browser: BrowserState
     @AppStorage("sidebarWidth") private var sidebarWidth = 250.0
     @AppStorage(Preferences.skipsPinnedRemovalWarningKey) private var skipsPinnedRemovalWarning = false
+    @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
 
     init(incognito: Bool) {
         nativeRestoration = nil
@@ -49,6 +50,14 @@ struct BrowserWindow: View {
                     SidebarResizeHandle(width: $sidebarWidth)
                 }
                 ContentArea()
+                // A column, not an overlay: the page's card narrows as it does for a split, and nothing draws over it.
+                if browser.askPanelVisible, AskChatPanel.isAvailable(browser) {
+                    AskChatPanel()
+                        .frame(width: AskChatPanel.width)
+                        .padding(.vertical, 8)
+                        .padding(.trailing, 8)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                }
             }
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
@@ -146,6 +155,8 @@ struct BrowserWindow: View {
         }
         .dialogSuppressionToggle(isSuppressed: $skipsPinnedRemovalWarning)
         .onAppear { model.registerOpenWindow(openWindow) }
+        // "Show AI features" off closes Ask Boaz; turning it back on doesn't reopen it.
+        .onChange(of: showAIFeatures) { if !showAIFeatures { browser.askPanelVisible = false } }
         .onChange(of: browser.currentSpaceID) { if !browser.isIncognito { model.saveOpenWindows() } }
         .onChange(of: browser.activeTabID) { if !browser.isIncognito { model.saveOpenWindows() } }
         .task {

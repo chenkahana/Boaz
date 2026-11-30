@@ -14,6 +14,15 @@ final class AskConversation {
         var opened: String?
         var error: String?
         var openTabsOnly = false
+        /// Tabs and pages this turn opened or named, by the ids the conversation issued; the panel shows them as chips.
+        var chips: [Chip] = []
+    }
+
+    struct Chip: Identifiable, Hashable {
+        /// A ledger id, like T3 or P7.
+        let id: String
+        let title: String
+        let opened: Bool
     }
 
     enum Surface { case commandBar, panel }
@@ -80,6 +89,7 @@ final class AskConversation {
         } catch {
             fail(index, error)
         }
+        turns[index].chips = chips(for: turns[index].answer)
         if let opened = context.opened {
             turns[index].opened = opened.title
             return .opened(title: opened.title)
@@ -88,7 +98,14 @@ final class AskConversation {
         return turns[index].answer.isEmpty ? .nothing : .answered
     }
 
+    /// A chip's tab or page, through the same path as the model's `openTab`.
+    func open(_ chip: Chip) {
+        context.reopen(id: chip.id)
+    }
+
+    /// New Chat. Not while answering: the answer lands in its turn.
     func reset() {
+        guard !isAnswering else { return }
         turns = []
         notice = nil
         restartSummary = nil
@@ -151,6 +168,20 @@ final class AskConversation {
         parts.append("Visited pages that may match:\n\(pages)")
         parts.append("The person asks: \(question)")
         return parts.joined(separator: "\n\n")
+    }
+
+    /// What this turn opened, then the ids its answer names that this conversation issued, each once.
+    private func chips(for answer: String) -> [Chip] {
+        var chips: [Chip] = []
+        if let opened = context.opened {
+            chips.append(Chip(id: context.ledger.issue(opened.target), title: opened.title, opened: true))
+        }
+        for match in answer.matches(of: #/\b[TP][0-9]{1,3}\b/#) {
+            let id = String(match.output)
+            guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
+            chips.append(Chip(id: id, title: title, opened: false))
+        }
+        return Array(chips.prefix(4))
     }
 
     /// A failed exchange may or may not have reached the transcript, so the next question starts a clean session.

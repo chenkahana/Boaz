@@ -41,7 +41,7 @@ struct CommandBar: View {
     /// The current space's conversation, taken when Ask mode begins.
     @State private var conversation: AskConversation?
 
-    enum AskStatus: Equatable { case running, nothing, failed(String), answer(String) }
+    enum AskStatus: Equatable { case running, nothing, failed(String) }
 
     enum Suggestion: Identifiable {
         case go(URL, label: String, isSearch: Bool)
@@ -249,9 +249,6 @@ struct CommandBar: View {
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle").frame(width: 20)
                 Text(message)
-            case .answer(let answer):
-                Image(systemName: "sparkles").frame(width: 20).foregroundStyle(.secondary)
-                Text(answer).foregroundStyle(.primary).textSelection(.enabled)
             case nil:
                 Image(systemName: "info.circle").frame(width: 20)
                 Text(AskToolOutput.memoryOff)
@@ -458,7 +455,10 @@ struct CommandBar: View {
             askTask = nil
             switch outcome {
             case .opened: browser.commandMode = nil
-            case .answered: askStatus = .answer(conversation.turns.last?.answer ?? "")
+            case .answered:
+                // The exchange continues in the chat panel, which shows this space's conversation.
+                browser.commandMode = nil
+                withMotion(.emphasized) { browser.askPanelVisible = true }
             case .nothing: askStatus = .nothing
             case .failed(let message): askStatus = .failed(message)
             }

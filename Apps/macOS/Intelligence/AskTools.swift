@@ -149,29 +149,54 @@ final class AskToolContext {
     func openTab(id: String) -> String {
         guard let target = ledger.resolve(id) else { return "No tab or page has that id." }
         guard ledger.claimOpen() else { return "A tab was already opened." }
-        guard let browser, !browser.isIncognito else { return "Nothing was opened." }
+        switch show(target) {
+        case .opened(let title):
+            opened = (title, target)
+            return "Opened \(id)."
+        case .failed(let reason):
+            return reason
+        }
+    }
+
+    /// A chip in the chat panel: opens what this conversation listed under `id`, as `openTab` does. Ids only.
+    func reopen(id: String) {
+        guard let target = ledger.resolve(id) else { return }
+        _ = show(target)
+    }
+
+    /// The title `id` was listed with, while this conversation's ledger holds it.
+    func title(of id: String) -> String? {
+        switch ledger.resolve(id) {
+        case .tab(let tabID): browser?.tab(tabID).map { $0.title ?? $0.url?.host() ?? "Tab" }
+        case .page(let url, let title): title.isEmpty ? url.host() ?? url.absoluteString : title
+        case nil: nil
+        }
+    }
+
+    private enum Shown { case opened(String), failed(String) }
+
+    private func show(_ target: AskTarget) -> Shown {
+        guard let browser, !browser.isIncognito else { return .failed("Nothing was opened.") }
         switch target {
         case .tab(let tabID):
             guard let tab = browser.tab(tabID), profileTabs().contains(where: { $0.id == tabID }) else {
-                return "That tab is closed."
+                return .failed("That tab is closed.")
             }
             let title = tab.title ?? tab.url?.host() ?? "Tab"
-            opened = (title, target)
             browser.model.reveal(tab)
             browser.activate(tab)
             browser.model.showToast("Opened “\(title)”")
-            return "Opened \(id)."
+            return .opened(title)
         case .page(let url, let title):
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-                return "That page can't be opened."
+                return .failed("That page can't be opened.")
             }
             let name = title.isEmpty ? url.host() ?? url.absoluteString : title
-            opened = (name, target)
             // In the current space, whichever space the page was read in.
             browser.openTab(url, below: browser.newTabAnchor, routing: .none)
             browser.commandMode = nil
             browser.model.showToast("Opened “\(name)”")
-            return "Opened \(id)."
+            return .opened(name)
         }
     }
 }

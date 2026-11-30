@@ -89,13 +89,16 @@ private struct ChromiumPageAssistantSheet: View {
 }
 #endif
 
-/// View menu: Summarize Page (⌥⌘S) and Ask This Page for the active tab.
+/// View menu: Ask Boaz (the chat panel), Summarize Page (⌥⌘S) and Ask This Page for the active tab.
 struct PageAICommands: View {
     @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
     let browser: BrowserState?
 
     var body: some View {
         if AIFeatures.showsEntryPoints(preference: showAIFeatures) {
+            Button(browser?.askPanelVisible == true ? "Hide Ask Boaz" : "Ask Boaz") { browser?.toggleAskPanel() }
+                .keyboardShortcut(MacModel.shared.keyBindings.shortcut(.askBoaz))
+                .disabled(browser.map(AskChatPanel.isAvailable) != true)
             Button("Summarize Page") { open(.summary) }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(browser?.activeTab == nil)

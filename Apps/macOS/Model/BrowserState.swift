@@ -120,6 +120,8 @@ final class BrowserState {
     var ai: AIRequest?
     /// Each space's Ask conversation in this window, in memory only; dropped with the window or when AI is off.
     @ObservationIgnored private var askConversations: [String: AskConversation] = [:]
+    /// The Ask Boaz chat panel beside the page (View › Ask Boaz); it shows the current space's conversation.
+    var askPanelVisible = false
     var showImport = false
     var onboarding: OnboardingView.Step?
     /// The Library popover (Media, Downloads, Spaces, Archive), opened from the sidebar's bottom-left
