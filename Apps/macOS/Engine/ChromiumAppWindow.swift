@@ -76,10 +76,12 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         }
         browser.updateChromiumExternalTabCount = { [weak self] count in
             guard let self, !finished, let update = runtime.api.set_external_tab_count else { return false }
-            // Another profile's live pages keep a profile's browser open, as the window's WebKit pages do.
+            // Another profile's live pages keep a profile's browser open, as the window's WebKit pages do. So does
+            // the window itself: Chromium closes a browser left with no tab, and the one in front would take the
+            // window with it when ⌘W, Ask or the page budget unloads its last page. Only Close Window closes them.
             return hosts.filter { host in
                 let others = UInt32(browser.chromiumPageCount(outside: host.profile.identity))
-                return host.handle == 0 || update(host.handle, count + others) != BOAZ_HOST_OK
+                return host.handle == 0 || update(host.handle, max(1, count + others)) != BOAZ_HOST_OK
             }.isEmpty
         }
         browser.chromiumLayoutChanged = { [weak self] in self?.queueLayout() }

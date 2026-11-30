@@ -101,6 +101,12 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac: ⌘W on the window's last open page, or Ask switching tabs, no longer closes the whole window. The page
+  unloads and the window stays; Close Window still closes it.
+- iPhone and Mac: Sync no longer shows "Couldn't sync: Failed to send changes" after an iPhone moves from a
+  development build to the App Store one, when iCloud holds a copy of a tab it refuses to read (#209).
+- Mac: Page summaries read on the iPhone reach a Mac that updated from 0.4: the first launch after the update
+  fetches the iCloud library once more.
 - Mac: ⌘⇧C (Copy URL) works in Quick Windows too, not only in the main window. It follows your own shortcut if
   you changed it.
 - Mac: Summarize Page opens the assistant with the page's summary instead of an empty sheet that couldn't be
