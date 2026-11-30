@@ -234,8 +234,11 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
             .ignoresSafeArea()
             .frame(minWidth: 420, minHeight: 320)
-            .onChange(of: owner.page?.state.url) { _, url in
-                if owner.addressField.currentEditor() == nil { owner.address = url?.absoluteString ?? "" }
+            .onChange(of: owner.page?.state.url) { old, url in
+                // The field is focused from the moment the window opens; only text the user typed is kept.
+                if owner.addressField.currentEditor() == nil || owner.address == (old?.absoluteString ?? "") {
+                    owner.address = url?.absoluteString ?? ""
+                }
             }
             .onChange(of: model.sidebar.profiles.map(\.id)) { _, ids in
                 if !ids.contains(owner.profile.identity.id) { owner.window.performClose(nil) }
