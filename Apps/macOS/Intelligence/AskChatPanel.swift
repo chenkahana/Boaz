@@ -30,7 +30,7 @@ struct AskChatPanel: View {
     @State private var status = AIFeatures.status
     @State private var draft = ""
     /// Each space's question in flight, so closing the panel stops them.
-    @State private var asks: [String: Task<Void, Never>] = [:]
+    @State private var asks: [String: (conversation: AskConversation, task: Task<Void, Never>)] = [:]
     @FocusState private var inputFocused: Bool
 
     private var type: ChromeType { ChromeType(base: textSize) }
@@ -63,7 +63,12 @@ struct AskChatPanel: View {
             browser.askConversation()?.prewarm()
             await focusInput()
         }
-        .onDisappear { asks.values.forEach { $0.cancel() } }
+        .onDisappear {
+            for ask in asks.values {
+                ask.task.cancel()
+                ask.conversation.cancel()
+            }
+        }
     }
 
     // MARK: Parts
@@ -161,7 +166,7 @@ struct AskChatPanel: View {
             .background(.quaternary.opacity(0.6), in: .rect(cornerRadius: Radius.row, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 if !PageMemoryCapture.shared.isEnabled {
-                    Text("Page memory is off. Using open tabs and history.")
+                    Text(AskToolOutput.memoryOff)
                 }
                 Text("Runs on your Mac with Apple Intelligence.")
             }
@@ -186,10 +191,11 @@ struct AskChatPanel: View {
         guard !question.isEmpty, !conversation.isAnswering else { return }
         draft = ""
         let spaceID = conversation.spaceID
-        asks[spaceID] = Task {
+        let task = Task {
             _ = await conversation.ask(question, from: .panel)
             asks[spaceID] = nil
         }
+        asks[spaceID] = (conversation, task)
     }
 
     /// While the page is first responder, SwiftUI can report the field focused and keys still go to the page; so the

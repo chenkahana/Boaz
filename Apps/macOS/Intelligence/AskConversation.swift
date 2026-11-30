@@ -36,6 +36,8 @@ final class AskConversation {
 
     @ObservationIgnored private let context: AskToolContext
     @ObservationIgnored private var session: LanguageModelSession?
+    /// `session`'s token for `AskToolContext.liveSession`; a session left behind keeps its old one.
+    @ObservationIgnored private var sessionToken = UUID()
     /// Whether `session` has read the candidates once (the panel's follow-ups then send only the question).
     @ObservationIgnored private var sessionHasCandidates = false
     /// What a restarted session is told about the turns before it.
@@ -75,9 +77,10 @@ final class AskConversation {
         context.opened = nil
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
+        defer { context.liveSession = nil }
         do {
             try await answer(question, at: index, surface: surface)
-        } catch where AIFeatures.isContextOverflow(error) && context.opened == nil {
+        } catch where AIFeatures.isContextOverflow(error) && context.opened == nil && !Task.isCancelled {
             notice = "Earlier messages were summarized to make room."
             restartSummary = AskTranscriptSummary.make(turns.dropLast().map { ($0.question, $0.answer) })
             session = nil
@@ -89,6 +92,11 @@ final class AskConversation {
         } catch {
             fail(index, error)
         }
+        // Its surface went away (Escape, a new question, the bar or panel closing): no empty turn stays behind.
+        if Task.isCancelled, context.opened == nil {
+            turns.remove(at: index)
+            return .nothing
+        }
         turns[index].chips = chips(for: turns[index].answer)
         if let opened = context.opened {
             turns[index].opened = opened.title
@@ -98,9 +106,17 @@ final class AskConversation {
         return turns[index].answer.isEmpty ? .nothing : .answered
     }
 
-    /// A chip's tab or page, through the same path as the model's `openTab`.
+    /// A chip's tab or page, through the same path as the model's `openTab`. Only a chip of this transcript: one
+    /// left over from before New Chat would resolve against the new ledger.
     func open(_ chip: Chip) {
+        guard turns.contains(where: { $0.chips.contains(chip) }) else { return }
         context.reopen(id: chip.id)
+    }
+
+    /// Ends the turn in flight at once, on the main actor, so a tool call that lands later does nothing. The
+    /// caller also cancels the task awaiting `ask`, which then returns without waiting for the model.
+    func cancel() {
+        context.liveSession = nil
     }
 
     /// New Chat. Not while answering: the answer lands in its turn.
@@ -117,8 +133,9 @@ final class AskConversation {
 
     private func makeSession() -> LanguageModelSession {
         if let session { return session }
+        sessionToken = UUID()
         let session = LanguageModelSession(model: AIFeatures.pageModel,
-                                           tools: AskTools.make(.standard, context: context),
+                                           tools: AskTools.make(.standard, context: context, session: sessionToken),
                                            instructions: Self.instructions)
         self.session = session
         sessionHasCandidates = false
@@ -130,20 +147,30 @@ final class AskConversation {
         // The command bar's question is a new search each time; the panel's follow-ups build on what was listed.
         let prompt = surface == .commandBar || !sessionHasCandidates ? await firstPrompt(question) : question
         sessionHasCandidates = true
-        let work = Task { try await session.respond(to: prompt).content }
+        guard !Task.isCancelled else { throw CancellationError() }
+        // The turn ends on the answer, the timeout or the surface going away, whichever comes first. A respond that
+        // is slow to stop is left behind (`fail` drops its session), and its late tool calls find the turn not live.
+        let race = AskRace()
+        let work = Task {
+            do { race.finish(.success(try await session.respond(to: prompt).content)) }
+            catch { race.finish(.failure(error)) }
+        }
         let timer = Task {
             try await Task.sleep(for: Self.timeout)
+            context.liveSession = nil
             work.cancel()
+            race.finish(.failure(AskTimeout()))
         }
-        defer { timer.cancel() }
-        do {
-            turns[index].answer = try await withTaskCancellationHandler {
-                try await work.value
-            } onCancel: {
-                work.cancel()
-            }
-        } catch is CancellationError where !Task.isCancelled {
-            throw AskTimeout()
+        context.liveSession = sessionToken
+        defer {
+            timer.cancel()
+            context.liveSession = nil
+        }
+        turns[index].answer = try await withTaskCancellationHandler {
+            try await race.value()
+        } onCancel: {
+            work.cancel()
+            race.finish(.failure(CancellationError()))
         }
     }
 
@@ -163,7 +190,11 @@ final class AskConversation {
             "Today is \(Date.now.formatted(date: .complete, time: .omitted)). The current space is “\(space)”.",
             context.memoryOn ? "Page memory is on." : AskToolOutput.memoryOff,
         ]
-        if let restartSummary { parts.append("Earlier in this conversation:\n\(restartSummary)") }
+        if let restartSummary {
+            // Once, to the session it restarted; later prompts would repeat a stale block.
+            parts.append("Earlier in this conversation:\n\(restartSummary)")
+            self.restartSummary = nil
+        }
         parts.append("Open tabs that may match:\n\(tabs)")
         parts.append("Visited pages that may match:\n\(pages)")
         parts.append("The person asks: \(question)")
@@ -195,4 +226,34 @@ final class AskConversation {
 
 private struct AskTimeout: Error {
     static let message = "Apple Intelligence took too long. Pick a match below."
+}
+
+/// One answer, delivered once: whichever of the model, the timer or a cancellation finishes first wins.
+private nonisolated final class AskRace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var result: Result<String, any Error>?
+    private var waiter: CheckedContinuation<String, any Error>?
+
+    func value() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.lock()
+            if let result {
+                lock.unlock()
+                continuation.resume(with: result)
+            } else {
+                waiter = continuation
+                lock.unlock()
+            }
+        }
+    }
+
+    func finish(_ result: Result<String, any Error>) {
+        lock.lock()
+        guard self.result == nil else { lock.unlock(); return }
+        self.result = result
+        let waiter = waiter
+        self.waiter = nil
+        lock.unlock()
+        waiter?.resume(with: result)
+    }
 }

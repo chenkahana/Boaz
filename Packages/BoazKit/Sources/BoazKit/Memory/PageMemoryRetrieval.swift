@@ -37,6 +37,9 @@ public actor PageMemoryRetrieval {
     /// Bumped on every invalidation; guards against a read that awaited the store caching a stale snapshot
     /// (actor reentrancy — see the vector-cache section below).
     private var generation = 0
+    /// Bumped by each `forget*`, before it deletes. A `remember` told the count its caller read first writes nothing
+    /// once a forget started since, even one that ran while `remember` awaited the store (actor reentrancy).
+    public private(set) var forgetCount = 0
 
     public init(store: BoazStore, embedder: any SentenceEmbedder = NLSentenceEmbedder()) {
         self.store = store
@@ -45,11 +48,12 @@ public actor PageMemoryRetrieval {
 
     /// Hash → skip re-embedding if the text is unchanged; embed title + lead(1_000) otherwise.
     public func remember(profileID: String, spaceID: String?, url: URL, title: String, host: String,
-                         text: String, at date: Date = .now) async throws {
+                         text: String, at date: Date = .now, unlessForgottenSince expected: Int? = nil) async throws {
         let excerpt = String(text.prefix(PageMemoryPolicy.maxExcerpt))
         let hash = PageMemory.contentHash(excerpt)
         let normalizedURL = BoazStore.normalizedPageURL(url)
         let existing = try await store.pageMemoryRow(profileID: profileID, url: normalizedURL)
+        if let expected, expected != forgetCount { return }
         if let existing, existing.contentHash == hash {
             // Unchanged text: no re-extraction needed, but `capturedAt`, `spaceID` and `title` still need to move
             // forward with this visit, or the 24 h recapture gate stays stuck on the first capture forever, and a
@@ -123,11 +127,13 @@ public actor PageMemoryRetrieval {
     }
 
     public func forget(spaceID: String) async throws {
+        forgetCount += 1
         try await store.forgetPageMemory(spaceID: spaceID)
         invalidateAll()
     }
 
     public func forgetAll() async throws {
+        forgetCount += 1
         try await store.forgetAllPageMemory()
         invalidateAll()
     }

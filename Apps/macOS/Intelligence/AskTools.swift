@@ -10,6 +10,9 @@ final class AskToolContext {
     var ledger = AskLedger()
     /// What this turn opened, if anything.
     var opened: (title: String, target: AskTarget)?
+    /// The session whose turn is running. Nil between turns, and as soon as a turn is cancelled or times out, so a
+    /// tool call landing late (after Escape, a new question, closing the bar or panel, or the timeout) does nothing.
+    var liveSession: UUID?
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -18,6 +21,15 @@ final class AskToolContext {
 
     var space: Space? { browser?.model.space(spaceID) }
     var memoryOn: Bool { PageMemoryCapture.shared.isEnabled }
+
+    /// Checked on the main actor right before a tool acts; FoundationModels' own cancellation isn't relied on.
+    func isLive(_ session: UUID) -> Bool { liveSession == session && !Task.isCancelled }
+
+    /// Whether the window still shows a space of this conversation's profile; the window may have moved to another
+    /// profile's space since the question was asked.
+    private func showsOwnProfile(_ browser: BrowserState, _ space: Space) -> Bool {
+        browser.currentSpace?.profileID == space.profileID
+    }
 
     // MARK: Candidates
 
@@ -48,6 +60,8 @@ final class AskToolContext {
         let profileID = space.profileID
         let memory = await PageMemoryCapture.shared.search(query, in: space, limit: limit)
             .filter { $0.page.profileID == profileID }
+        // History titles and addresses are offered even with page memory off (orchestrator decision, PLAN-22 review
+        // M4), so "the tab I used to search flights to Milan" still works once that tab is closed. Never page text.
         let visits = (try? await browser.model.store?.historyCandidates(profileID: profileID, terms: terms)) ?? []
         var shown = allTabs.compactMap(\.url) + memory.map(\.page.url)
         var history: [HistoryVisit] = []
@@ -135,7 +149,9 @@ final class AskToolContext {
     func readActivePage() async -> String {
         let unreadable = "The active tab can't be read."
         #if BOAZ_CHROMIUM
-        guard let browser, !browser.isIncognito, let tab = browser.activeTab, !browser.isPrivate(tab),
+        // Only the conversation's own profile's page, even when the window moved to another profile's space.
+        guard let browser, !browser.isIncognito, let space, showsOwnProfile(browser, space),
+              let tab = browser.activeTab, !browser.isPrivate(tab), tab.profileID == space.profileID,
               let engine = try? browser.enginePage(for: tab),
               let page = engine.adapter as? ChromiumEnginePageAdapter, !page.profile.isPrivate,
               let text = try? await PageText.extractThrowing(from: page) else { return unreadable }
@@ -146,7 +162,8 @@ final class AskToolContext {
         #endif
     }
 
-    func openTab(id: String) -> String {
+    func openTab(id: String, session: UUID) -> String {
+        guard isLive(session) else { return AskTools.notLive }
         guard let target = ledger.resolve(id) else { return "No tab or page has that id." }
         guard ledger.claimOpen() else { return "A tab was already opened." }
         switch show(target) {
@@ -176,7 +193,7 @@ final class AskToolContext {
     private enum Shown { case opened(String), failed(String) }
 
     private func show(_ target: AskTarget) -> Shown {
-        guard let browser, !browser.isIncognito else { return .failed("Nothing was opened.") }
+        guard let browser, !browser.isIncognito, let space else { return .failed("Nothing was opened.") }
         switch target {
         case .tab(let tabID):
             guard let tab = browser.tab(tabID), profileTabs().contains(where: { $0.id == tabID }) else {
@@ -192,8 +209,17 @@ final class AskToolContext {
                 return .failed("That page can't be opened.")
             }
             let name = title.isEmpty ? url.host() ?? url.absoluteString : title
-            // In the current space, whichever space the page was read in.
-            browser.openTab(url, below: browser.newTabAnchor, routing: .none)
+            if showsOwnProfile(browser, space) {
+                // In the current space, whichever of the profile's spaces the page was read in.
+                browser.openTab(url, below: browser.newTabAnchor, routing: .none)
+            } else {
+                // The window moved to another profile's space: open in the conversation's own space and switch to
+                // it, never in the other profile's session (must-have #3).
+                guard let tab = browser.model.newTab(url, title: title.isEmpty ? nil : title, in: space.id) else {
+                    return .failed("Nothing was opened.")
+                }
+                browser.activate(tab)
+            }
             browser.commandMode = nil
             browser.model.showToast("Opened “\(name)”")
             return .opened(name)
@@ -211,18 +237,20 @@ struct AskCandidates {
 
 enum AskTools {
     /// Exhaustive switch over `registry.names`; there is no other way to build a tool for a session.
-    static func make(_ registry: AskToolRegistry, context: AskToolContext) -> [any Tool] {
+    /// `session` is the token `AskToolContext.liveSession` holds while this session's turn runs.
+    static func make(_ registry: AskToolRegistry, context: AskToolContext, session: UUID) -> [any Tool] {
         registry.names.map { name -> any Tool in
             switch name {
-            case .searchBrowsingMemory: SearchBrowsingMemoryTool(context: context)
-            case .readActivePage: ReadActivePageTool(context: context)
-            case .listTabs: ListTabsTool(context: context)
-            case .openTab: OpenTabTool(context: context)
+            case .searchBrowsingMemory: SearchBrowsingMemoryTool(context: context, session: session)
+            case .readActivePage: ReadActivePageTool(context: context, session: session)
+            case .listTabs: ListTabsTool(context: context, session: session)
+            case .openTab: OpenTabTool(context: context, session: session)
             }
         }
     }
 
     nonisolated static let notAllowed = "That tool isn't available."
+    nonisolated static let notLive = "The person stopped this question. Nothing was done."
 }
 
 nonisolated struct SearchBrowsingMemoryTool: Tool {
@@ -233,11 +261,13 @@ nonisolated struct SearchBrowsingMemoryTool: Tool {
     }
 
     let context: AskToolContext
+    let session: UUID
     let name = AskToolName.searchBrowsingMemory.rawValue
     let description = "Finds pages the person visited before, from their history and remembered pages. Returns ids like P1."
 
     @concurrent func call(arguments: Arguments) async throws -> String {
         guard AskToolRegistry.standard.allows(name) else { return AskTools.notAllowed }
+        guard await context.isLive(session) else { return AskTools.notLive }
         return await context.searchMemory(arguments.query)
     }
 }
@@ -250,11 +280,13 @@ nonisolated struct ListTabsTool: Tool {
     }
 
     let context: AskToolContext
+    let session: UUID
     let name = AskToolName.listTabs.rawValue
     let description = "Lists the person's open tabs, best matches first. Returns ids like T1."
 
     @concurrent func call(arguments: Arguments) async throws -> String {
         guard AskToolRegistry.standard.allows(name) else { return AskTools.notAllowed }
+        guard await context.isLive(session) else { return AskTools.notLive }
         return await context.listTabs(matching: arguments.query)
     }
 }
@@ -267,11 +299,13 @@ nonisolated struct ReadActivePageTool: Tool {
     }
 
     let context: AskToolContext
+    let session: UUID
     let name = AskToolName.readActivePage.rawValue
     let description = "Reads the text of the tab the person is looking at."
 
     @concurrent func call(arguments: Arguments) async throws -> String {
         guard AskToolRegistry.standard.allows(name) else { return AskTools.notAllowed }
+        guard await context.isLive(session) else { return AskTools.notLive }
         return await context.readActivePage()
     }
 }
@@ -284,11 +318,12 @@ nonisolated struct OpenTabTool: Tool {
     }
 
     let context: AskToolContext
+    let session: UUID
     let name = AskToolName.openTab.rawValue
     let description = "Opens one tab or page the person asked for, by its id. Only ids from the candidates or tool results work."
 
     @concurrent func call(arguments: Arguments) async throws -> String {
         guard AskToolRegistry.standard.allows(name) else { return AskTools.notAllowed }
-        return await context.openTab(id: arguments.id)
+        return await context.openTab(id: arguments.id, session: session)
     }
 }

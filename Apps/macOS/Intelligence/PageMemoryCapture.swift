@@ -64,6 +64,10 @@ final class PageMemoryCapture {
     func forget(spaceID: String) -> Task<Void, Never>? {
         guard let retrieval else { return nil }
         generation += 1
+        #if BOAZ_CHROMIUM
+        // A page of that space still in its dwell would be read right after the forget.
+        pending.removeAll { $0.browser?.tab($0.tabID)?.spaceID == spaceID }
+        #endif
         return Task { try? await retrieval.forget(spaceID: spaceID) }
     }
 
@@ -135,15 +139,23 @@ final class PageMemoryCapture {
               browser.cachedChromiumPage(for: item.tabID) === page,
               "\(page.handle):\(page.state.navigationID)" == item.document else { return }
         let state = page.state
-        guard state.lifecycle == .active, !state.isLoading, state.loadFailure == nil else { return }
+        // Not now, but the same document may settle again: its later events must queue it again.
+        guard state.lifecycle == .active, !state.isLoading, state.loadFailure == nil else {
+            documents[item.tabID] = nil
+            return
+        }
         // A page loaded or restored in the background is never read; it may be once a later load settles in view.
         guard browser.isInView(item.tabID) else {
             documents[item.tabID] = nil
             return
         }
         guard canCapture(tabID: item.tabID, page: page, in: browser), let tab = browser.tab(item.tabID),
-              let url = state.url else { return }
+              let url = state.url else {
+            documents[item.tabID] = nil
+            return
+        }
         let generation = generation
+        let forgetCount = await retrieval.forgetCount
         let profileID = tab.profileID
         let spaceID = tab.spaceID ?? browser.spaceID
         if let capturedAt = try? await store.pageMemoryCapturedAt(profileID: profileID, url: url),
@@ -155,7 +167,8 @@ final class PageMemoryCapture {
               generation == self.generation, canCapture(tabID: item.tabID, page: page, in: browser) else { return }
         try? await retrieval.remember(profileID: profileID, spaceID: spaceID, url: url,
                                       title: text.title.isEmpty ? state.title : text.title, host: text.host,
-                                      text: String(text.text.prefix(PageMemoryPolicy.maxExcerpt)))
+                                      text: String(text.text.prefix(PageMemoryPolicy.maxExcerpt)),
+                                      unlessForgottenSince: forgetCount)
     }
     #endif
 }

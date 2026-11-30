@@ -198,8 +198,12 @@ public enum AskToolOutput {
     /// spaces, so a page can't forge extra columns or rows (an id line of its own) in the listing.
     static func field(_ text: String) -> String {
         let breaks = CharacterSet.controlCharacters.union(.newlines)
-        return String(String.UnicodeScalarView(text.unicodeScalars.map { breaks.contains($0) ? " " : $0 }))
+        let flat = String(String.UnicodeScalarView(text.unicodeScalars.map { breaks.contains($0) ? " " : $0 }))
+        // One page's title can be thousands of characters; uncapped, it would overflow every prompt it matches.
+        return flat.count > maxFieldLength ? String(flat.prefix(maxFieldLength - 1)) + "…" : flat
     }
+
+    static let maxFieldLength = 200
 
     private static func ageLabel(_ date: Date?, now: Date) -> String {
         guard let date else { return "" }

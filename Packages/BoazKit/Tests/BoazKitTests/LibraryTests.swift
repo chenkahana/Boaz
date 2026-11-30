@@ -125,6 +125,26 @@ struct LibraryTests {
         #expect(try await store.history().isEmpty)
     }
 
+    @Test func historyCandidatesReadOnlyTheProfileBestMatchFirst() async throws {
+        let store = try BoazStore.inMemory()
+        store.recordVisit(profileID: "p1", url: URL(string: "https://www.google.com/travel/flights?q=Milan")!,
+                          title: "Flights to Milan", at: t0)
+        store.recordVisit(profileID: "p1", url: URL(string: "https://example.com/milan")!, title: "Weekend plans", at: t1)
+        store.recordVisit(profileID: "p1", url: URL(string: "https://news.example")!, title: "News", at: t1)
+        store.recordVisit(profileID: "p2", url: URL(string: "https://work.example/flights-milan")!,
+                          title: "Flights to Milan for work", at: t1)
+        await store.waitForQueuedWrites()
+        let terms = PageMemoryRetrieval.terms(from: "the tab I used to search flights to Milan")
+
+        let personal = try await store.historyCandidates(profileID: "p1", terms: terms)
+        #expect(personal.map(\.title) == ["Flights to Milan", "Weekend plans"])
+        #expect(personal.allSatisfy { $0.profileID == "p1" })
+
+        let work = try await store.historyCandidates(profileID: "p2", terms: terms)
+        #expect(work.map(\.title) == ["Flights to Milan for work"])
+        #expect(try await store.historyCandidates(profileID: "p3", terms: terms).isEmpty)
+    }
+
     @Test func deleteSpaceArchivesItsTabs() throws {
         let (store, space) = try makeLibrary()
         let other = try store.createSpace(title: "Home", icon: nil, palette: .defaultPalette, profileID: "p1", at: t0)

@@ -148,7 +148,7 @@ struct CommandBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.commandBar")
-        .onDisappear { askTask?.cancel() }
+        .onDisappear { stopAsking() }
         .onAppear {
             if mode == .currentTab { text = browser.activeURL?.absoluteString ?? ""; query = text }
             if !browser.isIncognito { browser.searchSuggestions.warm(Preferences.searchEngine) }
@@ -198,6 +198,10 @@ struct CommandBar: View {
             guard !browser.isIncognito, query.count >= 2 else { history = []; memory = []; return }
             // Until the lookup lands, only rows that still match are offered.
             history.removeAll { !$0.matches(query) }
+            memory.removeAll {
+                !$0.page.title.localizedCaseInsensitiveContains(query)
+                    && !$0.page.url.absoluteString.localizedCaseInsensitiveContains(query)
+            }
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             let found = await model.historySuggestions(query)
@@ -285,8 +289,7 @@ struct CommandBar: View {
         frozen = nil
         if asking {
             // A new question: the last one's run and answer no longer apply.
-            askTask?.cancel()
-            askTask = nil
+            stopAsking()
             askStatus = nil
         }
         // Neither Incognito typing, nor an address, nor a question asked of Boaz is sent to the search engine.
@@ -415,10 +418,19 @@ struct CommandBar: View {
         return true
     }
 
-    /// Escape, or Delete in an empty field: back to addresses and search.
+    /// Ends the question in flight: its task, and at once its tools, so a late `openTab` opens nothing.
+    private func stopAsking() {
+        // Only the bar's own question: the panel may be answering in the same conversation.
+        guard let askTask else { return }
+        askTask.cancel()
+        self.askTask = nil
+        conversation?.cancel()
+    }
+
+    /// Escape, or Delete in an empty field: back to addresses and search. The question isn't sent to the search
+    /// engine; only typing after this is.
     private func leaveAsk() {
-        askTask?.cancel()
-        askTask = nil
+        stopAsking()
         askStatus = nil
         askCandidates = AskCandidates()
         asking = false
@@ -426,9 +438,6 @@ struct CommandBar: View {
         frozen = nil
         text = query
         showTextInField()
-        if !browser.isIncognito, !query.isEmpty, !SearchSuggestions.looksLikeAddress(query) {
-            browser.searchSuggestions.update(query, engine: Preferences.searchEngine)
-        }
     }
 
     /// Return: the selected row, or while asking with no row picked, the question.
@@ -441,7 +450,12 @@ struct CommandBar: View {
     /// candidates stay for the person to pick, so nothing wrong opens on its own.
     private func runAsk() {
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, let conversation, !conversation.isAnswering else { return }
+        guard !question.isEmpty, let conversation else { return }
+        // The panel may be answering in this space's conversation.
+        guard !conversation.isAnswering else {
+            askStatus = .failed("Boaz is still answering the last question.")
+            return
+        }
         // Apple Intelligence went away since Ask began (turned off, or the model is being updated).
         guard browser.canAsk else {
             askStatus = .failed("Apple Intelligence isn't available right now. Pick a match below.")
