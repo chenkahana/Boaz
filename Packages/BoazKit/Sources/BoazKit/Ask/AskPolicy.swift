@@ -127,15 +127,21 @@ public struct AskTabSummary: Sendable {
     public let lastActiveAt: Date?
     /// The remembered text of the tab's page around the query, when page memory has it.
     public let snippet: String?
+    /// Whether the tab is in the space the person asked from; those tabs are listed first, as "this space".
+    public let isCurrentSpace: Bool
+    /// How many tabs the tab's space has open, listed or not; nil when unknown.
+    public let spaceTabCount: Int?
 
     public init(tabID: String, title: String, host: String, spaceName: String, lastActiveAt: Date?,
-                snippet: String? = nil) {
+                snippet: String? = nil, isCurrentSpace: Bool = false, spaceTabCount: Int? = nil) {
         self.tabID = tabID
         self.title = title
         self.host = host
         self.spaceName = spaceName
         self.lastActiveAt = lastActiveAt
         self.snippet = snippet
+        self.isCurrentSpace = isCurrentSpace
+        self.spaceTabCount = spaceTabCount
     }
 }
 
@@ -171,12 +177,31 @@ public struct AskMemoryItem: Sendable, Equatable {
 /// .delimited`, so the whole formatted block is wrapped exactly once, with any markers the content itself tried to
 /// inject already stripped.
 public enum AskToolOutput {
+    /// One group per space, under a line naming it and counting its tabs: the current space's first, then the
+    /// others in the order they come. So "the tabs in this space" is never counted from another space's.
     public static func tabs(_ tabs: [AskTabSummary], ledger: inout AskLedger, now: Date) -> String {
         guard !tabs.isEmpty else { return "No open tabs." }
-        let lines = tabs.map { tab -> String in
-            let id = ledger.issue(.tab(id: tab.tabID))
-            let snippet = tab.snippet.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
-            return "\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(field(tab.spaceName))\t\(ageLabel(tab.lastActiveAt, now: now))\(snippet)"
+        var groups: [(current: Bool, name: String, tabs: [AskTabSummary])] = []
+        for tab in tabs {
+            if let index = groups.firstIndex(where: { $0.current == tab.isCurrentSpace && $0.name == tab.spaceName }) {
+                groups[index].tabs.append(tab)
+            } else {
+                groups.append((tab.isCurrentSpace, tab.spaceName, [tab]))
+            }
+        }
+        groups = groups.filter(\.current) + groups.filter { !$0.current }
+        var lines: [String] = []
+        for group in groups {
+            let listed = group.tabs.count
+            let total = max(listed, group.tabs.compactMap(\.spaceTabCount).max() ?? listed)
+            let count = total > listed ? "\(listed) of \(total) open" : "\(listed) open"
+            let name = field(group.name)
+            lines.append(group.current ? "In this space (\(name)), \(count):" : "In \(name), \(count):")
+            for tab in group.tabs {
+                let id = ledger.issue(.tab(id: tab.tabID))
+                let snippet = tab.snippet.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
+                lines.append("\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(name)\t\(ageLabel(tab.lastActiveAt, now: now))\(snippet)")
+            }
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }

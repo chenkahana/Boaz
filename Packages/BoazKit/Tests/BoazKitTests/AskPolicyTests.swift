@@ -192,8 +192,8 @@ struct AskPolicyTests {
             [AskTabSummary(tabID: "t", title: long, host: "hotel.example", spaceName: "Personal", lastActiveAt: nil,
                            snippet: long)],
             ledger: &ledger, now: Date())
-        let columns = tabs.replacingOccurrences(of: "<content>\n", with: "")
-            .replacingOccurrences(of: "\n</content>", with: "").components(separatedBy: "\t")
+        let row = tabs.components(separatedBy: "\n").first { $0.hasPrefix("T") } ?? ""
+        let columns = row.components(separatedBy: "\t")
         #expect(columns.first?.hasPrefix("T") == true)
         #expect(columns[1].count == AskToolOutput.maxFieldLength)
         #expect(columns.last?.count == AskToolOutput.maxSnippetLength)

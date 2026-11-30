@@ -1,6 +1,7 @@
 import BoazKit
 import Foundation
 import FoundationModels
+import NaturalLanguage
 
 /// What one Ask conversation can see and open: the space's profile's open tabs, its history and, when the user
 /// turned it on, its page memory. Never Incognito, never another profile. `openTab` takes only ids `ledger` issued.
@@ -15,6 +16,9 @@ final class AskToolContext {
     var liveSession: UUID?
     /// Where this turn was asked. A panel turn never opens anything while the command bar is open.
     var surface: AskConversation.Surface = .panel
+    /// Set while a turn is asked again after Apple Intelligence took its page text for an unsupported language:
+    /// tabs and pages go to the model by title only.
+    var withoutSnippets = false
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -115,26 +119,59 @@ final class AskToolContext {
 
     // MARK: Formatting
 
+    /// Grouped by space, this space's first, each group counting all of its space's open tabs.
     func tabsOutput(_ tabs: [SidebarItem], snippets: [String: String] = [:]) -> String {
-        let model = browser?.model
+        let counts = Dictionary(grouping: profileTabs()) { $0.spaceID ?? "" }.mapValues(\.count)
         let summaries = tabs.map { tab in
             AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
-                          spaceName: tab.spaceID.flatMap { model?.space($0)?.title } ?? "Favorites",
-                          lastActiveAt: tab.lastActiveAt, snippet: snippets[tab.id])
+                          spaceName: spaceName(of: tab), lastActiveAt: tab.lastActiveAt,
+                          snippet: snippets[tab.id].flatMap(readable), isCurrentSpace: tab.spaceID == spaceID,
+                          spaceTabCount: counts[tab.spaceID ?? ""])
         }
         return AskToolOutput.tabs(summaries, ledger: &ledger, now: .now)
+    }
+
+    private func spaceName(of tab: SidebarItem) -> String {
+        tab.spaceID.flatMap { browser?.model.space($0)?.title } ?? "Favorites"
     }
 
     func pagesOutput(memory: [PageMemoryHit], history: [HistoryVisit]) -> String {
         let pages = memory.map { hit in
             AskMemoryItem(source: .pageMemory, title: hit.page.title, host: hit.page.host, url: hit.page.url,
-                          snippet: hit.snippet, date: hit.page.lastVisitedAt)
+                          snippet: readable(hit.snippet), date: hit.page.lastVisitedAt)
         }
         let visits = history.map { visit in
             AskMemoryItem(source: .history, title: visit.title ?? visit.url.absoluteString,
                           host: visit.url.host() ?? "", url: visit.url, snippet: nil, date: visit.visitedAt)
         }
         return AskToolOutput.memory(pages + visits, ledger: &ledger, now: .now)
+    }
+
+    /// `snippet`, unless this turn goes without snippets or Apple Intelligence doesn't read its language: one
+    /// page's Hebrew text would fail the whole question with "doesn't support this language".
+    private func readable(_ snippet: String) -> String? {
+        guard !withoutSnippets else { return nil }
+        return AskLanguage.isReadable(snippet) ? snippet : nil
+    }
+
+    /// The one tab or page whose title settles `question` (`AskClearMatch`), with its id and the answer naming it.
+    func clearMatch(for question: String, in found: AskCandidates, allWords: Bool = false)
+        -> (id: String, title: String, answer: String)? {
+        var targets: [(target: AskTarget, candidate: AskClearMatch.Candidate)] = profileTabs().map { tab in
+            let title = tab.title ?? tab.url?.host() ?? ""
+            let place: AskClearMatch.Candidate.Place = tab.spaceID == spaceID ? .currentSpace
+                : tab.spaceID == nil ? .favorites : .space(spaceName(of: tab))
+            return (.tab(id: tab.id), AskClearMatch.Candidate(title: title, place: place))
+        }
+        targets += found.memory.map { (.page(url: $0.page.url, title: $0.page.title), .init(title: $0.page.title, place: .visited)) }
+        targets += found.history.map { visit in
+            let title = visit.title ?? visit.url.absoluteString
+            return (.page(url: visit.url, title: title), .init(title: title, place: .visited))
+        }
+        guard let index = AskClearMatch.winner(for: question, among: targets.map(\.candidate), allWords: allWords)
+        else { return nil }
+        let match = targets[index]
+        return (ledger.issue(match.target), match.candidate.title, AskClearMatch.answer(for: match.candidate))
     }
 
     /// The ledger ids of `found`'s entries, as `tabsOutput` and `pagesOutput` issued them, best first.
@@ -166,7 +203,9 @@ final class AskToolContext {
     /// Every open tab of the profile, the ones matching `query`'s words first: the model judges "a recipe" or "about
     /// work" by the titles, which a word match alone would miss.
     func listTabs(matching query: String) async -> String {
-        let tabs = Self.matchesFirst(profileTabs(), terms: PageMemoryRetrieval.terms(from: query))
+        let ranked = Self.matchesFirst(profileTabs(), terms: PageMemoryRetrieval.terms(from: query))
+        // This space's tabs first, so a long listing that gets cut keeps them.
+        let tabs = ranked.filter { $0.spaceID == spaceID } + ranked.filter { $0.spaceID != spaceID }
         return await Self.fitting(min(tabs.count, 30), tokens: AIFeatures.contextSize / 5) {
             tabsOutput(Array(tabs.prefix($0)))
         }
@@ -381,5 +420,16 @@ nonisolated struct OpenTabTool: Tool {
     @concurrent func call(arguments: Arguments) async throws -> String {
         guard AskToolRegistry.standard.allows(name) else { return AskTools.notAllowed }
         return await context.openTab(id: arguments.id, session: session)
+    }
+}
+
+/// Whether Apple Intelligence reads a text's language.
+enum AskLanguage {
+    /// Text whose language can't be told counts as readable.
+    static func isReadable(_ text: String) -> Bool {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let language = recognizer.dominantLanguage, language != .undetermined else { return true }
+        return SystemLanguageModel.default.supportsLocale(Locale(identifier: language.rawValue))
     }
 }

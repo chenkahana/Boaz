@@ -124,7 +124,11 @@ struct AskChatPanel: View {
                     }
                     ForEach(conversation.turns) { turn in
                         TurnView(turn: turn, answering: conversation.isAnswering && turn.id == conversation.turns.last?.id,
-                                 tint: tint, type: type, caption: caption) { conversation.open($0) }
+                                 tint: tint, type: type, caption: caption, canRetry: !conversation.isAnswering) {
+                            conversation.open($0)
+                        } retry: {
+                            if let question = conversation.retry(turn) { send(question, conversation) }
+                        }
                     }
                     Color.clear.frame(height: 1).id(Self.bottom)
                 }
@@ -202,6 +206,10 @@ struct AskChatPanel: View {
         let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !conversation.isAnswering else { return }
         draft = ""
+        send(question, conversation)
+    }
+
+    private func send(_ question: String, _ conversation: AskConversation) {
         let spaceID = conversation.spaceID
         let task = Task {
             _ = await conversation.ask(question, from: .panel)
@@ -254,7 +262,9 @@ private struct TurnView: View {
     let tint: Color
     let type: ChromeType
     let caption: Font
+    let canRetry: Bool
     let open: (AskConversation.Chip) -> Void
+    let retry: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -265,7 +275,14 @@ private struct TurnView: View {
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(tint.opacity(0.16), in: .rect(cornerRadius: Radius.card, style: .continuous))
             }
-            if let error = turn.error {
+            if turn.stopped {
+                HStack(spacing: 8) {
+                    Text("Stopped when you switched spaces.").foregroundStyle(.secondary)
+                    Button("Retry", action: retry)
+                        .buttonStyle(.link)
+                        .disabled(!canRetry)
+                }
+            } else if let error = turn.error {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.red.opacity(0.85))
             } else if !turn.answer.isEmpty {
