@@ -267,3 +267,63 @@ public enum AskTabListing {
         "any", "currently", "now", "right", "please", "you", "many", "in", "this", "space", "here",
     ])
 }
+
+// MARK: - History listing
+
+/// "Which tabs did I close", "what did I browse yesterday", "my history": a listing of the profile's history with
+/// no topic word, so a question with one ("the tab I closed about recipes") stays the model's, which already
+/// searches history for it (`candidates`). No model call, like `AskTabListing`.
+public enum AskHistoryListing {
+    public enum Period: Sendable, Equatable { case any, today, yesterday }
+
+    /// The period `question` asks for, or nil when it isn't a history listing: no listing/closed/history word, a
+    /// day word with no verb to pair it with, or any word outside the filler list (a topic).
+    public static func match(_ question: String) -> Period? {
+        let words = AskClearMatch.words(question)
+        guard !words.isEmpty, words.allSatisfy(vocabulary.contains) else { return nil }
+        let hasDay = words.contains("today") || words.contains("yesterday")
+        guard words.contains(where: triggers.contains) || (hasDay && words.contains(where: verbs.contains))
+        else { return nil }
+        if words.contains("yesterday") { return .yesterday }
+        if words.contains("today") { return .today }
+        return .any
+    }
+
+    /// "You closed 5 tabs today: “A”, “B”, …, and N more. Pick one to open it again." / "Nothing in your history
+    /// for yesterday." `titles` is already most recent first.
+    public static func answer(_ titles: [String], period: Period) -> String {
+        let when: String? = period == .today ? "today" : period == .yesterday ? "yesterday" : nil
+        guard !titles.isEmpty else {
+            return when.map { "Nothing in your history for \($0)." } ?? "Nothing in your history."
+        }
+        var list = titles.prefix(maxTitles).map(AskAnswerText.quoted).joined(separator: ", ")
+        if titles.count > maxTitles { list += ", and \(titles.count - maxTitles) more" }
+        let closed = when.map { "You closed \(titles.count) tabs \($0): \(list)." }
+            ?? "You closed \(titles.count) tabs: \(list)."
+        return "\(closed) Pick one to open it again."
+    }
+
+    /// The day `period` covers, as `since`..<`until`; `nil, nil` for `.any` (no bound).
+    public static func range(for period: Period, now: Date = .now,
+                             calendar: Calendar = .current) -> (since: Date?, until: Date?) {
+        switch period {
+        case .any: return (nil, nil)
+        case .today: return (calendar.startOfDay(for: now), nil)
+        case .yesterday:
+            let startOfToday = calendar.startOfDay(for: now)
+            return (calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday, startOfToday)
+        }
+    }
+
+    static let maxTitles = 8
+
+    static let triggers: Set<String> = ["closed", "close", "closes", "closing", "history"]
+    static let verbs: Set<String> = ["browse", "browsed", "browsing", "look", "looked", "looking", "see", "saw", "seen"]
+
+    static let vocabulary: Set<String> = triggers.union(verbs).union([
+        "what", "whats", "which", "show", "list", "tell", "give", "can", "could", "do", "did", "have", "has", "had",
+        "i", "me", "my", "mine", "you", "your", "is", "are", "was", "were", "the", "a", "an", "of", "at", "in", "on",
+        "to", "from", "all", "any", "please", "recently", "recent", "now", "there", "s", "t", "ve", "re", "d", "m",
+        "today", "yesterday", "tab", "tabs", "page", "pages",
+    ])
+}

@@ -208,4 +208,44 @@ struct AskAnswersTests {
             == "No tabs are open in this space (\(i("P"))). In \(i("W")), 1 open: “\(i("A"))”.")
         #expect(AskTabListing.answer([]) == "You have no tabs open.")
     }
+
+    @Test func historyListingQuestions() {
+        #expect(AskHistoryListing.match("which tabs did I close") == .any)
+        #expect(AskHistoryListing.match("what tabs did I close today") == .today)
+        #expect(AskHistoryListing.match("recently closed tabs") == .any)
+        #expect(AskHistoryListing.match("show my closed tabs") == .any)
+        #expect(AskHistoryListing.match("what did I look at yesterday") == .yesterday)
+        #expect(AskHistoryListing.match("what did I browse today") == .today)
+        #expect(AskHistoryListing.match("my history") == .any)
+        // Goes elsewhere: the open-tab listing, a topic word (the history/candidates path already covers it), or a
+        // clear-match identification question.
+        #expect(AskHistoryListing.match("what tabs do I have open") == nil)
+        #expect(AskHistoryListing.match("the tab I closed about recipes") == nil)
+        #expect(AskHistoryListing.match("which tab is a recipe") == nil)
+    }
+
+    @Test func historyListingAnswerText() {
+        #expect(AskHistoryListing.answer([], period: .any) == "Nothing in your history.")
+        #expect(AskHistoryListing.answer([], period: .yesterday) == "Nothing in your history for yesterday.")
+        #expect(AskHistoryListing.answer(["A", "B"], period: .today)
+            == "You closed 2 tabs today: “\(i("A"))”, “\(i("B"))”. Pick one to open it again.")
+        #expect(AskHistoryListing.answer(["A", "B"], period: .any)
+            == "You closed 2 tabs: “\(i("A"))”, “\(i("B"))”. Pick one to open it again.")
+        let many = AskHistoryListing.answer((1...10).map { "Tab \($0)" }, period: .any)
+        #expect(many.hasPrefix("You closed 10 tabs: “\(i("Tab 1"))”"))
+        #expect(many.hasSuffix("“\(i("Tab 8"))”, and 2 more. Pick one to open it again."))
+    }
+
+    @Test func historyListingDateRanges() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000) // 2023-11-14 22:13:20 UTC
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        #expect(AskHistoryListing.range(for: .any, now: now, calendar: calendar) == (nil, nil))
+        let today = AskHistoryListing.range(for: .today, now: now, calendar: calendar)
+        #expect(today.since == calendar.startOfDay(for: now))
+        #expect(today.until == nil)
+        let yesterday = AskHistoryListing.range(for: .yesterday, now: now, calendar: calendar)
+        #expect(yesterday.since == calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)))
+        #expect(yesterday.until == calendar.startOfDay(for: now))
+    }
 }

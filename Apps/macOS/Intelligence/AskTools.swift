@@ -173,6 +173,21 @@ final class AskToolContext {
         return (answer, chips)
     }
 
+    /// "Which tabs did I close": the profile's history for `period`, newest first, minus whatever is open in the
+    /// profile now (`profileTabs`). Chips, like `tabListing`'s, open through the same `.page` path. Never Incognito.
+    func historyListing(period: AskHistoryListing.Period) async -> (answer: String, chips: [(id: String, title: String)]) {
+        guard let browser, !browser.isIncognito, let space else { return (AskHistoryListing.answer([], period: period), []) }
+        let (since, until) = AskHistoryListing.range(for: period)
+        let open = profileTabs().compactMap(\.url)
+        let visits = (try? await browser.model.store?.recentHistory(profileID: space.profileID, since: since, until: until))
+            ?? []
+        let closed = visits.filter { visit in !open.contains { $0.isSamePage(as: visit.url) } }
+        let title = { (visit: HistoryVisit) in visit.title?.isEmpty == false ? visit.title! : (visit.url.host() ?? visit.url.absoluteString) }
+        let answer = AskHistoryListing.answer(closed.map(title), period: period)
+        let chips = closed.prefix(4).map { visit in (id: ledger.issue(.page(url: visit.url, title: title(visit))), title: title(visit)) }
+        return (answer, chips)
+    }
+
     /// The one tab or page whose title settles `question` (`AskClearMatch`), with its id and the answer naming it.
     func clearMatch(for question: String, in found: AskCandidates, allWords: Bool = false)
         -> (id: String, title: String, answer: String)? {

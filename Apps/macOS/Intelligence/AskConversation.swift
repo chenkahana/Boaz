@@ -113,6 +113,14 @@ final class AskConversation {
             turns[index].chips = listing.chips.map { Chip(id: $0.id, title: $0.title, opened: false) }
             return .answered(listing.answer)
         }
+        // "Which tabs did I close", "my history": the profile's history, not the model, same as the open-tab listing.
+        if let period = AskHistoryListing.match(question) {
+            let listing = await context.historyListing(period: period)
+            if let outcome = cancelledOutcome(at: index) { return outcome }
+            turns[index].answer = listing.answer
+            turns[index].chips = listing.chips.map { Chip(id: $0.id, title: $0.title, opened: false) }
+            return .answered(listing.answer)
+        }
         let found = await context.candidates(for: question, limit: 8, includeActive: true)
         // "Which tab is a recipe" with one recipe open: the titles answer it, not the model.
         if !Task.isCancelled, AskClearMatch.isIdentification(question),
@@ -141,18 +149,7 @@ final class AskConversation {
             fail(index, error, surface)
         }
         context.withoutSnippets = false
-        if Task.isCancelled, context.opened == nil {
-            // The window moved to another space: the question stays in this space's chat, stopped, nothing done.
-            if context.browser?.spaceID != spaceID {
-                turns[index].answer = ""
-                turns[index].error = nil
-                turns[index].stopped = true
-                return .nothing
-            }
-            // Its surface went away (Escape, a new question, the bar or panel closing): no empty turn stays behind.
-            turns.remove(at: index)
-            return .nothing
-        }
+        if let outcome = cancelledOutcome(at: index) { return outcome }
         let raw = turns[index].answer
         turns[index].chips = chips(for: raw)
         turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
@@ -169,6 +166,21 @@ final class AskConversation {
         }
         let answer = turns[index].answer
         return answer.isEmpty ? .nothing : .answered(answer)
+    }
+
+    /// The turn's outcome when it was cancelled before anything opened: the window moved to another space (the
+    /// question stays in this space's chat, stopped, with a Retry) or its surface went away (Escape, a new
+    /// question, the bar or panel closing — no empty turn stays behind). Nil while the turn is still live.
+    private func cancelledOutcome(at index: Int) -> Outcome? {
+        guard Task.isCancelled, context.opened == nil else { return nil }
+        if context.browser?.spaceID != spaceID {
+            turns[index].answer = ""
+            turns[index].error = nil
+            turns[index].stopped = true
+            return .nothing
+        }
+        turns.remove(at: index)
+        return .nothing
     }
 
     /// A stopped turn's question, asked again: the turn makes way for the new one.

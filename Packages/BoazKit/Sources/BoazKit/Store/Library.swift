@@ -129,6 +129,20 @@ extension BoazStore {
         }
     }
 
+    /// The profile's most recent visits, one entry per address, newest first, limited to `since`..<`until` when
+    /// given. Backs "which tabs did I close" (`AskHistoryListing`): the caller filters out whatever is open now.
+    /// Never reads another profile.
+    public func recentHistory(profileID: String, since: Date? = nil, until: Date? = nil,
+                              limit: Int = 50) async throws -> [HistoryVisit] {
+        try await writer.read { db in
+            try HistoryVisit.fetchAll(db, sql: """
+                SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
+                WHERE profileID = ? AND (? IS NULL OR visitedAt >= ?) AND (? IS NULL OR visitedAt < ?)
+                GROUP BY url ORDER BY visitedAt DESC LIMIT ?
+                """, arguments: [profileID, since, since, until, until, max(1, limit)])
+        }
+    }
+
     /// A LIKE pattern for text containing `query`, with `%` and `_` in it matched as themselves.
     private static func containsPattern(_ query: String) -> String {
         let escaped = query.replacingOccurrences(of: "\\", with: "\\\\")

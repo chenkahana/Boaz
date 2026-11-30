@@ -12,6 +12,8 @@ All notable changes to Boaz are recorded here. The format follows
   "the tab where I looked up flights to Milan". Apple's on-device model looks through the current profile's open
   tabs, history and Page Memory and opens the match; the matches it found stay listed to pick if it can't decide.
   Not in Incognito, and nothing typed while asking goes to the search engine.
+- Mac: Ask also answers "which tabs did I close", "recently closed tabs" and "my history" with no topic word,
+  listing the profile's closed tabs and local history (today, yesterday or any time) to reopen.
 - Mac: The Ask Boaz chat panel (View › Ask Boaz, ⌥⌘K) beside the page. Each space has its own conversation, kept
   in memory only; the tabs and pages an answer opened or named show as chips to open again. It runs on Apple's
   on-device model and is hidden in Incognito and with Show AI features off.
