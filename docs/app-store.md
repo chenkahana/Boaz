@@ -141,27 +141,19 @@ iPad screenshots aren't needed for an iPhone-only app.
 
 ## Xcode Cloud
 
-`ci_scripts/` makes the repo buildable on Xcode Cloud, which only sees what's checked in:
-
-- `ci_post_clone.sh` installs the pinned XcodeGen (same release and SHA-256 as GitHub CI), sets
-  `CURRENT_PROJECT_VERSION` to Xcode Cloud's build number, generates `Boaz.xcodeproj`, and copies
-  `Packages/BoazKit/Package.resolved` into it (Xcode Cloud never resolves packages on its own).
-- `ci_post_xcodebuild.sh` fills TestFlight's "What to Test" with the last five commit subjects after an App Store archive.
-
-The `Boaz-iOS` scheme is shared (`scheme: {}` in `project.yml`), which Xcode Cloud requires.
-Create the workflows once in Xcode (Product › Xcode Cloud › Create Workflow): Archive `Boaz-iOS`
-on pushes to `master`, with TestFlight (Internal Testing) as the post-action, on the newest Xcode 27 environment.
+Not used: builds go from `make archive` straight to App Store review, with no TestFlight or beta step (Chen,
+2026-11-30). The `Boaz-iOS` Xcode Cloud workflow stays off. `ci_scripts/` is left in the repo unused.
 
 ## Crash review
 
 Every release has a crash review step, and the release ships only if it finds no new crash cluster
 ([release.md](release.md#automatic-releases-on-github) defines the gate). For the App Store builds, Apple collects
-the crashes. It only gets them from users who share analytics with app developers, and from every TestFlight tester.
+the crashes. It only gets them from users who share analytics with app developers.
 
-1. **App Store Connect** › Apps › Boaz Browser › TestFlight › Crashes for TestFlight builds, and App Analytics ›
-   Crashes for the counts from App Store builds. Check the iPhone version that is out now.
+1. **App Store Connect** › Apps › Boaz Browser › App Analytics › Crashes for the counts from App Store builds.
+   Check the iPhone version that is out now.
 2. **Xcode** › Window › Organizer › Crashes, signed in with the team account. It groups the same reports by signature
-   and shows them symbolicated, because Xcode Cloud and `make archive` uploads include the dSYMs (keep "Upload
+   and shows them symbolicated, because `make archive` uploads include the dSYMs (keep "Upload
    your app's symbols" checked when you upload by hand).
 3. A report that only shows addresses came from a build whose symbols weren't uploaded. Find its archive in
    Organizer › Archives, and run `Tools/symbolicate REPORT.ips path/to/Boaz-iOS.xcarchive/dSYMs`.

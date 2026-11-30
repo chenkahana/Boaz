@@ -59,7 +59,7 @@ set up here.
 the maintainer only through Apple's opt-in sharing and through reports users attach themselves. Before cutting a
 release, review the one that is out:
 
-- **App Store builds** (iPhone): App Store Connect › the app › TestFlight › Crashes, and Xcode ›
+- **App Store builds** (iPhone): App Store Connect › the app › App Analytics › Crashes, and Xcode ›
   Window › Organizer › Crashes for the current versions. See [the App Store steps](app-store.md#crash-review).
 - **DMG:** nothing arrives on its own. Chromium's crash reporter keeps its minidumps on the user's Mac and has no
   upload address in Boaz's build. Look through the GitHub issues opened since the last release for attached crash
