@@ -320,7 +320,8 @@ final class AskConversation {
             chips.append(Chip(id: context.ledger.issue(opened.target), title: opened.title, opened: true))
         }
         var ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
-        if context.opened == nil { ids += matchIDs.prefix(3) }
+        // Only the pages the answer cites; with none cited, the best match it most likely drew on, not every candidate.
+        if context.opened == nil, ids.isEmpty { ids = Array(matchIDs.prefix(1)) }
         for id in ids {
             guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
             chips.append(Chip(id: id, title: title, opened: false))
