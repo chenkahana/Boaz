@@ -129,13 +129,15 @@ iPad screenshots aren't needed for an iPhone-only app.
    Development only knows the fields a Debug build has saved with a value, and Production rejects records with
    fields it doesn't know, so first check that each record type has every field its `write(to:)` in
    `Packages/BoazKit/Sources/BoazKit/Sync/SyncMapping.swift` sets (add missing ones in Development).
-   Pending as of 0.5.0: record type `SpaceRoute` (site rules; fields `profileID`, `spaceID`, `position`,
-   `modifiedAt`, `deletedAt`, encrypted `host` and `pathPrefix`, from `Sync/SpaceRouteRecord.swift`). Until it is
-   deployed, release builds keep site rules on the Mac and Settings › Sites says so; the rest of the library syncs.
-   Also pending as of 0.5.0 / iPhone 1.5.0: record type `PageSummary` (iPhone page summaries for Ask on the Mac;
-   plain `profileID`, `deviceID` (String); encrypted `url`, `title`, `summary` (String) and `visitedAt`,
-   `modifiedAt` (Date/Time), from `Sync/PageSummaryRecord.swift`). It has no `deletedAt`. Until it is deployed, iPhones
-   keep summaries queued and their Settings says so; the rest of the library syncs.
+   Deployed to Production on 2026-11-30 for 0.5.0 / iPhone 1.5.0, in one deploy with nothing else in the diff:
+   - Record type `SpaceRoute` (site rules): `profileID`, `spaceID`, `position`, `modifiedAt`, `deletedAt`, plus
+     encrypted `host` and `pathPrefix`, from `Sync/SpaceRouteRecord.swift`.
+   - Record type `PageSummary` (iPhone page summaries for Ask on the Mac): plain `profileID`, `deviceID` (String);
+     encrypted `url`, `title`, `summary` (String) and `visitedAt`, `modifiedAt` (Encrypted Timestamp), from
+     `Sync/PageSummaryRecord.swift`. It has no `deletedAt`.
+
+   Production now has 9 record types. Builds that ran before the deploy keep a refused type queued until their next
+   launch, then upload it.
 2. **App Store Connect** › Apps › New App: iOS, name Boaz Browser, bundle ID `com.chenkahana.boaz`, SKU `boaz`.
 3. **Upload builds**: double-click `build/archives/Boaz-iOS.xcarchive` (opens it in
    Xcode's Organizer) › Distribute App › App Store Connect › Upload. To rebuild it first, run `make archive`.
