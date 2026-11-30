@@ -77,6 +77,63 @@ struct AskAnswersTests {
         #expect(AskClearMatch.winner(for: "which tab is a recipe", among: closed) == 3)
     }
 
+    @Test func rowsPutTheMatchFirstAndDropTheRest() {
+        // The live rows page memory found for "the tab with the flight to Paris" (dev build acb7422).
+        let rows = [
+            AskClearMatch.Candidate(title: "JavaScript | MDN", place: .space("Work"),
+                                    address: "https://developer.mozilla.org/en-US/docs/Web/JavaScript"),
+            AskClearMatch.Candidate(title: "Boaz Browser | A Calmer Browser for iPhone & Mac", place: .currentSpace,
+                                    address: "https://www.chenkahana.com/boaz"),
+            AskClearMatch.Candidate(title: "Cheap flights from Dallas to Paris at Skyscanner", place: .visited,
+                                    address: "https://www.skyscanner.net/transport/flights/dfw/cdg/261215/"),
+            AskClearMatch.Candidate(title: "Chen Kahana | Independent Apps: Boaz, Jimmy and Edison", place: .visited,
+                                    address: "https://www.chenkahana.com/"),
+        ]
+        #expect(AskClearMatch.rows(for: "the tab with the flight to Paris", among: rows) == [2])
+        #expect(AskClearMatch.rows(for: "the tab with the flight to Paris", among: []) == [])
+        #expect(AskClearMatch.rows(for: "the tab", among: rows) == [])
+    }
+
+    @Test func rowsRankTabsAndPagesByOneScore() {
+        let rows = [
+            AskClearMatch.Candidate(title: "Milan - Wikipedia", place: .currentSpace,
+                                    address: "https://en.wikipedia.org/wiki/Milan"),
+            AskClearMatch.Candidate(title: "Hotel Navigli Milano — your booking", place: .currentSpace,
+                                    address: "https://example.com/booking"),
+            AskClearMatch.Candidate(title: "flights to Milan - Google Search", place: .visited,
+                                    address: "https://www.google.com/search?q=flights+to+milan"),
+            AskClearMatch.Candidate(title: "Search results", place: .visited,
+                                    address: "https://www.kayak.com/flights/TLV-MIL"),
+        ]
+        // The visited page holding every word outranks the open tab holding one, and the tab holding none goes.
+        // Equal scores keep the order given.
+        #expect(AskClearMatch.rows(for: "the tab I used to search flights to Milan", among: rows) == [2, 0, 3])
+        #expect(AskClearMatch.rows(for: "milan", among: rows) == [0, 2])
+    }
+
+    @Test func rowsPutTheClearMatchOnTop() {
+        // A question about a tab prefers the open tab that wins (`winner`) over a visited page that scores more.
+        let rows = [
+            AskClearMatch.Candidate(title: "Paris flights", place: .visited,
+                                    address: "https://www.skyscanner.net/flights/paris"),
+            AskClearMatch.Candidate(title: "Paris trip", place: .currentSpace, address: "https://example.com/trip"),
+        ]
+        #expect(AskClearMatch.winner(for: "which tab is about paris flights", among: rows) == 1)
+        #expect(AskClearMatch.rows(for: "which tab is about paris flights", among: rows) == [1, 0])
+    }
+
+    @Test func questionsAboutTheActivePage() {
+        let nyt = "The New York Times - Breaking News, US News, World News and Videos"
+        #expect(!AskClearMatch.isAbout("what time is check-in at my hotel?", title: nyt))
+        #expect(!AskClearMatch.isAbout("what are its ingredients?", title: nyt))
+        #expect(AskClearMatch.isAbout("summarize", title: nyt))
+        #expect(AskClearMatch.isAbout("what does this page say about Nvidia?", title: nyt))
+        #expect(AskClearMatch.isAbout("what's the price here?", title: "Cheap flights from Dallas to Paris"))
+        #expect(AskClearMatch.isAbout("what time is check-in at my hotel?",
+                                      title: "Room Mate Collection Giulia, Luxury Hotel in Milan — check-in times"))
+        #expect(AskClearMatch.isAbout("what's the top news?", title: nyt))
+    }
+
     @Test func deniesNoAndNone() {
         #expect(AskClearMatch.denies("There is no recipe tab."))
         #expect(AskClearMatch.denies("None of your tabs is a recipe."))

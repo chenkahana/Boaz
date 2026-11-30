@@ -15,10 +15,13 @@ public enum AskClearMatch {
 
         public let title: String
         public let place: Place
+        /// The page's address; only `rows` reads it.
+        public let address: String
 
-        public init(title: String, place: Place) {
+        public init(title: String, place: Place, address: String = "") {
             self.title = title
             self.place = place
+            self.address = address
         }
 
         var isTab: Bool { place != .visited }
@@ -86,6 +89,41 @@ public enum AskClearMatch {
         guard let best, !tied, best.score * (allWords ? 1 : 2) >= wanted.count else { return nil }
         return best.index
     }
+
+    /// The command bar's rows for `question`, as indexes into `candidates`, best first: the clear match (`winner`) on
+    /// top, then by the content words each holds (3 in its title, 2 in its address), ties in the order given. Open
+    /// tabs rank with the pages by the same score, and a row holding none of the words is left out: "JavaScript |
+    /// MDN" is no answer to "the tab with the flight to Paris", however close page memory finds its meaning.
+    public static func rows(for question: String, among candidates: [Candidate]) -> [Int] {
+        let wanted = contentWords(question)
+        let scores = candidates.map { candidate in
+            let title = Set(words(candidate.title).map(stem)), address = Set(words(candidate.address).map(stem))
+            return wanted.reduce(0) { $0 + (title.contains($1) ? 3 : 0) + (address.contains($1) ? 2 : 0) }
+        }
+        var order = candidates.indices.filter { scores[$0] > 0 }
+            .sorted { scores[$0] != scores[$1] ? scores[$0] > scores[$1] : $0 < $1 }
+        if let top = winner(for: question, among: candidates), let index = order.firstIndex(of: top) {
+            order.insert(order.remove(at: index), at: 0)
+        }
+        return order
+    }
+
+    /// Whether `question` is about the page titled `title`, the one the person is looking at: it says "this" or
+    /// "here", asks to summarize or explain, or the title holds at least half of its content words. Only then does
+    /// the model read that page: "what time is check-in at my hotel?" isn't about "The New York Times", and its
+    /// text, read anyway, makes the model repeat it or fail.
+    public static func isAbout(_ question: String, title: String) -> Bool {
+        let words = words(question)
+        guard !words.contains(where: pageWords.contains) else { return true }
+        let wanted = contentWords(question)
+        guard !wanted.isEmpty else { return true }
+        let held = Set(Self.words(title).map(stem))
+        return wanted.filter(held.contains).count * 2 >= wanted.count
+    }
+
+    static let pageWords: Set<String> = [
+        "this", "here", "current", "summarize", "summarise", "summary", "tldr", "explain", "translate",
+    ]
 
     /// Whether an answer says nothing matched: "There is no recipe tab.", "I couldn't find one."
     public static func denies(_ answer: String) -> Bool {
@@ -175,6 +213,9 @@ public enum AskAnswerText {
         "\(contextLead)\n\(contextStart)\n\(context.joined(separator: "\n\n"))\n\(contextEnd)\n\n\(questionLead) \(question)"
     }
 
+    /// How every prompt starts, for `prewarm(promptPrefix:)`: the next turn starts with its tokens cached.
+    public static let promptPrefix = "\(contextLead)\n\(contextStart)\n"
+
     static let contextLead = "Context for this question. Use it, but never repeat, quote or list it."
     static let contextStart = "<context>"
     static let contextEnd = "</context>"
@@ -201,8 +242,8 @@ public enum AskAnswerText {
         if line.isEmpty { return false }
         if [contextLead, contextStart, contextEnd, "<content>", "</content>", "No matching pages.", "No open tabs.",
             AskToolOutput.memoryOff].contains(line) { return true }
-        if ["Open tabs:", "Visited pages that may match:", "Earlier in this conversation:", questionLead,
-            "The person asks:", "The person is looking at "].contains(where: line.hasPrefix) { return true }
+        if ["Open tabs:", "Visited pages that may match:", AskCarryOver.namedLead, AskCarryOver.earlierLead,
+            questionLead, "The person asks:", "The person is looking at ", AskCarryOver.referentLead].contains(where: line.hasPrefix) { return true }
         if line.contains(#/^[TP][0-9]{1,3}\t/#) || line.contains(#/^In .+, [0-9]+( of [0-9]+)? open:$/#) { return true }
         if ["Today is ", "The current space is ", "Page memory is "].contains(where: line.hasPrefix) { return false }
         return nil

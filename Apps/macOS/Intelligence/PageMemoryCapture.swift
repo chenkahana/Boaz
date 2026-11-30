@@ -97,6 +97,13 @@ final class PageMemoryCapture {
         return (try? await retrieval.search(query, profileID: space.profileID, preferSpaceID: space.id, limit: limit)) ?? []
     }
 
+    /// The remembered passage of the page at `url` for `query` (`PageMemoryRetrieval.passage`); nil while memory
+    /// is off.
+    func passage(of url: URL, in space: Space?, query: String) async -> String? {
+        guard isEnabled, let retrieval, let space else { return nil }
+        return try? await retrieval.passage(of: url, profileID: space.profileID, query: query)
+    }
+
     /// States of pages the user stayed on (`PageMemoryState`) for the current space's profile, for Ask; none while
     /// memory is off.
     func searchStates(_ query: String, in space: Space?, limit: Int = 5) async -> [PageStateHit] {

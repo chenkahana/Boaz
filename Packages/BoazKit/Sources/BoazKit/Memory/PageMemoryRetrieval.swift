@@ -143,6 +143,15 @@ public actor PageMemoryRetrieval {
         return Array(hits.sorted { $0.score > $1.score }.prefix(limit))
     }
 
+    /// The passage of the remembered page at `url` richest in `query`'s words, as a search hit's snippet: a
+    /// follow-up about a page an earlier answer named ("what are its ingredients?") reads it even when the search
+    /// ranks other pages first. Nil when the page isn't remembered or the query has no words.
+    public func passage(of url: URL, profileID: String, query: String) async throws -> String? {
+        let terms = Self.terms(from: query)
+        guard !terms.isEmpty, let page = try await store.pageMemoryRow(profileID: profileID, url: url) else { return nil }
+        return Self.snippet(for: page, terms: terms)
+    }
+
     // MARK: Page states
 
     /// The page shows what its latest state showed (`PageMemoryStateFingerprint.isSameState`): that state's
@@ -386,7 +395,7 @@ public actor PageMemoryRetrieval {
 
     private static let stopwords: Set<String> = [
         "the", "a", "an", "that", "i", "used", "to", "for", "of", "tab", "page", "is", "was",
-        "my", "me", "on", "in", "and", "with", "did", "do", "it", "this",
+        "my", "me", "on", "in", "and", "with", "did", "do", "it", "its", "this",
         "what", "which", "where", "when", "how", "are",
     ]
 

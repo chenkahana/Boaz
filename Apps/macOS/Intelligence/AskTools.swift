@@ -19,6 +19,9 @@ final class AskToolContext {
     /// Set while a turn is asked again after Apple Intelligence took its page text for an unsupported language:
     /// tabs and pages go to the model by title only.
     var withoutSnippets = false
+    /// Whether this turn's question is about the tab the person is looking at (`AskClearMatch.isAbout`). Only then
+    /// does `readActivePage` read it: another page's text, read for nothing, makes the model repeat it or fail.
+    var asksAboutActivePage = true
     /// Every text this conversation's session was given (its prompts and tool results): an answer states only the
     /// times, prices and dates these hold (`AskGrounding`). Starts over with each new session.
     var heard: [String] = []
@@ -105,6 +108,28 @@ final class AskToolContext {
         }, history: history, states: states, snippets: snippets)
     }
 
+    /// The command bar's rows for `query`: the tabs and the remembered and visited pages `candidates` found, in one
+    /// list best first (`AskClearMatch.rows`), without the ones that share no word with it.
+    func rows(for query: String) async -> [AskRow] {
+        let found = await candidates(for: query)
+        let rows = found.tabs.map(AskRow.tab) + found.memory.map(AskRow.memory) + found.history.map(AskRow.history)
+        return AskClearMatch.rows(for: query, among: rows.map(candidate)).map { rows[$0] }
+    }
+
+    private func candidate(_ row: AskRow) -> AskClearMatch.Candidate {
+        switch row {
+        case .tab(let tab):
+            .init(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab), address: tab.url?.absoluteString ?? "")
+        case .memory(let hit): .init(title: hit.page.title, place: .visited, address: hit.page.url.absoluteString)
+        case .history(let visit):
+            .init(title: visit.title ?? visit.url.absoluteString, place: .visited, address: visit.url.absoluteString)
+        }
+    }
+
+    private func place(of tab: SidebarItem) -> AskClearMatch.Candidate.Place {
+        tab.spaceID == spaceID ? .currentSpace : tab.spaceID == nil ? .favorites : .space(spaceName(of: tab))
+    }
+
     /// Tabs whose title or address contains a term, best first: a title hit counts 3, an address hit 2.
     static func rank(_ tabs: [SidebarItem], terms: [String]) -> [SidebarItem] {
         guard !terms.isEmpty else { return [] }
@@ -121,6 +146,34 @@ final class AskToolContext {
 
     private static func recentFirst(_ a: SidebarItem, _ b: SidebarItem) -> Bool {
         (a.lastActiveAt ?? .distantPast) > (b.lastActiveAt ?? .distantPast)
+    }
+
+    /// Whether `question` is about the tab the person is looking at: the tab "it" stands for, when the question
+    /// says "it" (`referent`), else the one its words point to.
+    func asksAboutActivePage(_ question: String, referent: String?) -> Bool {
+        guard let tab = browser?.activeTab else { return false }
+        if let referent { return ledger.resolve(referent) == .tab(id: tab.id) }
+        return AskClearMatch.isAbout(question, title: tab.title ?? tab.url?.host() ?? "")
+    }
+
+    /// `found` with what `id` names first, a tab with its remembered passage for `question`: "what are its
+    /// ingredients?" reads the recipe the last answer named, not the tab being looked at.
+    func focusing(_ found: AskCandidates, on id: String, question: String) async -> AskCandidates {
+        var found = found
+        switch ledger.resolve(id) {
+        case .tab(let tabID)?:
+            guard let tab = profileTabs().first(where: { $0.id == tabID }) else { break }
+            found.tabs = [tab] + found.tabs.filter { $0.id != tabID }
+            if let url = tab.url, let passage = await PageMemoryCapture.shared.passage(of: url, in: space, query: question) {
+                found.snippets[tabID] = passage
+            }
+        case .page(let url, _)?:
+            if let index = found.memory.firstIndex(where: { $0.page.url.isSamePage(as: url) }) {
+                found.memory.insert(found.memory.remove(at: index), at: 0)
+            }
+        case nil: break
+        }
+        return found
     }
 
     // MARK: Formatting
@@ -223,10 +276,7 @@ final class AskToolContext {
     func clearMatch(for question: String, in found: AskCandidates, allWords: Bool = false)
         -> (id: String, title: String, answer: String)? {
         var targets: [(target: AskTarget, candidate: AskClearMatch.Candidate)] = profileTabs().map { tab in
-            let title = tab.title ?? tab.url?.host() ?? ""
-            let place: AskClearMatch.Candidate.Place = tab.spaceID == spaceID ? .currentSpace
-                : tab.spaceID == nil ? .favorites : .space(spaceName(of: tab))
-            return (.tab(id: tab.id), AskClearMatch.Candidate(title: title, place: place))
+            (.tab(id: tab.id), AskClearMatch.Candidate(title: tab.title ?? tab.url?.host() ?? "", place: place(of: tab)))
         }
         targets += found.memory.map { (.page(url: $0.page.url, title: $0.page.title), .init(title: $0.page.title, place: .visited)) }
         targets += found.history.map { visit in
@@ -312,6 +362,7 @@ final class AskToolContext {
 
     func readActivePage() async -> String {
         let unreadable = "The active tab can't be read."
+        guard asksAboutActivePage else { return AskToolOutput.notAboutActivePage }
         #if BOAZ_CHROMIUM
         // Only the conversation's own profile's page, even when the window moved to another profile's space.
         guard let browser, !browser.isIncognito, let space, showsOwnProfile(browser, space),
@@ -399,6 +450,13 @@ final class AskToolContext {
             return .opened(name)
         }
     }
+}
+
+/// One of the command bar's rows while asking.
+enum AskRow {
+    case tab(SidebarItem)
+    case memory(PageMemoryHit)
+    case history(HistoryVisit)
 }
 
 /// The deterministic matches the command bar shows while asking, and the model reads first.

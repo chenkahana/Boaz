@@ -37,7 +37,7 @@ struct CommandBar: View {
     @State private var askTask: Task<Void, Never>?
     @State private var askStatus: AskStatus?
     /// The deterministic matches shown while asking, clickable whatever the model does.
-    @State private var askCandidates = AskCandidates()
+    @State private var askRows: [AskRow] = []
     /// The current space's conversation, taken when Ask mode begins.
     @State private var conversation: AskConversation?
 
@@ -214,11 +214,11 @@ struct CommandBar: View {
         }
         // While asking, the rows are the deterministic candidates, looked up once typing pauses.
         .task(id: asking ? query : nil) {
-            guard asking, let conversation else { askCandidates = AskCandidates(); return }
+            guard asking, let conversation else { askRows = []; return }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            let found = await conversation.candidates(for: query)
-            if !Task.isCancelled { askCandidates = found }
+            let rows = await conversation.rows(for: query)
+            if !Task.isCancelled { askRows = rows }
         }
     }
 
@@ -372,8 +372,13 @@ struct CommandBar: View {
     private var suggestions: [Suggestion] {
         let query = self.query.trimmingCharacters(in: .whitespaces)
         if asking {
-            return askCandidates.tabs.map(Suggestion.tab) + askCandidates.memory.map(Suggestion.memory)
-                + askCandidates.history.map(Suggestion.history)
+            return askRows.map { row -> Suggestion in
+                switch row {
+                case .tab(let tab): .tab(tab)
+                case .memory(let hit): .memory(hit)
+                case .history(let visit): .history(visit)
+                }
+            }
         }
         var result: [Suggestion] = []
         let engine = Preferences.searchEngine
@@ -438,7 +443,7 @@ struct CommandBar: View {
     private func leaveAsk() {
         stopAsking()
         askStatus = nil
-        askCandidates = AskCandidates()
+        askRows = []
         asking = false
         selection = 0
         frozen = nil
@@ -477,7 +482,7 @@ struct CommandBar: View {
             guard browser.canAsk, browser.spaceID == conversation.spaceID else { askStatus = nil; return }
             switch outcome {
             case .opened: browser.commandMode = nil
-            case .answered(let answer) where !askCandidates.isEmpty:
+            case .answered(let answer) where !askRows.isEmpty:
                 // Nothing opened, whatever the answer says: the matches stay a click or a Return away.
                 askStatus = .answered(answer)
             case .answered:

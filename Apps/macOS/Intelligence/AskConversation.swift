@@ -22,6 +22,13 @@ final class AskConversation {
         var stopped = false
         /// Tabs and pages this turn opened or named, by the ids the conversation issued; the panel shows them as chips.
         var chips: [Chip] = []
+
+        /// The turn as a later session or prompt carries it (`AskCarryOver`): nothing of a failed or stopped one.
+        var carried: AskCarryOver.Turn {
+            let done = error == nil && !stopped
+            return AskCarryOver.Turn(question: question, answer: done ? answer : "", opened: done ? opened : nil,
+                                     named: chips.map { AskCarryOver.Named(id: $0.id, title: $0.title) })
+        }
     }
 
     struct Chip: Identifiable, Hashable {
@@ -49,8 +56,9 @@ final class AskConversation {
     @ObservationIgnored private var sessionHasCandidates = false
     /// The deterministic matches the last prompt listed, by ledger id: the turn's chips when nothing opened.
     @ObservationIgnored private var matchIDs: [String] = []
-    /// What a restarted session is told about the turns before it.
-    @ObservationIgnored private var restartSummary: String?
+    /// The turns `session` holds: replayed into it when it started, or asked in it. The panel's next prompt tells
+    /// it the others (a clear match, a listing, a turn of a session since replaced).
+    @ObservationIgnored private var seen: Set<UUID> = []
 
     static let timeout: Duration = .seconds(20)
 
@@ -77,7 +85,7 @@ final class AskConversation {
 
     func prewarm(for surface: Surface = .panel) {
         if surface == .commandBar { startOverForCommandBar() }
-        makeSession().prewarm()
+        makeSession(replaying: surface == .panel ? turns : []).prewarm(promptPrefix: Prompt(AskAnswerText.promptPrefix))
     }
 
     /// The command bar's question is a new search each time, so it gets a session without the earlier turns: a
@@ -86,12 +94,11 @@ final class AskConversation {
     private func startOverForCommandBar() {
         guard sessionHasCandidates, !isAnswering else { return }
         session = nil
-        restartSummary = nil
     }
 
-    /// Deterministic candidates for the live rows (no model).
-    func candidates(for query: String) async -> AskCandidates {
-        await context.candidates(for: query)
+    /// The command bar's live rows, best first (no model).
+    func rows(for query: String) async -> [AskRow] {
+        await context.rows(for: query)
     }
 
     func ask(_ question: String, from surface: Surface) async -> Outcome {
@@ -122,7 +129,12 @@ final class AskConversation {
             turns[index].chips = listing.chips.map { Chip(id: $0.id, title: $0.title, opened: false) }
             return .answered(listing.answer)
         }
-        let found = await context.candidates(for: question, limit: 8, includeActive: true)
+        var found = await context.candidates(for: question, limit: 8, includeActive: true)
+        // "What are its ingredients?": "it" is what the panel's last turn named, read from its remembered text.
+        let referent = surface == .panel && AskCarryOver.refersBack(question)
+            ? AskCarryOver.referent(in: turns[..<index].map(\.carried)) : nil
+        if let referent { found = await context.focusing(found, on: referent.id, question: question) }
+        context.asksAboutActivePage = context.asksAboutActivePage(question, referent: referent?.id)
         // "Which tab is a recipe" with one recipe open: the titles answer it, not the model.
         if !Task.isCancelled, AskClearMatch.isIdentification(question),
            let clear = context.clearMatch(for: question, in: found) {
@@ -139,7 +151,7 @@ final class AskConversation {
             return .opened(title: title)
         }
         do {
-            try await answer(question, at: index, found: found)
+            try await answer(question, at: index, found: found, referent: referent)
         } catch where Self.restarts(after: error) && context.opened == nil && !Task.isCancelled {
             if AIFeatures.isContextOverflow(error) {
                 notice = "Earlier messages were summarized to make room."
@@ -147,10 +159,10 @@ final class AskConversation {
                 // Page text tipped the language check: once more in a new session, by titles only.
                 context.withoutSnippets = true
             }
-            restartSummary = AskTranscriptSummary.make(turns.dropLast().map { ($0.question, $0.answer) })
+            // The new session starts with the earlier turns, cut to a small share of the window.
             session = nil
             do {
-                try await answer(question, at: index, found: found)
+                try await answer(question, at: index, found: found, referent: referent)
             } catch {
                 fail(index, error, surface)
             }
@@ -237,29 +249,50 @@ final class AskConversation {
         guard !isAnswering else { return }
         turns = []
         notice = nil
-        restartSummary = nil
         session = nil
         context.ledger = AskLedger()
     }
 
     // MARK: Session
 
-    private func makeSession() -> LanguageModelSession {
+    /// The conversation's session, or a new one that starts with `earlier` replayed (`AskCarryOver`): after a failed
+    /// turn, a restart or the command bar's own session, the panel's conversation goes on where it was.
+    private func makeSession(replaying earlier: [Turn]) -> LanguageModelSession {
         if let session { return session }
         sessionToken = UUID()
-        let session = LanguageModelSession(model: AIFeatures.pageModel,
-                                           tools: AskTools.make(.standard, context: context, session: sessionToken),
-                                           instructions: Self.instructions)
+        let tools = AskTools.make(.standard, context: context, session: sessionToken)
+        let replay = AskCarryOver.replay(earlier.map(\.carried))
+        let session = LanguageModelSession(model: AIFeatures.pageModel, tools: tools,
+                                           transcript: Self.transcript(replaying: replay, tools: tools))
         self.session = session
-        sessionHasCandidates = false
-        context.heard = []
+        sessionHasCandidates = !replay.isEmpty
+        seen = Set(earlier.map(\.id))
+        context.heard = replay.flatMap { [$0.prompt, $0.response] }
         return session
     }
 
-    private func answer(_ question: String, at index: Int, found: AskCandidates) async throws {
-        let session = makeSession()
+    /// The instructions, then each replayed turn's prompt and response.
+    private static func transcript(replaying replay: [(prompt: String, response: String)],
+                                   tools: [any Tool]) -> Transcript {
+        func text(_ content: String) -> [Transcript.Segment] { [.text(Transcript.TextSegment(content: content))] }
+        var entries: [Transcript.Entry] = [.instructions(Transcript.Instructions(
+            segments: text(instructions), toolDefinitions: tools.map { Transcript.ToolDefinition(tool: $0) }))]
+        for turn in replay {
+            entries.append(.prompt(Transcript.Prompt(segments: text(turn.prompt))))
+            entries.append(.response(Transcript.Response(assetIDs: [], segments: text(turn.response))))
+        }
+        return Transcript(entries: entries)
+    }
+
+    private func answer(_ question: String, at index: Int, found: AskCandidates,
+                        referent: AskCarryOver.Named?) async throws {
+        let panel = context.surface == .panel
+        let session = makeSession(replaying: panel ? Array(turns[..<index]) : [])
+        // The panel's turns this session doesn't hold yet go in this prompt's context.
+        let unseen = panel ? turns[..<index].filter { !seen.contains($0.id) } : []
         // The panel's follow-ups build on what was listed, with a shorter list of fresh matches.
-        let prompt = await self.prompt(question, found: found, followUp: sessionHasCandidates)
+        let prompt = await self.prompt(question, found: found, followUp: sessionHasCandidates,
+                                       earlier: unseen.map(\.carried), referent: referent)
         sessionHasCandidates = true
         context.heard.append(prompt)
         guard !Task.isCancelled else { throw CancellationError() }
@@ -291,15 +324,22 @@ final class AskConversation {
         let answer = AskAnswerText.withoutEcho(reply)
         if answer.isEmpty, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { throw AskEchoOnly() }
         turns[index].answer = answer
+        seen.insert(turns[index].id)
+        if panel {
+            seen.formUnion(unseen.map(\.id))
+            // The next question starts with the shared prefix already processed.
+            session.prewarm(promptPrefix: Prompt(AskAnswerText.promptPrefix))
+        }
     }
 
-    /// The date, the space, whether memory is on, any restart summary and the deterministic candidates, fenced as
-    /// context the model never repeats (`AskAnswerText.prompt`), then the question. The open tabs are the matches
+    /// The date, the space, whether memory is on, the earlier turns the session doesn't hold, what "it" is and the
+    /// deterministic candidates, fenced as context the model never repeats (`AskAnswerText.prompt`), then the question. The open tabs are the matches
     /// first, then the profile's other tabs, so the model can judge "a recipe" by title. Candidates take at most a
     /// quarter of the window, an eighth for a follow-up, which lists fewer of them. Every prompt opens with the same
     /// English lines: a follow-up made of little but page text fails Apple Intelligence's language check on English
     /// questions.
-    private func prompt(_ question: String, found: AskCandidates, followUp: Bool) async -> String {
+    private func prompt(_ question: String, found: AskCandidates, followUp: Bool, earlier: [AskCarryOver.Turn],
+                        referent: AskCarryOver.Named?) async -> String {
         let limit = followUp ? 4 : 8
         let tokens = AIFeatures.contextSize / (followUp ? 16 : 8)
         let found = AskCandidates(tabs: Array(found.tabs.prefix(limit)), memory: Array(found.memory.prefix(limit)),
@@ -320,13 +360,10 @@ final class AskConversation {
             "Today is \(Date.now.formatted(date: .complete, time: .omitted)). The current space is “\(space)”.",
             context.memoryOn ? "Page memory is on." : AskToolOutput.memoryOff,
         ]
-        if let restartSummary {
-            // Once, to the session it restarted; later prompts would repeat a stale block.
-            parts.append("Earlier in this conversation:\n\(restartSummary)")
-            self.restartSummary = nil
-        }
+        if let earlier = AskCarryOver.context(earlier) { parts.append(earlier) }
         parts.append("Open tabs:\n\(tabs)")
         if let active = context.activeTabID(in: tabs, of: listed) { parts.append("The person is looking at \(active).") }
+        if let referent { parts.append(AskCarryOver.referentLine(referent)) }
         parts.append("Visited pages that may match:\n\(pages)")
         return AskAnswerText.prompt(context: parts, question: question)
     }
