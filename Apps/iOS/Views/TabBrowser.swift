@@ -83,7 +83,7 @@ struct TabBrowser: View {
             }
             .onDisappear { model.releasePage(tab.id, host: hostID) }
             .offset(x: dragX)
-            .overlay(alignment: .top) { LoadingGlow(page: page) }
+            .overlay(alignment: .top) { LoadingGlow(progress: page.estimatedProgress, isLoading: page.isLoading) }
             .overlay(alignment: .top) {
                 PullToRefreshIndicator(progress: pullDistance / pullThreshold, armed: pullArmed, reloading: reloading)
                     .padding(.top, 10)
@@ -497,21 +497,3 @@ private struct TopEdgeBand: View {
     }
 }
 
-/// Thin gradient progress line along the top while a page loads.
-private struct LoadingGlow: View {
-    let page: WebPage
-
-    var body: some View {
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Theme.glow)
-                .frame(width: proxy.size.width * page.estimatedProgress, height: 3)
-                .shadow(color: Theme.violet.opacity(0.8), radius: 6)
-                .opacity(page.isLoading ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: page.estimatedProgress)
-                .animation(.easeOut(duration: 0.4), value: page.isLoading)
-        }
-        .frame(height: 3)
-        .allowsHitTesting(false)
-    }
-}

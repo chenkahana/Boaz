@@ -162,8 +162,12 @@ final class BrowserState {
         chromiumPreviews[tabID] = ChromiumPreview(url: url, navigation: navigation,
                                                 image: image, capturedAt: Date())
         if let tab = tab(tabID), !isPrivate(tab) { TabSnapshots.save(data, tabID: tabID, url: url, profileID: tab.profileID) }
-        if chromiumPreviews.count > 20,
-           let oldest = chromiumPreviews.min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key {
+        // Full-size looks are large: keep at most 20, and at most about 100 MP drawn (~400 MB), oldest out first.
+        func pixels(_ image: NSImage) -> Int { image.representations.first.map { $0.pixelsWide * $0.pixelsHigh } ?? 0 }
+        while chromiumPreviews.count > 20 || chromiumPreviews.values.reduce(0, { $0 + pixels($1.image) }) > 100_000_000,
+              chromiumPreviews.count > 1,
+              let oldest = chromiumPreviews.filter({ $0.key != tabID })
+                .min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key {
             chromiumPreviews[oldest] = nil
         }
         return true

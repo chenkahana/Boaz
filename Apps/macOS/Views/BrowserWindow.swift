@@ -580,7 +580,7 @@ private struct PeekOverlay: View {
                 }
                 .padding(.horizontal, 12).frame(height: 38)
                 WebView(page)
-                    .overlay(alignment: .top) { LoadingGlow(page: page) }
+                    .overlay(alignment: .top) { LoadingGlow(progress: page.estimatedProgress, isLoading: page.isLoading, height: 2.5) }
             }
             .background(.regularMaterial)
             .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
@@ -629,25 +629,6 @@ struct SiteMonogram: View {
 
     var body: some View {
         FaviconTile(url: url, tint: tint, size: size, letterScale: 0.6)
-    }
-}
-
-/// Thin gradient progress line with a glow while a page loads.
-struct LoadingGlow: View {
-    let page: WebPage
-
-    var body: some View {
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Theme.glow)
-                .frame(width: proxy.size.width * page.estimatedProgress, height: 2.5)
-                .shadow(color: Theme.violet.opacity(0.8), radius: 6)
-                .opacity(page.isLoading ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: page.estimatedProgress)
-                .animation(.easeOut(duration: 0.4), value: page.isLoading)
-        }
-        .frame(height: 3)
-        .allowsHitTesting(false)
     }
 }
 
