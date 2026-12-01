@@ -462,6 +462,22 @@ public enum AskCarryOver {
 
     static let pluralBackReferences: Set<String> = ["them", "they", "their"]
 
+    /// Whether "it" in `question` still means `referent`. Not when the question names a subject of its own: the
+    /// referent's title holds none of its words, and one other title holds two or more, with no other title holding
+    /// as many ("how much was the flight to Paris, and when does it leave?" after a question about a history article).
+    public static func stillRefersTo(_ referent: Named, in question: String, among titles: [String]) -> Bool {
+        let wanted = AskClearMatch.contentWords(question)
+        func held(_ title: String) -> Int {
+            let words = Set(AskClearMatch.words(title).map(AskClearMatch.stem))
+            return wanted.filter(words.contains).count
+        }
+        guard held(referent.title) == 0 else { return true }
+        // A page listed as a tab and as its remembered states has one title, counted once.
+        let scores = Set(titles).map(held).sorted(by: >)
+        guard let best = scores.first, best >= 2 else { return true }
+        return scores.dropFirst().first == best
+    }
+
     /// The prompt line saying what "it" is, by its id.
     public static func referentLine(_ referent: Named) -> String {
         "\(referentLead) \(referent.id)."

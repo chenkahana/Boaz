@@ -21,6 +21,8 @@ final class AskToolContext {
     /// Set while a turn is asked again after Apple Intelligence took its page text for an unsupported language:
     /// tabs and pages go to the model by title only.
     var withoutSnippets = false
+    /// The turn asks a question (`AskClearMatch.isQuestion`) in the panel: `openTab` opens nothing, as on the iPhone.
+    var answersOnly = false
     /// Whether this turn's question is about the tab the person is looking at (`AskClearMatch.isAbout`). Only then
     /// does `readActivePage` read it: another page's text, read for nothing, makes the model repeat it or fail.
     var asksAboutActivePage = true
@@ -531,6 +533,7 @@ final class AskToolContext {
         // The command bar the person opened since the question stays open.
         guard isLive(session), surface == .commandBar || browser?.commandMode == nil else { return AskTools.notLive }
         guard let target = ledger.resolve(id) else { return "No tab or page has that id." }
+        guard !answersOnly else { return "Not opened: this is a question. Answer it." }
         guard ledger.claimOpen() else { return "A tab was already opened." }
         switch show(target) {
         case .opened(let title):

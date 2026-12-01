@@ -123,6 +123,9 @@ final class AskConversation {
         context.opened = nil
         context.surface = surface
         context.withoutSnippets = false
+        // A question asked in the panel is answered there, with chips to its pages; nothing opens over the answer.
+        context.answersOnly = surface == .panel && AskClearMatch.isQuestion(question)
+            && !AskClearMatch.isDescription(question)
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
         defer { context.liveSession = nil }
@@ -145,7 +148,10 @@ final class AskConversation {
         var found = await context.candidates(for: question, limit: 8, includeActive: true)
         // "What are its ingredients?": "it" is what the panel's last turn named, read from its remembered text.
         let earlier = turns[..<index].map(\.carried)
-        let referent = surface == .panel && AskCarryOver.refersBack(question) ? AskCarryOver.referent(in: earlier) : nil
+        var referent = surface == .panel && AskCarryOver.refersBack(question) ? AskCarryOver.referent(in: earlier) : nil
+        let titles = found.tabs.map { $0.title ?? "" } + found.memory.map(\.page.title)
+            + found.states.map(\.state.title) + found.history.compactMap(\.title)
+        if let named = referent, !AskCarryOver.stillRefersTo(named, in: question, among: titles) { referent = nil }
         if let referent { found = await context.focusing(found, on: referent.id, question: question) }
         context.asksAboutActivePage = context.asksAboutActivePage(question, referent: referent?.id)
         // "Which tab is a recipe" with one recipe open: the titles answer it, not the model.

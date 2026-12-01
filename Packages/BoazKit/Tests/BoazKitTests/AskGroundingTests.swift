@@ -74,6 +74,26 @@ struct AskGroundingTests {
                                        named: [.init(id: "T1", title: "Kautokeino"), .init(id: "P1", title: "Flights")])]
         #expect(AskCarryOver.referents(of: "which of them is cheapest?", in: named).map(\.id) == ["T1", "P1"])
         #expect(AskCarryOver.referents(of: "how much is it?", in: named).map(\.id) == ["T1"])
+        // A question naming its own subject keeps "it" for that subject, and in the panel it opens nothing.
+        let kautokeino = AskCarryOver.Named(id: "T1", title: "Kautokeino rebellion - Wikipedia")
+        let titles = [kautokeino.title, "Cheap flights from Tel Aviv to Paris at Skyscanner"]
+        let flight = "how much was the cheapest flight to Paris I looked at, and when does it leave?"
+        #expect(!AskCarryOver.stillRefersTo(kautokeino, in: flight, among: titles + [titles[1]]))
+        // Two titles holding as many of its words: no clear subject, "it" stays.
+        #expect(AskCarryOver.stillRefersTo(kautokeino, in: flight, among: titles + ["Paris flight deals"]))
+        #expect(AskClearMatch.isQuestion(flight))
+        for question in ["what time does it open tomorrow and how much is a ticket?", "how long does the flight take?",
+                         "is my flight tab still open?"] {
+            #expect(AskClearMatch.isQuestion(question), "\(question)")
+        }
+        for request in ["open it", "can you open the flight tab?", "please show me the recipe", "take me there"] {
+            #expect(!AskClearMatch.isQuestion(request), "\(request)")
+        }
+        #expect(AskClearMatch.isDescription("the tab with the flight to Paris?"))
+        #expect(AskCarryOver.stillRefersTo(kautokeino, in: "what time does it open tomorrow and how much is a ticket?",
+                                           among: titles))
+        let skyscanner = AskCarryOver.Named(id: "T2", title: titles[1])
+        #expect(AskCarryOver.stillRefersTo(skyscanner, in: "which airline flies it?", among: titles))
     }
 
     @Test func hebrewTextIsUntouched() {
