@@ -34,10 +34,10 @@ enum PageSummaryModel {
     /// question ("the cheapest price I saw") can be answered from the summary alone.
     private static let stateInstructions = """
         You write a short summary of what a web page showed at one moment, for someone's own notes about pages \
-        they've read. Use only facts stated in the page. Keep the relevant details exactly as written: names, \
-        prices, times, dates, numbers and places (for example, each flight's price and times). When an earlier \
-        summary of the same page is given, say what changed. Write three to five plain sentences. Don't add \
-        opinions or outside knowledge.
+        they've read. Use only facts stated in the page. Keep the relevant details exactly as written: names (of \
+        places, hotels, businesses and products), prices, times, dates, numbers, street addresses and phone numbers \
+        (for example, each flight's price and times, or a hotel's address). When an earlier summary of the same page \
+        is given, say what changed. Write three to five plain sentences. Don't add opinions or outside knowledge.
         \(AIFeatures.untrustedContentRule)
         """
 
@@ -63,8 +63,27 @@ enum PageSummaryModel {
 
             Write a three to five sentence summary of what the page shows now.
             """
-        return await respond(prompt, instructions: stateInstructions,
-                             fallback: PageMemoryExtractiveSummary.makeState(title: title, excerpt: excerpt))
+        let summary = await respond(prompt, instructions: stateInstructions,
+                                    fallback: PageMemoryExtractiveSummary.makeState(title: title, excerpt: excerpt))
+        return withAddresses(summary, from: excerpt)
+    }
+
+    /// The page's street addresses the summary left out, added while they fit, so "the address of that hotel"
+    /// can still be answered from the summary alone.
+    static func withAddresses(_ summary: String, from excerpt: String) -> String {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.address.rawValue) else {
+            return summary
+        }
+        var result = summary
+        for match in detector.matches(in: excerpt, range: NSRange(excerpt.startIndex..., in: excerpt)) {
+            guard let range = Range(match.range, in: excerpt) else { continue }
+            let address = excerpt[range].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let street = match.addressComponents?[.street] ?? address
+            guard !result.localizedCaseInsensitiveContains(street),
+                  result.count + address.count + 11 <= PageSummaryPolicy.maxSummary else { continue }
+            result += " Address: \(address)."
+        }
+        return result
     }
 
     private static func respond(_ prompt: String, instructions: String, fallback: String) async -> String {

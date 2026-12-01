@@ -212,7 +212,8 @@ final class PhonePageMemoryCapture {
         if (try? await retrieval.touchState(profileID: tab.profileID, url: url, fingerprint: fingerprint, at: now))
             == true { return }
         let title = text.title.isEmpty ? page.title : text.title
-        let summary = await PageSummaryModel.summary(title: title, excerpt: excerpt)
+        let previous = try? await model.store?.latestPageState(profileID: tab.profileID, url: url)?.summary
+        let summary = await PageSummaryModel.stateSummary(title: title, excerpt: excerpt, previous: previous)
         guard isCurrent(generation, tab: tab, url: url) else { return }
         try? await retrieval.rememberState(profileID: tab.profileID, spaceID: tab.spaceID, url: url, title: title,
                                            host: text.host, summary: summary, fingerprint: fingerprint,

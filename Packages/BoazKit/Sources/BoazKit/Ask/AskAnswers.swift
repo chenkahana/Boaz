@@ -238,7 +238,10 @@ public enum AskAnswerText {
         if echoed.contains(where: { echoLine($0.trimmingCharacters(in: .whitespaces)) == true }) {
             lines.removeFirst(echoed.count)
         }
-        return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        // The question's "Question:" lead, answered in kind.
+        guard answer.hasPrefix("Answer:") else { return answer }
+        return answer.dropFirst("Answer:".count).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Nil for a line the prompt doesn't write; true for one only the prompt writes, false for one an answer could
