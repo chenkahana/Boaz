@@ -20,7 +20,8 @@ HERE = Path(__file__).resolve().parent
 def run(*command):
     result = subprocess.run(command, capture_output=True, check=False)
     if result.returncode:
-        raise RuntimeError(f'{Path(command[0]).name} verification or packaging failed')
+        detail = (result.stderr or result.stdout).decode(errors='replace').strip()
+        raise RuntimeError(f'{Path(command[0]).name} {command[1]} failed: {detail}')
     return result.stdout, result.stderr
 
 
