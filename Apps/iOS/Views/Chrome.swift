@@ -115,7 +115,8 @@ struct SearchPanel: View {
                 .submitLabel(asking ? .search : .go)
                 .onSubmit { asking ? ask.submit() : submit() }
             if asking {
-                Button { ask.exit() } label: {
+                // Submitting dropped the keyboard; leaving Ask brings it back for an address.
+                Button { ask.exit(); focused = true } label: {
                     Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44).contentShape(.rect)
                 }
                 .padding(-8)
