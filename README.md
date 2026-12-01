@@ -18,6 +18,8 @@ within thumb reach and a layout that follows every posture of iPhone Duo. On the
 
 [![Download on the App Store](https://img.shields.io/badge/App_Store-iPhone-6E4BFF?style=for-the-badge&logo=appstore&logoColor=white)](https://apps.apple.com/app/boaz-browser/id6832646304) [![Download for Mac](https://img.shields.io/badge/Download-Boaz.dmg-111111?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/chenkahana/Boaz/releases/latest/download/Boaz.dmg) [![Website](https://img.shields.io/badge/Website-chenkahana.com%2Fboaz-111111?style=for-the-badge&logo=safari&logoColor=white)](https://chenkahana.com/boaz)
 
+On the Mac, the DMG from GitHub is the current Boaz and gets every update. The Mac App Store 1.0 stays as it is, and new Mac builds ship in the DMG.
+
 [Features](#features) · [Screenshots](#screenshots) · [Architecture](#architecture) · [Getting started](#getting-started) · [Privacy](#privacy) · [Contributing](#contributing)
 
 <img src="docs/assets/hero.png" alt="Boaz on Mac and iPhone" width="900">
@@ -222,7 +224,7 @@ private by design (no accounts, analytics or tracking), and open source under th
 
 <table>
   <tr>
-    <td align="center" width="33%"><a href="https://github.com/chenkahana/Boaz"><img src="https://raw.githubusercontent.com/chenkahana/Boaz/11dece34df4a249706ebb9f416b5a0393e7f0e4d/docs/assets/icon.png" width="88" alt="Boaz app icon"></a><br><b><a href="https://github.com/chenkahana/Boaz">Boaz</a></b><br><sub>A calm web browser for iPhone and Mac</sub></td>
+    <td align="center" width="33%"><a href="https://github.com/chenkahana/Boaz"><img src="https://raw.githubusercontent.com/chenkahana/Boaz/14e03b0670d6535bd6393cd484f038db4f58dbad/docs/assets/icon.png" width="88" alt="Boaz app icon"></a><br><b><a href="https://github.com/chenkahana/Boaz">Boaz</a></b><br><sub>A calm web browser for iPhone and Mac</sub></td>
     <td align="center" width="33%"><a href="https://github.com/chenkahana/Jimmy"><img src="https://raw.githubusercontent.com/chenkahana/Jimmy/6a9f1edd1b4155a00dc8243d6f8a75058be681a0/docs/assets/icon.png" width="88" alt="Jimmy app icon"></a><br><b><a href="https://github.com/chenkahana/Jimmy">Jimmy</a></b><br><sub>A queue-centric podcast player for iPhone</sub></td>
     <td align="center" width="33%"><a href="https://github.com/chenkahana/Edison"><img src="https://raw.githubusercontent.com/chenkahana/Edison/d2f4e8d4ac6c2fac29aa1da902bc5536ad2f2fe0/docs/assets/icon.png" width="88" alt="Edison app icon"></a><br><b><a href="https://github.com/chenkahana/Edison">Edison</a></b><br><sub>Clipboard history and screenshots for Mac</sub></td>
   </tr>
