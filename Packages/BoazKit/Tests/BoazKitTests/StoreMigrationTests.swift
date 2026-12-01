@@ -20,7 +20,7 @@ struct StoreMigrationTests {
         for expected in ["profile", "space", "sidebarItem", "archiveItem", "historyVisit",
                          "syncState", "syncPending", "syncRecordMeta", "syncFieldState", "syncPeer",
                          "device", "tabEngineChoice", "siteEngineRule", "siteEngineRuleRecord",
-                         "protectedEngineSeed", "liveFolderState", "spaceRoute", "tabSpaceOverride", "pageMemory", "pageSummary"] {
+                         "protectedEngineSeed", "liveFolderState", "spaceRoute", "tabSpaceOverride", "pageMemory", "pageSummary", "pageMemoryState", "localDevice"] {
             #expect(tables.contains(expected), "missing table \(expected)")
         }
         // And a migrated store is immediately usable.
@@ -124,5 +124,47 @@ struct StoreMigrationTests {
         #expect(page?.syncedSummaryID == nil && page?.sourceDeviceID == nil)
         #expect(try store.pendingSyncChanges().isEmpty)
         #expect(try store.writer.read { db in try PageSummary.fetchCount(db) } == 0)
+    }
+
+    // PLAN-23: v15 rebuilds `pageSummary` without UNIQUE(profileID, url). Every row stays, nothing is queued, and the
+    // index and triggers come back.
+    @Test func v14LibraryKeepsEverySummaryThroughTheRebuild() throws {
+        let url = try temporaryDatabaseURL()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let page = URL(string: "https://example.com/read")!
+        let old = PageSummary(id: String(repeating: "a", count: 64), profileID: "p1", deviceID: "phone", url: page,
+                              title: "Read", summary: "A summary.", visitedAt: t0, modifiedAt: t0)
+        do {
+            let queue = try DatabaseQueue(path: url.path)
+            try BoazStore.migrator.migrate(queue, upTo: "v14-page-memory-states")
+            let store = try BoazStore(writer: queue, migrate: false)
+            try store.save([Profile(id: "p1", name: "Personal", isDefault: true, modifiedAt: t0), old])
+            try queue.write { db in
+                try db.execute(sql: """
+                    INSERT INTO pageMemory (id, profileID, url, host, title, text, contentHash, capturedAt,
+                        lastVisitedAt, syncedSummaryID, sourceDeviceID)
+                    VALUES ('copy', 'p1', ?, 'example.com', 'Read', 'A summary.', 'h', ?, ?, ?, 'phone')
+                    """, arguments: [page.absoluteString, t0, t0, old.id])
+            }
+            try store.resetSyncState(reuploadAll: false)
+            try queue.close()
+        }
+
+        let store = try BoazStore(writer: DatabaseQueue(path: url.path))
+        #expect(try store.writer.read { db in try PageSummary.fetchAll(db) } == [old])
+        #expect(try store.pendingSyncChanges().isEmpty)
+        let indexes = try store.writer.read { db in
+            try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'pageSummary'")
+        }
+        #expect(indexes.contains("pageSummary_on_visitedAt"))
+        // Another entry of the same page now fits, and local writes queue again.
+        let newer = PageSummary(profileID: "p1", deviceID: "mac", url: page, title: "Read", summary: "Newer.",
+                                visitedAt: t0, modifiedAt: t0, capturedAt: t0, contentHash: "c")
+        try store.save([newer])
+        #expect(try store.pendingSyncChanges() == [SyncPendingChange(.pageSummary, newer.id)])
+        // Deleting a summary still deletes its copy.
+        _ = try store.writer.write { db in try PageSummary.deleteOne(db, key: old.id) }
+        #expect(try store.writer.read { db in try PageMemory.fetchCount(db) } == 0)
     }
 }

@@ -1046,14 +1046,15 @@ final class BrowserState {
     }
     #endif
 
-    func activate(_ tab: SidebarItem) {
+    /// `space`: where a tab in no space (a favorite) shows; nil keeps the current one.
+    func activate(_ tab: SidebarItem, in space: String? = nil) {
         guard tab.kind == .tab else { return }
         #if BOAZ_CHROMIUM
-        if !isPrivate(tab), awaitsChromiumProfile(tab.profileID, { [weak self] in self?.activate(tab) }) { return }
+        if !isPrivate(tab), awaitsChromiumProfile(tab.profileID, { [weak self] in self?.activate(tab, in: space) }) { return }
         #endif
         commandMode = nil
         if let split, !split.contains(tab.id) { self.split = nil }
-        if let space = tab.spaceID, space != spaceID { switchSpace(to: space, restoringTab: false) }
+        if let space = tab.spaceID ?? space, space != spaceID { switchSpace(to: space, restoringTab: false) }
         if !isPrivate(tab) { model.markActive(tab) }
         let previous = activeTabID
         activeTabID = tab.id

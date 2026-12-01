@@ -34,10 +34,10 @@ enum PageSummaryModel {
     /// question ("the cheapest price I saw") can be answered from the summary alone.
     private static let stateInstructions = """
         You write a short summary of what a web page showed at one moment, for someone's own notes about pages \
-        they've read. Use only facts stated in the page. Keep the relevant details exactly as written: names, \
-        prices, times, dates, numbers and places (for example, each flight's price and times). When an earlier \
-        summary of the same page is given, say what changed. Write three to five plain sentences. Don't add \
-        opinions or outside knowledge.
+        they've read. Use only facts stated in the page. Keep the relevant details exactly as written: names (of \
+        places, hotels, businesses and products), prices, times, dates, numbers, street addresses and phone numbers \
+        (for example, each flight's price and times, or a hotel's address). When an earlier summary of the same page \
+        is given, say what changed. Write three to five plain sentences. Don't add opinions or outside knowledge.
         \(AIFeatures.untrustedContentRule)
         """
 
@@ -54,8 +54,10 @@ enum PageSummaryModel {
     }
 
     /// A page state's 3-5 sentence summary, saying what changed since `previous` (the page's last state's summary)
-    /// when there is one. Same rate limit and fallback as `summary`.
-    static func stateSummary(title: String, excerpt: String, previous: String?) async -> String {
+    /// when there is one, with the street addresses in `addressesFrom` (the excerpt when nil). Same rate limit and
+    /// fallback as `summary`.
+    static func stateSummary(title: String, excerpt: String, previous: String?,
+                             addressesFrom fullText: String? = nil) async -> String {
         let earlier = previous.map { "Earlier summary of this page:\n\(AIFeatures.delimited($0))\n\n" } ?? ""
         let prompt = """
             \(earlier)The page now:
@@ -63,8 +65,32 @@ enum PageSummaryModel {
 
             Write a three to five sentence summary of what the page shows now.
             """
-        return await respond(prompt, instructions: stateInstructions,
-                             fallback: PageMemoryExtractiveSummary.makeState(title: title, excerpt: excerpt))
+        let summary = await respond(prompt, instructions: stateInstructions,
+                                    fallback: PageMemoryExtractiveSummary.makeState(title: title, excerpt: excerpt))
+        return withAddresses(summary, from: fullText ?? excerpt)
+    }
+
+    /// The page's street addresses the summary left out, put first (Ask's snippets keep a summary's start; its last
+    /// sentences give way when it's long), so "the address of that hotel" can still be answered from it alone.
+    static func withAddresses(_ summary: String, from excerpt: String) -> String {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.address.rawValue) else {
+            return summary
+        }
+        var added = ""
+        for match in detector.matches(in: excerpt, range: NSRange(excerpt.startIndex..., in: excerpt)) {
+            guard let range = Range(match.range, in: excerpt) else { continue }
+            let address = excerpt[range].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let street = match.addressComponents?[.street] ?? address
+            guard !summary.localizedCaseInsensitiveContains(street), !added.localizedCaseInsensitiveContains(street),
+                  added.count + address.count <= 200 else { continue }
+            added += "Address: \(address). "
+        }
+        guard !added.isEmpty else { return summary }
+        var kept = String(summary.prefix(PageSummaryPolicy.maxSummary - added.count))
+        if kept.count < summary.count, let end = kept.lastIndex(where: { ".!?".contains($0) }) {
+            kept = String(kept[...end])
+        }
+        return added + kept
     }
 
     private static func respond(_ prompt: String, instructions: String, fallback: String) async -> String {

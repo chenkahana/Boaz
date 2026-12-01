@@ -205,8 +205,9 @@ extension BoazStore {
         }
     }
 
-    /// LIKE prefilter: rows whose title/url/text contain any term, newest first.
-    public func pageMemoryCandidates(profileID: String, terms: [String], limit: Int) async throws -> [PageMemory] {
+    /// LIKE prefilter: rows whose title/url/text contain any term, newest first. `profileID` nil reads every
+    /// profile but Incognito.
+    public func pageMemoryCandidates(profileID: String?, terms: [String], limit: Int) async throws -> [PageMemory] {
         guard !terms.isEmpty else { return [] }
         return try await writer.read { db in
             var condition: any SQLSpecificExpressible = Column("id") == nil // always false, ORed below
@@ -217,16 +218,17 @@ extension BoazStore {
                     || Column("text").like(pattern, escape: "\\")
                     || Column("summary").like(pattern, escape: "\\")
             }
-            return try PageMemory.filter(Column("profileID") == profileID).filter(condition)
+            return try PageMemory.filter(Self.pageMemoryProfile(profileID)).filter(condition)
                 .order(Column("lastVisitedAt").desc).limit(limit).fetchAll(db)
         }
     }
 
-    public func pageMemoryVectors(profileID: String, language: String) async throws -> [(id: String, vector: Data)] {
+    /// `profileID` nil reads every profile but Incognito.
+    public func pageMemoryVectors(profileID: String?, language: String) async throws -> [(id: String, vector: Data)] {
         try await writer.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT id, vector FROM pageMemory WHERE profileID = ? AND language = ? AND vector IS NOT NULL
-                """, arguments: [profileID, language])
+            try Row.fetchAll(db, PageMemory.select(Column("id"), Column("vector"))
+                .filter(Self.pageMemoryProfile(profileID))
+                .filter(Column("language") == language && Column("vector") != nil))
                 .map { (id: $0["id"], vector: $0["vector"]) }
         }
     }
@@ -236,11 +238,12 @@ extension BoazStore {
         return try await writer.read { db in try PageMemory.fetchAll(db, keys: ids) }
     }
 
-    /// `pageMemory(ids:)` limited to one profile: an id from another profile returns nothing.
-    public func pageMemory(ids: [String], profileID: String) async throws -> [PageMemory] {
+    /// `pageMemory(ids:)` limited to one profile (every profile but Incognito when nil): an id from another
+    /// profile returns nothing.
+    public func pageMemory(ids: [String], profileID: String?) async throws -> [PageMemory] {
         guard !ids.isEmpty else { return [] }
         return try await writer.read { db in
-            try PageMemory.filter(keys: ids).filter(Column("profileID") == profileID).fetchAll(db)
+            try PageMemory.filter(keys: ids).filter(Self.pageMemoryProfile(profileID)).fetchAll(db)
         }
     }
 
@@ -254,11 +257,17 @@ extension BoazStore {
         }
     }
 
-    /// Forgets the pages read in a space and their states. Callers should prefer `PageMemoryRetrieval.forget(spaceID:)`,
+    /// Forgets the pages read in a space and their states, and, everywhere, this device's synced entries made from
+    /// those states. Callers should prefer `PageMemoryRetrieval.forget(spaceID:)`,
     /// which also drops this space's rows from the actor's vector cache; calling this directly leaves that cache stale until the next full invalidation.
     public func forgetPageMemory(spaceID: String) async throws {
         _ = try await writer.write { db in
-            _ = try PageMemoryState.filter(Column("spaceID") == spaceID).deleteAll(db)
+            let states = try PageMemoryState.filter(Column("spaceID") == spaceID).fetchAll(db)
+            if let deviceID = try Self.localDeviceID(db) {
+                let entries = states.map { PageSummary(of: $0, deviceID: deviceID, modifiedAt: .now).id }
+                try PageSummary.filter(keys: entries).filter(Column("deviceID") == deviceID).deleteAll(db)
+            }
+            _ = try PageMemoryState.deleteAll(db, keys: states.map(\.id))
             try PageMemory.filter(Column("spaceID") == spaceID).deleteAll(db)
         }
         // Truncate the WAL so deleted page text doesn't linger in `boaz.sqlite-wal` past this checkpoint.
@@ -282,8 +291,9 @@ extension BoazStore {
     }
 
     /// Retention: drops rows with `lastVisitedAt` < cutoff, rows whose space is gone, rows whose profile was
-    /// deleted, and the oldest beyond the cap. A copied iPhone page the cap drops loses its summary too, everywhere,
-    /// so it isn't copied back.
+    /// deleted, and this device's own oldest beyond the cap. Copies of other devices' pages never count toward the
+    /// cap: they are bounded by their entries (each writer's cap and the expiry), and deleting one's entry here
+    /// would make its device forget the page.
     @discardableResult
     public func purgePageMemory(before cutoff: Date) async throws -> Int {
         try await writer.write { db in
@@ -298,17 +308,12 @@ extension BoazStore {
                 """)
             deleted += db.changesCount
             for profileID in try String.fetchAll(db, sql: "SELECT DISTINCT profileID FROM pageMemory") {
-                let count = try PageMemory.filter(Column("profileID") == profileID).fetchCount(db)
-                let excess = count - PageMemoryPolicy.maxPagesPerProfile
+                let own = PageMemory.filter(Column("profileID") == profileID && Column("syncedSummaryID") == nil)
+                let excess = try own.fetchCount(db) - PageMemoryPolicy.maxPagesPerProfile
                 guard excess > 0 else { continue }
-                let oldestIDs = try String.fetchAll(db, sql: """
-                    SELECT id FROM pageMemory WHERE profileID = ? ORDER BY lastVisitedAt ASC LIMIT ?
-                    """, arguments: [profileID, excess])
-                let summaryIDs = try String.fetchAll(db, PageMemory.filter(keys: oldestIDs)
-                    .filter(Column("syncedSummaryID") != nil).select(Column("syncedSummaryID")))
-                try PageSummary.deleteAll(db, keys: summaryIDs)
-                try PageMemory.deleteAll(db, keys: oldestIDs)
-                deleted += oldestIDs.count
+                let oldestIDs = try String.fetchAll(db, own.select(Column("id")).order(Column("lastVisitedAt"))
+                    .limit(excess))
+                deleted += try PageMemory.deleteAll(db, keys: oldestIDs)
             }
             return deleted
         }
@@ -316,13 +321,20 @@ extension BoazStore {
 
     // MARK: Internal helpers (shared with PageMemoryRetrieval)
 
-    /// The full row for (profileID, url), fragment-normalized. Internal: callers outside BoazKit use the ids/terms
-    /// APIs above, which never need to look an exact URL up directly.
-    func pageMemoryRow(profileID: String, url: URL) async throws -> PageMemory? {
+    /// The full row for (profileID, url), fragment-normalized; with `profileID` nil, the most recently visited of
+    /// any profile but Incognito. Internal: callers outside BoazKit use the ids/terms APIs above, which never need
+    /// to look an exact URL up directly.
+    func pageMemoryRow(profileID: String?, url: URL) async throws -> PageMemory? {
         let url = Self.normalizedPageURL(url)
         return try await writer.read { db in
-            try PageMemory.filter(Column("profileID") == profileID && Column("url") == url.absoluteString).fetchOne(db)
+            try PageMemory.filter(Self.pageMemoryProfile(profileID) && Column("url") == url.absoluteString)
+                .order(Column("lastVisitedAt").desc).fetchOne(db)
         }
+    }
+
+    /// Rows of `profileID`, or of every profile but Incognito when nil.
+    static func pageMemoryProfile(_ profileID: String?) -> SQLExpression {
+        profileID.map { Column("profileID") == $0 } ?? (Column("profileID") != PageMemoryPolicy.privateProfileID)
     }
 
     /// Fragment stripped, as history treats "the same page" (`URL.isSamePage(as:)`).

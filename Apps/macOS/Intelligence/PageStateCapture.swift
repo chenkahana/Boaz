@@ -111,10 +111,15 @@ final class PageStateCapture {
         followed[tabID]?.confirmedAt = now
         guard !unchanged else { return }
         let previous = try? await store.latestPageState(profileID: profileID, url: url)?.summary
+        // The reader excerpt drops text outside paragraphs, often where a page keeps its address.
+        let visible = (try? await ChromiumTextTransfer.read(
+            from: page, body: "return document.body ? document.body.innerText : '';"))
+            .map { String($0.prefix(PageMemoryPolicy.maxExcerpt)) }
+        guard followed[tabID]?.document == item.document, page.state.url == url else { return }
         let title = text.title.isEmpty ? page.state.title : text.title
         PageMemorySummarizer.shared.queueState(
             profileID: profileID, spaceID: tab.spaceID ?? browser.spaceID, url: url, title: title, host: text.host,
-            excerpt: excerpt, previous: previous, fingerprint: fingerprint, capturedAt: now,
+            excerpt: excerpt, visible: visible, previous: previous, fingerprint: fingerprint, capturedAt: now,
             forgetCount: forgetCount)
     }
     #else

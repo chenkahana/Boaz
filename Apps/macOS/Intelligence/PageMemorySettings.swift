@@ -11,7 +11,7 @@ struct PageMemorySettingsSection: View {
     @State private var excludedHosts = PageMemoryCapture.excludedHosts
     @State private var newHost = ""
     @State private var count = 0
-    @State private var iPhoneCount = 0
+    @State private var otherDevicesCount = 0
     @State private var confirmForgetAll = false
 
     var body: some View {
@@ -49,11 +49,12 @@ struct PageMemorySettingsSection: View {
                                     }
                                 }
                             }
-                            if iPhoneCount > 0 {
+                            if otherDevicesCount > 0 {
                                 Divider()
-                                Button("Pages Read on iPhone") {
+                                // Forgets them everywhere, on the devices that read them too.
+                                Button("Pages Read on Other Devices") {
                                     Task {
-                                        await PageMemoryCapture.shared.forgetIPhonePages()
+                                        await PageMemoryCapture.shared.forgetOtherDevicesPages()
                                         await reload()
                                     }
                                 }
@@ -74,12 +75,12 @@ struct PageMemorySettingsSection: View {
                         }
                     }
                 } message: {
-                    Text("This also forgets pages read on your iPhone. This can't be undone.")
+                    Text("This forgets them on every device, pages read on your other devices too. This can't be undone.")
                 }
             } header: {
                 Text("Page Memory")
             } footer: {
-                Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. A page you stay on for 4 seconds also keeps a summary of each state it shows, like a price that changes. Never in Incognito windows, and never synced. Summaries of pages you read on your iPhone come here through iCloud and are kept for up to 90 days. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
+                Text("Boaz keeps the text of pages you read on this Mac, so you can find them by meaning and ask about them. A page you stay on for 4 seconds also keeps a summary of each state it shows, like a price that changes; its address, title and a short summary sync to your other devices through iCloud, end-to-end encrypted, and are deleted everywhere 90 days after you last saw it. The page's text stays on this Mac, and Incognito windows are never remembered. Ask finds pages from every space and device, and says which each comes from. Pages already remembered stay until you forget them or they expire, even after you turn this off.")
                     .foregroundStyle(.secondary)
             }
             .task {
@@ -96,7 +97,7 @@ struct PageMemorySettingsSection: View {
 
     private func reload() async {
         count = await PageMemoryCapture.shared.count()
-        iPhoneCount = await PageMemoryCapture.shared.iPhoneCount()
+        otherDevicesCount = await PageMemoryCapture.shared.otherDevicesCount()
     }
 
     /// The host typed, as "bank.com" from "https://www.bank.com/login" too.

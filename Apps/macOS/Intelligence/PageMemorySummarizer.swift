@@ -26,6 +26,8 @@ final class PageMemorySummarizer {
         let title: String
         let host: String
         let excerpt: String
+        /// The page's whole visible text, for its addresses (`PageSummaryModel.withAddresses`).
+        let visible: String?
         let previous: String?
         let fingerprint: PageMemoryStateFingerprint
         let capturedAt: Date
@@ -57,10 +59,10 @@ final class PageMemorySummarizer {
     /// Queues a new state of a page for its summary; written as a new `PageMemoryState` unless a forget started
     /// since `forgetCount` was read.
     func queueState(profileID: String, spaceID: String?, url: URL, title: String, host: String, excerpt: String,
-                    previous: String?, fingerprint: PageMemoryStateFingerprint, capturedAt: Date, forgetCount: Int) {
+                    visible: String?, previous: String?, fingerprint: PageMemoryStateFingerprint, capturedAt: Date, forgetCount: Int) {
         guard !UITestMode.isActive else { return }
         states.append(StateItem(profileID: profileID, spaceID: spaceID, url: url, title: title, host: host,
-                                excerpt: excerpt, previous: previous, fingerprint: fingerprint,
+                                excerpt: excerpt, visible: visible, previous: previous, fingerprint: fingerprint,
                                 capturedAt: capturedAt, forgetCount: forgetCount))
         startWorker()
     }
@@ -82,7 +84,8 @@ final class PageMemorySummarizer {
                 let item = states.removeFirst()
                 guard let retrieval else { return }
                 let summary = await PageSummaryModel.stateSummary(title: item.title, excerpt: item.excerpt,
-                                                                  previous: item.previous)
+                                                                  previous: item.previous,
+                                                                  addressesFrom: item.visible)
                 let added = try? await retrieval.rememberState(
                     profileID: item.profileID, spaceID: item.spaceID, url: item.url, title: item.title,
                     host: item.host, summary: summary, fingerprint: item.fingerprint, capturedAt: item.capturedAt,

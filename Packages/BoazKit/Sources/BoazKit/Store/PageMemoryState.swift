@@ -242,8 +242,9 @@ extension BoazStore {
         return true
     }
 
-    /// LIKE prefilter: states whose title, url or summary contain any term, most recently seen first.
-    public func pageStateCandidates(profileID: String, terms: [String], limit: Int) async throws -> [PageMemoryState] {
+    /// LIKE prefilter: states whose title, url or summary contain any term, most recently seen first. `profileID`
+    /// nil reads every profile but Incognito.
+    public func pageStateCandidates(profileID: String?, terms: [String], limit: Int) async throws -> [PageMemoryState] {
         guard !terms.isEmpty else { return [] }
         return try await writer.read { db in
             var condition: any SQLSpecificExpressible = Column("id") == nil // always false, ORed below
@@ -253,29 +254,31 @@ extension BoazStore {
                     || Column("url").like(pattern, escape: "\\")
                     || Column("summary").like(pattern, escape: "\\")
             }
-            return try PageMemoryState.filter(Column("profileID") == profileID).filter(condition)
+            return try PageMemoryState.filter(Self.pageMemoryProfile(profileID)).filter(condition)
                 .order(Column("lastSeenAt").desc).limit(limit).fetchAll(db)
         }
     }
 
-    /// The vectors of the `limit` states seen most recently: older ones are found by their words only.
-    public func pageStateVectors(profileID: String, language: String,
+    /// The vectors of the `limit` states seen most recently: older ones are found by their words only. `profileID`
+    /// nil reads every profile but Incognito.
+    public func pageStateVectors(profileID: String?, language: String,
                                  limit: Int = PageMemoryStatePolicy.maxVectorsSearched) async throws
         -> [(id: String, vector: Data)] {
         try await writer.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT id, vector FROM pageMemoryState WHERE profileID = ? AND language = ? AND vector IS NOT NULL
-                ORDER BY lastSeenAt DESC LIMIT ?
-                """, arguments: [profileID, language, limit])
+            try Row.fetchAll(db, PageMemoryState.select(Column("id"), Column("vector"))
+                .filter(Self.pageMemoryProfile(profileID))
+                .filter(Column("language") == language && Column("vector") != nil)
+                .order(Column("lastSeenAt").desc).limit(limit))
                 .map { (id: $0["id"], vector: $0["vector"]) }
         }
     }
 
-    /// States by id, limited to one profile: an id from another profile returns nothing.
-    public func pageStates(ids: [String], profileID: String) async throws -> [PageMemoryState] {
+    /// States by id, limited to one profile (every profile but Incognito when nil): an id from another profile
+    /// returns nothing.
+    public func pageStates(ids: [String], profileID: String?) async throws -> [PageMemoryState] {
         guard !ids.isEmpty else { return [] }
         return try await writer.read { db in
-            try PageMemoryState.filter(keys: ids).filter(Column("profileID") == profileID).fetchAll(db)
+            try PageMemoryState.filter(keys: ids).filter(Self.pageMemoryProfile(profileID)).fetchAll(db)
         }
     }
 

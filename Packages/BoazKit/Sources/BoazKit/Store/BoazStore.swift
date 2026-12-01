@@ -357,15 +357,7 @@ public final class BoazStore: Sendable {
                 t.add(column: "syncedSummaryID", .text).indexed()
                 t.add(column: "sourceDeviceID", .text)
             }
-            // A deleted summary's copy goes with it, and so does the summary text kept as its merge base (a delete
-            // only needs the record ID).
-            try db.execute(sql: """
-                CREATE TRIGGER pageSummary_unproject AFTER DELETE ON pageSummary
-                BEGIN
-                    DELETE FROM pageMemory WHERE syncedSummaryID = OLD.id;
-                    UPDATE syncRecordMeta SET base = NULL WHERE recordType = 'PageSummary' AND recordID = OLD.id;
-                END;
-                """)
+            try createPageSummaryUnprojectTrigger(in: db)
             try createSyncTriggers(for: .pageSummary, in: db)
         }
         // States of pages the user stayed on (`PageMemoryState`): a summary per change, appended, never overwritten.
@@ -389,11 +381,57 @@ public final class BoazStore: Sendable {
                 t.uniqueKey(["profileID", "url", "capturedAt"])
             }
         }
+        // PLAN-23: `pageSummary` becomes the one summary database every device writes, an entry per page, capture
+        // day and content (`PageSummary.identifier`), so (profileID, url) is no longer unique. Rebuilt as SQLite
+        // documents: every row is copied into a table with no triggers yet, so nothing is queued for upload, then
+        // the index and triggers come back. Also this install's device id (`localDevice`), local only: never synced.
+        migrator.registerMigration("v15-page-summary-entries") { db in
+            try db.create(table: "pageSummaryEntries") { t in
+                t.primaryKey("id", .text)
+                t.column("profileID", .text).notNull()
+                t.column("deviceID", .text).notNull()
+                t.column("url", .text).notNull()
+                t.column("title", .text).notNull()
+                t.column("summary", .text).notNull()
+                t.column("visitedAt", .datetime).notNull()
+                t.column("modifiedAt", .datetime).notNull()
+                t.column("deletedAt", .datetime)
+            }
+            try db.execute(sql: """
+                INSERT INTO pageSummaryEntries (id, profileID, deviceID, url, title, summary, visitedAt, modifiedAt,
+                    deletedAt)
+                SELECT id, profileID, deviceID, url, title, summary, visitedAt, modifiedAt, deletedAt FROM pageSummary;
+                DROP TABLE pageSummary;
+                ALTER TABLE pageSummaryEntries RENAME TO pageSummary;
+                CREATE INDEX pageSummary_on_visitedAt ON pageSummary(visitedAt);
+                CREATE INDEX pageSummary_on_profileID_url ON pageSummary(profileID, url);
+                """)
+            try createPageSummaryUnprojectTrigger(in: db)
+            try createSyncTriggers(for: .pageSummary, in: db, queueingExistingRows: false)
+            try db.create(table: "localDevice") { t in
+                t.primaryKey("id", .integer)
+                t.column("deviceID", .text).notNull()
+            }
+        }
         return migrator
     }
 
-    /// Queues every local change to `type`'s table for upload (see `v3-sync`), and its existing rows.
-    private static func createSyncTriggers(for type: SyncRecordType, in db: Database) throws {
+    /// A deleted summary's copy goes with it, and so does the summary text kept as its merge base (a delete only
+    /// needs the record ID).
+    private static func createPageSummaryUnprojectTrigger(in db: Database) throws {
+        try db.execute(sql: """
+            CREATE TRIGGER pageSummary_unproject AFTER DELETE ON pageSummary
+            BEGIN
+                DELETE FROM pageMemory WHERE syncedSummaryID = OLD.id;
+                UPDATE syncRecordMeta SET base = NULL WHERE recordType = 'PageSummary' AND recordID = OLD.id;
+            END;
+            """)
+    }
+
+    /// Queues every local change to `type`'s table for upload (see `v3-sync`), and its existing rows unless
+    /// `queueingExistingRows` is false (a table rebuilt in place).
+    private static func createSyncTriggers(for type: SyncRecordType, in db: Database,
+                                           queueingExistingRows: Bool = true) throws {
         let table = type.tableName, name = type.rawValue
         let enqueue = "INSERT OR REPLACE INTO syncPending(recordType, recordID, isDeletion)"
         try db.execute(sql: """
@@ -409,7 +447,10 @@ public final class BoazStore: Sendable {
             CREATE TRIGGER sync_\(table)_delete AFTER DELETE ON \(table)
             WHEN NOT EXISTS (SELECT 1 FROM syncSuppress)
             BEGIN \(enqueue) VALUES ('\(name)', OLD.id, 1); END;
-            INSERT INTO syncPending(recordType, recordID, isDeletion) SELECT '\(name)', id, 0 FROM \(table);
+            """)
+        guard queueingExistingRows else { return }
+        try db.execute(sql: """
+            INSERT INTO syncPending(recordType, recordID, isDeletion) SELECT '\(name)', id, 0 FROM \(table)
             """)
     }
 }

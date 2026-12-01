@@ -117,8 +117,13 @@ enum AIFeatures {
             }
         }
         #endif
-        // Internal model failures arrive as bare NSErrors in the framework's domain, with no public case.
-        if (error as NSError).domain.hasPrefix("FoundationModels") { return failed }
-        return error.localizedDescription
+        // Missing model assets (the model catalog has none yet) arrive as asset-framework NSErrors.
+        let assets = "com.apple.UnifiedAssetFramework", ns = error as NSError
+        if ns.domain == assets || (ns.userInfo[NSUnderlyingErrorKey] as? NSError)?.domain == assets
+            || ns.localizedDescription.contains(assets) {
+            return "Apple Intelligence is still getting ready. Try again in a few minutes."
+        }
+        // Other internal failures are bare NSErrors with no public case; their text is never shown.
+        return failed
     }
 }

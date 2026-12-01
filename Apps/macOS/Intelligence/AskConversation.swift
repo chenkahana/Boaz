@@ -36,6 +36,12 @@ final class AskConversation {
         let id: String
         let title: String
         let opened: Bool
+        /// Its device and space ("this Mac · Work", "your iPhone").
+        var place: String?
+    }
+
+    private func chip(_ id: String, _ title: String, opened: Bool) -> Chip {
+        Chip(id: id, title: title, opened: opened, place: context.place(of: id))
     }
 
     enum Surface { case commandBar, panel }
@@ -101,6 +107,12 @@ final class AskConversation {
         await context.rows(for: query)
     }
 
+    /// A row's device and space, for its caption.
+    func place(of row: AskRow) -> String { context.place(of: row) }
+
+    /// A row picked while asking opens where the model's `openTab` would open it: in its own profile.
+    func open(_ row: AskRow) { context.open(row) }
+
     func ask(_ question: String, from surface: Surface) async -> Outcome {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !isAnswering else { return .nothing }
@@ -119,7 +131,7 @@ final class AskConversation {
         if AskTabListing.isListing(question) {
             let listing = context.tabListing()
             turns[index].answer = listing.answer
-            turns[index].chips = listing.chips.map { Chip(id: $0.id, title: $0.title, opened: false) }
+            turns[index].chips = listing.chips.map { chip($0.id, $0.title, opened: false) }
             return .answered(listing.answer)
         }
         // "Which tabs did I close", "my history": the profile's history, not the model, same as the open-tab listing.
@@ -127,7 +139,7 @@ final class AskConversation {
             let listing = await context.historyListing(period: period)
             if let outcome = cancelledOutcome(at: index) { return outcome }
             turns[index].answer = listing.answer
-            turns[index].chips = listing.chips.map { Chip(id: $0.id, title: $0.title, opened: false) }
+            turns[index].chips = listing.chips.map { chip($0.id, $0.title, opened: false) }
             return .answered(listing.answer)
         }
         var found = await context.candidates(for: question, limit: 8, includeActive: true)
@@ -140,7 +152,7 @@ final class AskConversation {
         if !Task.isCancelled, AskClearMatch.isIdentification(question),
            let clear = context.clearMatch(for: question, in: found) {
             turns[index].answer = clear.answer
-            turns[index].chips = [Chip(id: clear.id, title: clear.title, opened: false)]
+            turns[index].chips = [chip(clear.id, clear.title, opened: false)]
             return .answered(clear.answer)
         }
         // "The tab with the flight to Paris": a title holding every word of it opens, no model.
@@ -148,7 +160,7 @@ final class AskConversation {
            let clear = context.clearMatch(for: question, in: found, allWords: true),
            let title = context.openMatch(id: clear.id) {
             turns[index].opened = title
-            turns[index].chips = [Chip(id: clear.id, title: title, opened: true)]
+            turns[index].chips = [chip(clear.id, title, opened: true)]
             return .opened(title: title)
         }
         do {
@@ -189,7 +201,7 @@ final class AskConversation {
         // The model said nothing matched while one title matches every word of the question.
         if AskClearMatch.denies(raw), let clear = context.clearMatch(for: question, in: found, allWords: true) {
             turns[index].answer = clear.answer
-            turns[index].chips = [Chip(id: clear.id, title: clear.title, opened: false)]
+            turns[index].chips = [chip(clear.id, clear.title, opened: false)]
                 + turns[index].chips.filter { $0.id != clear.id }.prefix(3)
         }
         let answer = turns[index].answer
@@ -346,7 +358,7 @@ final class AskConversation {
         let found = AskCandidates(tabs: Array(found.tabs.prefix(limit)), memory: Array(found.memory.prefix(limit)),
                                   history: Array(found.history.prefix(limit)), states: Array(found.states.prefix(limit)),
                                   snippets: found.snippets)
-        let others = context.profileTabs().filter { tab in !found.tabs.contains { $0.id == tab.id } }
+        let others = context.openTabs().filter { tab in !found.tabs.contains { $0.id == tab.id } }
         let listed = found.tabs + others.prefix(max(0, limit - found.tabs.count))
         let tabs = await AskToolContext.fitting(listed.count, tokens: tokens) {
             context.tabsOutput(Array(listed.prefix($0)), snippets: found.snippets)
@@ -374,14 +386,14 @@ final class AskConversation {
     private func chips(for answer: String) -> [Chip] {
         var chips: [Chip] = []
         if let opened = context.opened {
-            chips.append(Chip(id: context.ledger.issue(opened.target), title: opened.title, opened: true))
+            chips.append(chip(context.ledger.issue(opened.target), opened.title, opened: true))
         }
         var ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
         // Only the pages the answer cites; with none cited, the best match it most likely drew on, not every candidate.
         if context.opened == nil, ids.isEmpty { ids = Array(matchIDs.prefix(1)) }
         for id in ids {
             guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
-            chips.append(Chip(id: id, title: context.isReadOnIPhone(id) ? "\(title) · on your iPhone" : title, opened: false))
+            chips.append(chip(id, title, opened: false))
         }
         return Array(chips.prefix(4))
     }

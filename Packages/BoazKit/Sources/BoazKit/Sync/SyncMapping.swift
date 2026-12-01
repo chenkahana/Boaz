@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 
 /// The synced tables. History, page memory and incognito tabs never reach CloudKit; the one piece of reading that
-/// does is `PageSummary` (an iPhone page's summary, for Ask on the Mac). A build that predates a type skips its records.
+/// does is `PageSummary` (a page's summary, for Ask on every device). A build that predates a type skips its records.
 public enum SyncRecordType: String, CaseIterable, Sendable {
     case profile = "Profile"
     case space = "Space"

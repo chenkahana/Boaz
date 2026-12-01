@@ -4,8 +4,9 @@ import Foundation
 /// Keeps the text of pages the user reads, while Page Memory is on (Settings › General › Page Memory; on by
 /// default). Event-driven, as `PinnedTabNamer` is: one capture per document, after the page has been in view for a
 /// while, one at a time, never for Incognito pages. Embedding and storage run on `PageMemoryRetrieval`'s actor, off
-/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary. Pages read
-/// on the iPhone arrive as synced summaries (`PageSummary`) and are copied in while memory is on (`ingest`).
+/// the main thread. A page whose content changed also queues `PageMemorySummarizer` for a fresh summary. This Mac's
+/// page states sync as its entries (`PageSummary`); pages read on other devices arrive as theirs and are copied in
+/// while memory is on (`ingest`).
 final class PageMemoryCapture {
     static let shared = PageMemoryCapture()
     /// Posted after pages are remembered or forgotten, so Settings' count follows while it stays open.
@@ -36,25 +37,34 @@ final class PageMemoryCapture {
         UserDefaults.standard.stringArray(forKey: PageMemoryPolicy.excludedHostsKey) ?? []
     }
 
-    /// When the user last forgot iPhone pages here (Forget All, or Pages Read on iPhone): a summary of a visit before
-    /// it that reaches this Mac later (an upload that was still on its way) is deleted, not copied in.
+    /// When the user last forgot other devices' pages here (Forget All, or Pages Read on Other Devices): a summary of
+    /// a visit before it that reaches this Mac later (an upload that was still on its way) is deleted, not copied in.
     private static let summariesForgottenBeforeKey = "pageSummaryForgottenBefore"
 
     private var summaryWatch: Task<Void, Never>?
 
-    /// Opens the memory over the library's store and drops what retention no longer keeps.
+    /// Opens the memory over the library's store and drops what retention no longer keeps, then again every hour,
+    /// so synced summaries leave iCloud 90 days on even while Boaz stays open.
     func start(_ model: MacModel) {
         guard retrieval == nil, let store = model.store else { return }
         self.store = store
-        let retrieval = PageMemoryRetrieval(store: store)
+        let retrieval = PageMemoryRetrieval(store: store, deviceID: model.deviceID)
         self.retrieval = retrieval
         guard !UITestMode.isActive else { return }
         PageMemorySummarizer.shared.start(store, retrieval: retrieval)
         purge()
         watchSyncedSummaries(store)
+        purgeTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3600))
+                self?.purge()
+            }
+        }
     }
 
-    /// Copies in iPhone summaries 2 s after the synced ones last changed.
+    private var purgeTimer: Task<Void, Never>?
+
+    /// Copies in other devices' summaries 2 s after the synced ones last changed.
     private func watchSyncedSummaries(_ store: BoazStore) {
         summaryWatch = Task { [weak self] in
             var debounce: Task<Void, Never>?
@@ -71,7 +81,7 @@ final class PageMemoryCapture {
         }
     }
 
-    /// Copies the iPhone summaries that this Mac keeps into page memory, while memory is on; the rest wait in the
+    /// Copies the other devices' summaries that this Mac keeps into page memory, while memory is on; the rest wait in the
     /// table until it's turned back on (or expire). Those it won't keep are deleted everywhere.
     func ingest() async {
         guard isEnabled, let retrieval else { return }
@@ -91,24 +101,26 @@ final class PageMemoryCapture {
         }
     }
 
-    /// Pages remembered for the current space's profile, for the command bar; none while memory is off.
-    func search(_ query: String, in space: Space?, limit: Int = 5) async -> [PageMemoryHit] {
+    /// Pages remembered for the current space's profile, for the command bar, or for every profile but Incognito
+    /// (`everyProfile`, for Ask), this space's first among equals; none while memory is off.
+    func search(_ query: String, in space: Space?, limit: Int = 5, everyProfile: Bool = false) async -> [PageMemoryHit] {
         guard isEnabled, let retrieval, let space, query.count >= 3 else { return [] }
-        return (try? await retrieval.search(query, profileID: space.profileID, preferSpaceID: space.id, limit: limit)) ?? []
+        return (try? await retrieval.search(query, profileID: everyProfile ? nil : space.profileID,
+                                            preferSpaceID: space.id, limit: limit)) ?? []
     }
 
-    /// The remembered passage of the page at `url` for `query` (`PageMemoryRetrieval.passage`); nil while memory
-    /// is off.
-    func passage(of url: URL, in space: Space?, query: String) async -> String? {
-        guard isEnabled, let retrieval, let space else { return nil }
-        return try? await retrieval.passage(of: url, profileID: space.profileID, query: query)
-    }
-
-    /// States of pages the user stayed on (`PageMemoryState`) for the current space's profile, for Ask; none while
+    /// The remembered passage of `profileID`'s page at `url` for `query` (`PageMemoryRetrieval.passage`); nil while
     /// memory is off.
-    func searchStates(_ query: String, in space: Space?, limit: Int = 5) async -> [PageStateHit] {
-        guard isEnabled, let retrieval, let space, query.count >= 3 else { return [] }
-        return (try? await retrieval.searchStates(query, profileID: space.profileID, limit: limit)) ?? []
+    func passage(of url: URL, profileID: String, query: String) async -> String? {
+        guard isEnabled, let retrieval else { return nil }
+        return try? await retrieval.passage(of: url, profileID: profileID, query: query)
+    }
+
+    /// States of pages the user stayed on (`PageMemoryState`) in every profile but Incognito, for Ask; none while
+    /// memory is off.
+    func searchStates(_ query: String, limit: Int = 5) async -> [PageStateHit] {
+        guard isEnabled, let retrieval, query.count >= 3 else { return [] }
+        return (try? await retrieval.searchStates(query, profileID: nil, limit: limit)) ?? []
     }
 
     func count() async -> Int {
@@ -116,14 +128,15 @@ final class PageMemoryCapture {
         return (try? await store.pageMemoryCount()) ?? 0
     }
 
-    /// Summaries of pages read on the iPhone that reached this Mac.
-    func iPhoneCount() async -> Int {
-        guard let store else { return 0 }
-        return (try? await store.pageSummaryCount(deviceID: nil)) ?? 0
+    /// Summaries of pages read on other devices that reached this Mac.
+    func otherDevicesCount() async -> Int {
+        guard let store, let deviceID = retrieval?.deviceID else { return 0 }
+        let all = (try? await store.pageSummaryCount(deviceID: nil)) ?? 0
+        return max(0, all - ((try? await store.pageSummaryCount(deviceID: deviceID)) ?? 0))
     }
 
-    /// Forgets every page read on the iPhone: here, in iCloud and on the iPhone.
-    func forgetIPhonePages() async {
+    /// Forgets every page read on another device: here, in iCloud and on every device.
+    func forgetOtherDevicesPages() async {
         guard let retrieval else { return }
         UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)
         try? await retrieval.forgetSyncedSummaries()
@@ -146,18 +159,19 @@ final class PageMemoryCapture {
         }
     }
 
-    /// A host just added to Never Remember: its pages already copied from the iPhone are forgotten everywhere, and
+    /// A host just added to Never Remember: its pages already synced are forgotten everywhere, and
     /// the states kept of its pages here.
     func forgetPages(onHost host: String) {
         guard let retrieval else { return }
         Task {
-            try? await retrieval.forgetSyncedSummaries(onHost: host)
+            // States first: a capture landing in between can't make an entry from a state that's gone.
             try? await retrieval.forgetStates(onHost: host)
+            try? await retrieval.forgetSyncedSummaries(onHost: host)
             Self.postChange()
         }
     }
 
-    /// Forgets every page, those read on the iPhone too (everywhere).
+    /// Forgets every page, those read on other devices too, on every device.
     func forgetAll() async {
         guard let retrieval else { return }
         UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)

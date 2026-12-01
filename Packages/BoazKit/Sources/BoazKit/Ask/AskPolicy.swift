@@ -44,7 +44,11 @@ public struct AskToolRegistry: Sendable, Equatable {
 /// What `openTab` may open: only something this conversation listed. Never a bare URL.
 public enum AskTarget: Hashable, Sendable {
     case tab(id: String)
+    /// A page that opens in the conversation's own profile.
     case page(url: URL, title: String)
+    /// A page of `profileID`, which opens in that profile's own session (must-have #3): the same address in two
+    /// profiles is two pages.
+    case pageInProfile(url: URL, title: String, profileID: String)
 }
 
 /// Issues short ids ("T1", "P1") for listed tabs/pages and resolves only those. One open per turn.
@@ -69,7 +73,7 @@ public struct AskLedger: Sendable {
         case .tab:
             id = "T\(nextTabIndex)"
             nextTabIndex += 1
-        case .page:
+        case .page, .pageInProfile:
             id = "P\(nextPageIndex)"
             nextPageIndex += 1
         }
@@ -119,6 +123,59 @@ public enum UntrustedContent {
 
 // MARK: - Tool-output formatting
 
+/// Where a tab or page Ask lists is: the device it's open or was read on, and its space. Every result says it, so a
+/// Work page found from a Personal space reads as Work's.
+public struct AskOrigin: Sendable, Hashable {
+    /// "this Mac", "your iPhone", or another Mac's name.
+    public let device: String
+    /// The space's name. For a page with no space (another device's, or history), its profile's: the name of the
+    /// profile's only space, else the profile's name. Nil for the iPhone, which has no spaces.
+    public let space: String?
+
+    public init(device: String, space: String?) {
+        self.device = device
+        self.space = space
+    }
+
+    public static let thisMac = "this Mac"
+    public static let iPhone = "your iPhone"
+    static let anotherMac = "your other Mac"
+    static let anotherDevice = "another device"
+
+    /// "this Mac · Work", "your iPhone", "Studio · Personal".
+    public var label: String { [device, space].compactMap { $0 }.joined(separator: " · ") }
+
+    /// "in Work on this Mac", "on your iPhone": where a sentence places it, names isolated (`AskAnswerText`).
+    public var phrase: String {
+        let device = AskAnswerText.isolated(device)
+        return space.map { "in \(AskAnswerText.isolated($0)) on \(device)" } ?? "on \(device)"
+    }
+
+    /// The origin of something on `deviceID` (nil or `localDeviceID`: this device, `localName`) in `spaceID`'s space
+    /// of `profileID`, named from `sidebar`'s devices, spaces and profiles.
+    public static func of(deviceID: String?, spaceID: String?, profileID: String, in sidebar: Sidebar,
+                          localDeviceID: String, localName: String = thisMac) -> AskOrigin {
+        let device: String
+        if deviceID == nil || deviceID == localDeviceID {
+            device = localName
+        } else if let record = sidebar.devices.first(where: { $0.id == deviceID }) {
+            guard record.platform == .macOS else { return AskOrigin(device: iPhone, space: nil) }
+            device = record.name.isEmpty ? anotherMac : record.name
+        } else {
+            device = anotherDevice
+        }
+        let space = spaceID.flatMap { id in sidebar.spaces.first { $0.id == id }?.title }
+        return AskOrigin(device: device, space: space ?? profileName(profileID, in: sidebar))
+    }
+
+    /// A profile as a label names it: its only space's name, else its own name. Nil for a profile `sidebar` lacks.
+    public static func profileName(_ profileID: String, in sidebar: Sidebar) -> String? {
+        let spaces = sidebar.spaces.filter { $0.profileID == profileID }
+        if spaces.count == 1 { return spaces[0].title }
+        return sidebar.profiles.first { $0.id == profileID }?.name
+    }
+}
+
 public struct AskTabSummary: Sendable {
     public let tabID: String
     public let title: String
@@ -131,9 +188,12 @@ public struct AskTabSummary: Sendable {
     public let isCurrentSpace: Bool
     /// How many tabs the tab's space has open, listed or not; nil when unknown.
     public let spaceTabCount: Int?
+    /// Its device and space; with one, the listing says both (`AskToolOutput.tabs`).
+    public let origin: AskOrigin?
 
     public init(tabID: String, title: String, host: String, spaceName: String, lastActiveAt: Date?,
-                snippet: String? = nil, isCurrentSpace: Bool = false, spaceTabCount: Int? = nil) {
+                snippet: String? = nil, isCurrentSpace: Bool = false, spaceTabCount: Int? = nil,
+                origin: AskOrigin? = nil) {
         self.tabID = tabID
         self.title = title
         self.host = host
@@ -142,6 +202,7 @@ public struct AskTabSummary: Sendable {
         self.snippet = snippet
         self.isCurrentSpace = isCurrentSpace
         self.spaceTabCount = spaceTabCount
+        self.origin = origin
     }
 }
 
@@ -166,9 +227,13 @@ public struct AskMemoryItem: Sendable, Equatable {
     public let date: Date
     /// For `.pageState`: when the state was last seen still true; `date` is when it was first seen.
     public let until: Date?
+    /// Its device and space, listed with it when known.
+    public let origin: AskOrigin?
+    /// The profile it belongs to; with one, its id names `.pageInProfile`, else `.page`.
+    public let profileID: String?
 
     public init(source: AskMemoryItemSource, title: String, host: String, url: URL, snippet: String?, date: Date,
-                until: Date? = nil) {
+                until: Date? = nil, origin: AskOrigin? = nil, profileID: String? = nil) {
         self.source = source
         self.title = title
         self.host = host
@@ -176,6 +241,13 @@ public struct AskMemoryItem: Sendable, Equatable {
         self.snippet = snippet
         self.date = date
         self.until = until
+        self.origin = origin
+        self.profileID = profileID
+    }
+
+    /// What `openTab` opens for it.
+    public var target: AskTarget {
+        profileID.map { .pageInProfile(url: url, title: title, profileID: $0) } ?? .page(url: url, title: title)
     }
 }
 
@@ -184,15 +256,18 @@ public struct AskMemoryItem: Sendable, Equatable {
 /// inject already stripped.
 public enum AskToolOutput {
     /// One group per space, under a line naming it and counting its tabs: the current space's first, then the
-    /// others in the order they come. So "the tabs in this space" is never counted from another space's.
+    /// others in the order they come. So "the tabs in this space" is never counted from another space's. A tab with
+    /// an `origin` is grouped by it ("In Work on this Mac", "On your iPhone"), and its line says it.
     public static func tabs(_ tabs: [AskTabSummary], ledger: inout AskLedger, now: Date) -> String {
         guard !tabs.isEmpty else { return "No open tabs." }
-        var groups: [(current: Bool, name: String, tabs: [AskTabSummary])] = []
+        var groups: [(current: Bool, name: String, origin: AskOrigin?, tabs: [AskTabSummary])] = []
         for tab in tabs {
-            if let index = groups.firstIndex(where: { $0.current == tab.isCurrentSpace && $0.name == tab.spaceName }) {
+            if let index = groups.firstIndex(where: {
+                $0.current == tab.isCurrentSpace && $0.name == tab.spaceName && $0.origin == tab.origin
+            }) {
                 groups[index].tabs.append(tab)
             } else {
-                groups.append((tab.isCurrentSpace, tab.spaceName, [tab]))
+                groups.append((tab.isCurrentSpace, tab.spaceName, tab.origin, [tab]))
             }
         }
         groups = groups.filter(\.current) + groups.filter { !$0.current }
@@ -202,23 +277,27 @@ public enum AskToolOutput {
             let total = max(listed, group.tabs.compactMap(\.spaceTabCount).max() ?? listed)
             let count = total > listed ? "\(listed) of \(total) open" : "\(listed) open"
             let name = field(group.name)
-            lines.append(group.current ? "In this space (\(name)), \(count):" : "In \(name), \(count):")
+            let place = group.origin.map { origin in
+                origin.space.map { "In \(field($0)) on \(field(origin.device))" } ?? "On \(field(origin.device))"
+            } ?? "In \(name)"
+            lines.append(group.current ? "In this space (\(name)), \(count):" : "\(place), \(count):")
+            let column = group.origin.map { field($0.label) } ?? name
             for tab in group.tabs {
                 let id = ledger.issue(.tab(id: tab.tabID))
                 let snippet = tab.snippet.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
-                lines.append("\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(name)\t\(ageLabel(tab.lastActiveAt, now: now))\(snippet)")
+                lines.append("\(id)\t\(field(tab.title))\t\(field(tab.host))\t\(column)\t\(ageLabel(tab.lastActiveAt, now: now))\(snippet)")
             }
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
 
     /// A page state's line says when it was seen ("Seen 14:05 — …"), so "the cheapest price I saw this morning" can
-    /// be answered from the states of one page.
+    /// be answered from the states of one page. An item with an `origin` says its device and space after its host.
     public static func memory(_ items: [AskMemoryItem], ledger: inout AskLedger, now: Date,
                               calendar: Calendar = .current) -> String {
         guard !items.isEmpty else { return "No matching pages." }
         let lines = items.map { item -> String in
-            let id = ledger.issue(.page(url: item.url, title: item.title))
+            let id = ledger.issue(item.target)
             let kind = switch item.source {
             case .history: "history"
             case .pageMemory: "page"
@@ -231,7 +310,8 @@ public enum AskToolOutput {
                 text = text.map { "\(seen) — \($0)" } ?? seen
             }
             let snippet = text.map { "\t\(field($0, limit: maxSnippetLength))" } ?? ""
-            return "\(id)\t\(kind)\t\(field(item.title))\t\(field(item.host))\t\(ageLabel(item.until ?? item.date, now: now))\(snippet)"
+            let origin = item.origin.map { "\t\(field($0.label))" } ?? ""
+            return "\(id)\t\(kind)\t\(field(item.title))\t\(field(item.host))\(origin)\t\(ageLabel(item.until ?? item.date, now: now))\(snippet)"
         }
         return UntrustedContent.delimited(lines.joined(separator: "\n"))
     }
