@@ -998,6 +998,17 @@
           "after": "eab73e5d802006e03838781089791b79989165c47e1d2e02c5b9090129150b63"
         }
       ]
+    },
+    {
+      "file": "patches/native-sad-tab-no-browser-view.patch",
+      "sha256": "7830e1aad3282f2795acafb133d9a74aa14c81f8ca855ac7ae451a88360d22bb",
+      "files": [
+        {
+          "path": "chrome/browser/ui/sad_tab_controller.cc",
+          "before": "524dedcba6b875dab9828f3d2a720e28925bb22b2a3f8e5d38318e613d707a12",
+          "after": "8a197d608645c4f7879ad2d90cb843972721dc6e23bc0b24aaf66f0512fa7026"
+        }
+      ]
     }
   ]
 }
