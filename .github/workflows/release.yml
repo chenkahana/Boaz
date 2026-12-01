@@ -186,10 +186,12 @@ jobs:
 
       - name: Verify the DMG
         run: |
+          # The checks run on a copy taken straight off the DMG: on the runner a mounted image can vanish mid-step.
           mount=$(mktemp -d)
+          app="$(mktemp -d)/Boaz.app"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$PACKAGE/Boaz.dmg" > /dev/null
-          trap 'hdiutil detach -quiet "$mount" || hdiutil detach -force -quiet "$mount"' EXIT
-          app="$mount/Boaz.app"
+          ditto "$mount/Boaz.app" "$app"
+          hdiutil detach -quiet "$mount" || hdiutil detach -force -quiet "$mount" || true
           gatekeeper=$(spctl -a -t exec -vv "$app" 2>&1)
           [[ "$gatekeeper" == *'Notarized Developer ID'* ]] \
             || { echo "::error::Gatekeeper does not accept Boaz.app as notarized Developer ID: $gatekeeper"; exit 1; }
