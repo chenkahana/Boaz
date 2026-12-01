@@ -432,6 +432,25 @@ final class AskToolContext {
             + found.history.map { issue(target(of: $0), from: origin(of: $0)) }
     }
 
+    /// Every id this conversation issued for the page `id` names: its tab, and its page, state and history rows, at
+    /// the same address in the same profile.
+    func ids(ofSamePageAs id: String) -> Set<String> {
+        let tabs = Dictionary(openTabs().map { ($0.id, $0) }) { first, _ in first }
+        func address(_ target: AskTarget) -> (url: URL, profileID: String?)? {
+            switch target {
+            case .tab(let tabID):
+                guard let tab = tabs[tabID], let url = tab.url else { return nil }
+                return (url, tab.profileID)
+            case .page(let url, _): return (url, space?.profileID)
+            case .pageInProfile(let url, _, let profileID): return (url, profileID)
+            }
+        }
+        guard let page = ledger.resolve(id).flatMap(address) else { return [id] }
+        return ledger.ids { target in
+            address(target).map { $0.url.isSamePage(as: page.url) && $0.profileID == page.profileID } ?? false
+        }.union([id])
+    }
+
     /// The id of the tab the person is looking at, when `listing` (a `tabsOutput` of `tabs`) kept it.
     func activeTabID(in listing: String, of tabs: [SidebarItem]) -> String? {
         guard let tabID = browser?.activeTabID, tabs.contains(where: { $0.id == tabID }) else { return nil }

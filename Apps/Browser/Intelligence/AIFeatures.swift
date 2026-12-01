@@ -81,6 +81,8 @@ enum AIFeatures {
     // MARK: Errors
 
     static let pageTooLongMessage = "This page is too long for Apple Intelligence to read."
+    /// A failure with no cause the person can act on.
+    static let couldNotFinish = "Apple Intelligence couldn't finish. Try again."
 
     /// Whether the request ran out of room in the model's context window.
     static func isContextOverflow(_ error: any Error) -> Bool {
@@ -98,7 +100,7 @@ enum AIFeatures {
         let declined = "Apple Intelligence can't help with this content."
         let language = "Apple Intelligence doesn't support this language yet."
         let busy = "Apple Intelligence is busy. Try again in a moment."
-        let failed = "Apple Intelligence couldn't finish. Try again."
+        let failed = couldNotFinish
         if #available(iOS 27.0, macOS 27.0, *), let error = error as? LanguageModelError {
             switch error {
             case .guardrailViolation, .refusal: return declined

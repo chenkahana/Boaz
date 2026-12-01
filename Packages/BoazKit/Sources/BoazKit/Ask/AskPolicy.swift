@@ -89,6 +89,11 @@ public struct AskLedger: Sendable {
         return targetsByID[key]
     }
 
+    /// The ids issued so far for the targets `matches` accepts.
+    public func ids(where matches: (AskTarget) -> Bool) -> Set<String> {
+        Set(idsByTarget.filter { matches($0.key) }.values)
+    }
+
     /// Call at the start of each turn to reset the one-open-per-turn claim. Issued ids are kept.
     public mutating func beginTurn() {
         openClaimedThisTurn = false
@@ -446,6 +451,16 @@ public enum AskCarryOver {
     public static func referent(in turns: [Turn]) -> Named? {
         turns.last { !$0.named.isEmpty }?.named.first
     }
+
+    /// What a back-reference in `question` stands for: "it" is `referent`, "them" every tab and page that turn named.
+    public static func referents(of question: String, in turns: [Turn]) -> [Named] {
+        guard let named = turns.last(where: { !$0.named.isEmpty })?.named else { return [] }
+        let words = AskClearMatch.words(question)
+        if words.contains(where: pluralBackReferences.contains) { return named }
+        return words.contains(where: backReferences.contains) ? [named[0]] : []
+    }
+
+    static let pluralBackReferences: Set<String> = ["them", "they", "their"]
 
     /// The prompt line saying what "it" is, by its id.
     public static func referentLine(_ referent: Named) -> String {

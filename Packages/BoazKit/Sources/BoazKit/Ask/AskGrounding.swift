@@ -29,6 +29,19 @@ public enum AskGrounding {
         }
     }
 
+    /// `sources` without the rows that list a tab or page other than `ids`: the sources of a question about "it".
+    /// "How much is a ticket?" about a history article can't borrow the price of a flight listed in the same turn.
+    public static func sources(_ sources: [String], about ids: Set<String>) -> [String] {
+        sources.map { text in
+            text.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { line in line.prefixMatch(of: listedID).map { ids.contains(String($0.output.1)) } ?? true }
+                .joined(separator: "\n")
+        }
+    }
+
+    /// The id a listing row starts with (`AskToolOutput`): "T3\t…", "P7\t…".
+    nonisolated(unsafe) private static let listedID = #/([TP][0-9]+)\t/#
+
     enum Fact: Hashable {
         /// Minutes since midnight; both readings of a time without a.m. or p.m. ("3:00" is 3:00 or 15:00).
         case time(Set<Int>)

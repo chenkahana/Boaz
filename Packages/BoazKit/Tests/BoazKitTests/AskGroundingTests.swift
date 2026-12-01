@@ -49,6 +49,33 @@ struct AskGroundingTests {
         #expect(AskGrounding.isGrounded("T2 is your hotel booking.", in: hotel))
     }
 
+    @Test func aQuestionAboutItIsGroundedInItsOwnRowsOnly() {
+        // The Skyscanner tab was closed: its summary is a page row. "It" is the Kautokeino tab, also listed as a page.
+        let turn = ["""
+            Today is Tuesday, December 1, 2026.
+            Open tabs:
+            <content>
+            T1\tKautokeino rebellion - Wikipedia\ten.wikipedia.org\tPersonal\t5m ago\tThe Sámi uprising of 1852.
+            </content>
+            In the question, “it” is T1.
+            Visited pages that may match:
+            <content>
+            P1\tpage\tCheap flights from Tel Aviv to Paris\tskyscanner.net\t4m ago\tCheapest £72, leaves 14:35
+            P2\tpage\tKautokeino rebellion - Wikipedia\ten.wikipedia.org\t5m ago\tThe museum opens at 10:00.
+            </content>
+            """]
+        let borrowed = "The cheapest flight from Tel Aviv to Paris costs £72."
+        #expect(AskGrounding.isGrounded(borrowed, in: turn))
+        #expect(!AskGrounding.isGrounded(borrowed, in: AskGrounding.sources(turn, about: ["T1", "P2"])))
+        #expect(AskGrounding.isGrounded("It opens at 10:00.", in: AskGrounding.sources(turn, about: ["T1", "P2"])))
+        #expect(AskGrounding.isGrounded("Today is December 1.", in: AskGrounding.sources(turn, about: ["T1"])))
+        // "Them" is every tab and page the last turn named; "it" is the first.
+        let named = [AskCarryOver.Turn(question: "which tabs are open?", answer: "Two.",
+                                       named: [.init(id: "T1", title: "Kautokeino"), .init(id: "P1", title: "Flights")])]
+        #expect(AskCarryOver.referents(of: "which of them is cheapest?", in: named).map(\.id) == ["T1", "P1"])
+        #expect(AskCarryOver.referents(of: "how much is it?", in: named).map(\.id) == ["T1"])
+    }
+
     @Test func hebrewTextIsUntouched() {
         let title = "\u{2068}מלון רום מייט ג׳וליה – הזמנה\u{2069}"
         #expect(AskGrounding.isGrounded("“\(title)” פתוח במרחב הזה.", in: hotel))

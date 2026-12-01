@@ -144,8 +144,8 @@ final class AskConversation {
         }
         var found = await context.candidates(for: question, limit: 8, includeActive: true)
         // "What are its ingredients?": "it" is what the panel's last turn named, read from its remembered text.
-        let referent = surface == .panel && AskCarryOver.refersBack(question)
-            ? AskCarryOver.referent(in: turns[..<index].map(\.carried)) : nil
+        let earlier = turns[..<index].map(\.carried)
+        let referent = surface == .panel && AskCarryOver.refersBack(question) ? AskCarryOver.referent(in: earlier) : nil
         if let referent { found = await context.focusing(found, on: referent.id, question: question) }
         context.asksAboutActivePage = context.asksAboutActivePage(question, referent: referent?.id)
         // "Which tab is a recipe" with one recipe open: the titles answer it, not the model.
@@ -168,7 +168,7 @@ final class AskConversation {
         } catch where Self.restarts(after: error) && context.opened == nil && !Task.isCancelled {
             if AIFeatures.isContextOverflow(error) {
                 notice = "Earlier messages were summarized to make room."
-            } else {
+            } else if Self.isUnsupportedLanguage(error) {
                 // Page text tipped the language check: once more in a new session, by titles only.
                 context.withoutSnippets = true
             }
@@ -186,7 +186,12 @@ final class AskConversation {
         if let outcome = cancelledOutcome(at: index) { return outcome }
         let raw = turns[index].answer
         turns[index].chips = chips(for: raw)
-        if AskGrounding.isGrounded(raw, in: context.heard) {
+        // A question about "it" is answered from it alone (under each id it was listed with), not from another tab
+        // the turn listed; one about "them", from every tab and page the last turn named.
+        let referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier)
+        let sources = referred.isEmpty ? context.heard
+            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0.id) }))
+        if AskGrounding.isGrounded(raw, in: sources) {
             turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
         } else {
             // A time, price or date nothing in the turn holds: made up. The chips point at where to look instead;
@@ -229,10 +234,14 @@ final class AskConversation {
         return turns.remove(at: index).question
     }
 
-    /// Errors after which the turn is asked once more in a new session: the window ran out of room, or the
-    /// prompt's page text read as a language Apple Intelligence doesn't support.
+    /// Errors after which the turn is asked once more in a new session: the window ran out of room, the prompt's
+    /// page text read as a language Apple Intelligence doesn't support, or the model failed for no reason the person
+    /// could act on (it only repeated its prompt, or an internal error). Never a timeout, a cancellation, a refusal
+    /// or a busy model.
     private static func restarts(after error: any Error) -> Bool {
-        AIFeatures.isContextOverflow(error) || isUnsupportedLanguage(error)
+        guard !(error is AskTimeout), !(error is CancellationError) else { return false }
+        return AIFeatures.isContextOverflow(error) || isUnsupportedLanguage(error) || error is AskEchoOnly
+            || AIFeatures.message(for: error) == AIFeatures.couldNotFinish
     }
 
     private static func isUnsupportedLanguage(_ error: any Error) -> Bool {
@@ -411,7 +420,7 @@ final class AskConversation {
                     || Self.isUnsupportedLanguage(error) && AskLanguage.isReadable(turns[index].question) {
             // The model only repeated its prompt, or the question is in a language Apple Intelligence reads and the
             // page text was the trouble: either way, not the person's doing.
-            turns[index].error = "Apple Intelligence couldn't finish. Try again."
+            turns[index].error = AIFeatures.couldNotFinish
         } else {
             turns[index].error = AIFeatures.message(for: error)
         }
