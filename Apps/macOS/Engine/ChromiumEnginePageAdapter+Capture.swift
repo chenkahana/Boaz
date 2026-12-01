@@ -9,15 +9,19 @@ enum ChromiumCaptureError: Error {
 }
 
 extension ChromiumEnginePageAdapter {
+    /// The host's visible-capture limits (visible_page_capture.cc): a 6K window at its backing scale.
+    static let captureLimit = (side: 6144, pixels: 24 * 1024 * 1024, bytes: 64 * 1024 * 1024)
+
     func captureVisible(maxWidth: Int = 1024, maxHeight: Int = 768) async throws -> Data {
         try Task.checkCancellation()
         guard state.lifecycle == .active else { throw ChromiumCaptureError.closed }
-        guard maxWidth > 0, maxHeight > 0, maxWidth <= 2048, maxHeight <= 2048,
-              maxWidth * maxHeight <= 2 * 1024 * 1024 else { throw ChromiumCaptureError.tooLarge }
+        let limit = Self.captureLimit
+        guard maxWidth > 0, maxHeight > 0, maxWidth <= limit.side, maxHeight <= limit.side,
+              maxWidth * maxHeight <= limit.pixels else { throw ChromiumCaptureError.tooLarge }
         guard let capture = api.capture_visible, let cancel = api.cancel_capture else {
             throw EnginePageError.incompatibleBridge
         }
-        return try await captureData(maxBytes: 8 * 1024 * 1024,
+        return try await captureData(maxBytes: limit.bytes,
             signature: [137, 80, 78, 71, 13, 10, 26, 10], cancel: cancel) { request, completion, context in
                 capture(handle, request, Int32(maxWidth), Int32(maxHeight), completion, context)
             }

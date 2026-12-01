@@ -34,6 +34,11 @@ final class ChromiumEnginePageAdapter: EnginePageAdapter {
     @ObservationIgnored private var closeRequested = false
     @ObservationIgnored private weak var attachedView: NSView?
     private(set) var viewGeneration = 0
+    /// The view generation whose page has drawn and been shown, so later loads keep Chromium's own frame on screen.
+    private var drawnViewGeneration: Int?
+    /// The page has drawn in its current view: from here on loads show the live page, never the saved look.
+    var hasDrawn: Bool { drawnViewGeneration == viewGeneration }
+    func markDrawn() { drawnViewGeneration = viewGeneration }
 
     /// The caller validates the pointer's size/version prefix before copying
     /// a full BoazHostAPI into this value parameter. This cannot validate a

@@ -62,6 +62,8 @@ private struct ChromiumTabPane: View {
     @State private var recoveryDocument: OfflineFailure?
     @State private var attemptedOfflineURLs: Set<URL?> = []
     @State private var revealedSurface: String?
+    /// The site a load has waited on for a second without painting.
+    @State private var waitingHost: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -107,7 +109,9 @@ private struct ChromiumTabPane: View {
                 ChromiumPageView(adapter: adapter)
                     .modifier(ChromiumViewportLayout(viewport: adapter.appliedViewport))
                     .overlay {
-                        if surfaceDocument == nil || revealedSurface != surfaceDocument,
+                        // The tab's last look, only until its page first draws here (a restore or relaunch). Later
+                        // loads keep the live page, which Chromium holds until the new one paints.
+                        if !adapter.hasDrawn, surfaceDocument == nil || revealedSurface != surfaceDocument,
                            let preview = browser.chromiumPreview(for: tab.id, url: engine.state.url ?? tab.url) {
                             GeometryReader { geometry in
                                 Image(nsImage: preview).resizable().scaledToFit()
@@ -128,6 +132,11 @@ private struct ChromiumTabPane: View {
                     .overlay {
                         if adapter.state.loadFailure != nil || adapter.state.lifecycle == .crashed {
                             ChromiumLoadFailureView(adapter: adapter)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if let host = waitingHost, host == adapter.state.pendingHost, adapter.state.awaitingPaint {
+                            ChromiumWaitingLine(host: host)
                         }
                     }
             } else if let preview = browser.chromiumPreview(for: tab.id, url: tab.url) {
@@ -165,6 +174,12 @@ private struct ChromiumTabPane: View {
             }
         }
         .task(id: tab.id) { await browser.restoreChromiumPreview(tabID: tab.id, url: tab.url) }
+        .task(id: awaitedHost) {
+            waitingHost = nil
+            guard let host = awaitedHost else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { waitingHost = host }
+        }
         .task(id: loadingPage) {
             // A new page reports its first load a moment after it opens: its saved page goes up then, once
             // (`showChromiumSnapshot` keeps it to that load).
@@ -188,6 +203,7 @@ private struct ChromiumTabPane: View {
                 guard !Task.isCancelled, surfaceDocument == expected else { return }
                 revealedSurface = expected
             }
+            adapter.markDrawn()
             await browser.handOverChromiumSnapshot(tab.id, to: adapter)
         }
     }
@@ -199,14 +215,22 @@ private struct ChromiumTabPane: View {
         return OfflineFailure(page: adapter.handle, navigation: adapter.state.navigationID, url: failure.url)
     }
 
-    /// The window at its backing scale, within the capture's 2048 px and 2 MP limits, so the saved look is as sharp
-    /// as the host allows rather than a 1024 × 768 image stretched across the pane.
+    /// The window at its backing scale, within the capture's limits, so a restored tab's saved look is as sharp as
+    /// the live page rather than a smaller image stretched across the pane.
     private var previewPixelSize: (width: Int, height: Int) {
         let scale = browser.window?.backingScaleFactor ?? 2
         let points = browser.window?.contentLayoutRect.size ?? CGSize(width: 1024, height: 768)
         let width = max(points.width * scale, 1), height = max(points.height * scale, 1)
-        let fit = min(1, 2048 / width, 2048 / height, (2 * 1024 * 1024 / (width * height)).squareRoot())
+        let limit = ChromiumEnginePageAdapter.captureLimit
+        let fit = min(1, Double(limit.side) / width, Double(limit.side) / height,
+                      (Double(limit.pixels) / (width * height)).squareRoot())
         return (Int(width * fit), Int(height * fit))
+    }
+
+    /// The site this tab's next page waits on, while the old page still shows.
+    private var awaitedHost: String? {
+        guard let adapter = engine?.adapter as? ChromiumEnginePageAdapter, adapter.state.awaitingPaint else { return nil }
+        return adapter.state.pendingHost
     }
 
     /// This tab's page while it loads.
@@ -232,6 +256,23 @@ private struct ChromiumTabPane: View {
             engine = nil
             failure = "This page could not open: \(error.localizedDescription)"
         }
+    }
+}
+
+/// Chrome's status line for a slow site: after a second without the new page painting, which site Boaz is waiting on.
+/// It sits on the old page, which stays readable, and goes the moment the new page paints.
+private struct ChromiumWaitingLine: View {
+    let host: String
+
+    var body: some View {
+        Text("Waiting for \(host)…")
+            .font(.caption).monospacedDigit().lineLimit(1).truncationMode(.middle)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            // Opaque, not a material: nothing blurs the page. Inset so the chip's corner is concentric with the pane's.
+            .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: Radius.icon, style: .continuous))
+            .padding(Radius.card - Radius.icon)
+            .allowsHitTesting(false)
     }
 }
 #endif
@@ -274,7 +315,7 @@ private struct WebKitTabPane: View {
                 .overlay(alignment: .top) { SavePasswordPrompt(tabID: tab.id) }
                 .animation(.smooth(duration: 0.25), value: PasswordAutofill.shared.offer)
                 .overlay { if let failure, !retrying { LoadFailureView(failure: failure, page: page) } }
-                .overlay(alignment: .top) { LoadingGlow(page: page) }
+                .overlay(alignment: .top) { LoadingGlow(progress: page.estimatedProgress, isLoading: page.isLoading, height: 2.5) }
                 .deviceViewport(devTools.responsive, scale: scale, appearance: devTools.appearance, stage: $stage)
             if browser.devTools.consoleVisible && browser.activeTabID == tab.id { ConsolePanel(tabID: tab.id, page: page) }
         }
@@ -516,7 +557,7 @@ struct QuickWindow: View {
                 if let page {
                     WebView(page)
                         .overlay { if let failure { LoadFailureView(failure: failure, page: page) } }
-                        .overlay(alignment: .top) { LoadingGlow(page: page) }
+                        .overlay(alignment: .top) { LoadingGlow(progress: page.estimatedProgress, isLoading: page.isLoading, height: 2.5) }
                 } else {
                     Color(nsColor: .textBackgroundColor)
                 }

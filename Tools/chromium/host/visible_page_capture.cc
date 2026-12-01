@@ -16,9 +16,10 @@
 #include "ui/gfx/codec/png_codec.h"
 namespace boaz {
 namespace {
-constexpr int kMaxDimension = 2048;
-constexpr int64_t kMaxPixels = 2 * 1024 * 1024;
-constexpr size_t kMaxBytes = 8 * 1024 * 1024;
+// A 6K display's full window at its backing scale, so a tab's saved look is as sharp as the live page.
+constexpr int kMaxDimension = 6144;
+constexpr int64_t kMaxPixels = 24 * 1024 * 1024;
+constexpr size_t kMaxBytes = 64 * 1024 * 1024;
 bool Bounded(const SkBitmap& bitmap) {
   return !bitmap.drawsNothing() && bitmap.width() > 0 && bitmap.height() > 0 &&
       bitmap.width() <= kMaxDimension && bitmap.height() <= kMaxDimension &&

@@ -81,6 +81,7 @@ struct TabRegistry::Impl {
     std::string url;
     std::string title;
     std::string failed_url;
+    std::string pending_host;
     uint64_t view_revision = 0;
   };
 
@@ -209,7 +210,17 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     latest_navigation = navigation->GetNavigationId();
     load_error = net::OK;
     failed_url.clear();
-    if (!navigation->IsSameDocument()) ResetFind();
+    if (!navigation->IsSameDocument()) {
+      ResetFind();
+      awaiting_paint = true;
+      pending_host = navigation->GetURL().host();
+    }
+    owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
+  }
+  void DidRedirectNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument() ||
+        navigation->GetNavigationId() != latest_navigation) return;
+    pending_host = navigation->GetURL().host();
     owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
   }
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
@@ -217,6 +228,12 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     if (navigation->HasCommitted() && !navigation->IsSameDocument()) {
       ++generation;
       ForgetSavedPageVisit(navigation->GetURL());
+    }
+    if (navigation->GetNavigationId() == latest_navigation && !navigation->IsSameDocument() &&
+        (!navigation->HasCommitted() || navigation->IsErrorPage() ||
+         navigation->IsServedFromBackForwardCache() || navigation->IsPrerenderedPageActivation())) {
+      // Nothing new to wait for: the old page stays, an error page shows, or a kept page came back whole.
+      StopAwaitingPaint();
     }
     if (navigation->GetNavigationId() == latest_navigation) {
       const auto error = navigation->GetNetErrorCode();
@@ -244,11 +261,18 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
   }
   void DidStartLoading() override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
-  void DidStopLoading() override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
+  void DidStopLoading() override { StopAwaitingPaint(); owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
+  void DidFirstVisuallyNonEmptyPaint() override {
+    if (!awaiting_paint) return;
+    StopAwaitingPaint();
+    owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
+  }
+  void StopAwaitingPaint() { awaiting_paint = false; pending_host.clear(); }
   void OnAudioStateChanged(bool) override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
   void DidUpdateAudioMutingState(bool) override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
     QueuePasswordFocus();
+    StopAwaitingPaint();
     find_active = false;
     find_result = {};
     owner->Queue(*this, BOAZ_HOST_PAGE_RENDERER_FAILED);
@@ -265,7 +289,7 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     owner->Queue(*this, BOAZ_HOST_PAGE_CLOSE_CANCELLED);
   }
   void WebContentsDestroyed() override { DetachFind(); owner->Destroyed(*this); }
-  void ObserveReplacement(content::WebContents* contents) { QueuePasswordFocus(); DetachFind(); emulation.reset(); capture.reset(); scripts.reset(); latest_navigation = -1; load_error = net::OK; failed_url.clear(); Observe(contents); AttachFind(); }
+  void ObserveReplacement(content::WebContents* contents) { QueuePasswordFocus(); DetachFind(); emulation.reset(); capture.reset(); scripts.reset(); latest_navigation = -1; load_error = net::OK; failed_url.clear(); StopAwaitingPaint(); Observe(contents); AttachFind(); }
 
   raw_ref<Impl> owner;
   BoazHostPage id = NextHandle();
@@ -279,6 +303,8 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
   int64_t latest_navigation = -1;
   int load_error = net::OK;
   std::string failed_url;
+  bool awaiting_paint = false;
+  std::string pending_host;
   bool close_requested = false;
   bool cancel_notified = false;
   bool javascript_disabled = false;
@@ -395,6 +421,8 @@ TabRegistry::Impl::Snapshot TabRegistry::Impl::Capture(Page& page) {
   result.state.document_generation = page.generation;
   result.state.load_error = page.load_error;
   result.failed_url = page.failed_url;
+  result.state.awaiting_paint = page.awaiting_paint;
+  result.pending_host = page.pending_host;
   result.state.find_match_count = page.find_result.number_of_matches();
   result.state.find_active_match = page.find_result.active_match_ordinal();
   result.state.find_final = page.find_result.final_update();
@@ -441,6 +469,7 @@ void TabRegistry::Impl::Deliver(BoazHostPageEvent event, Snapshot snapshot) {
   snapshot.state.url = snapshot.url.c_str();
   snapshot.state.title = snapshot.title.c_str();
   snapshot.state.failed_url = snapshot.failed_url.c_str();
+  snapshot.state.pending_host = snapshot.pending_host.c_str();
   in_callback = true;
   if (callbacks.page_event) callbacks.page_event(callbacks.context, event, &snapshot.state);
   in_callback = false;
@@ -455,6 +484,7 @@ void TabRegistry::Impl::Replace(Page& page, content::WebContents* replacement) {
   snapshot.state.url = snapshot.url.c_str();
   snapshot.state.title = snapshot.title.c_str();
   snapshot.state.failed_url = snapshot.failed_url.c_str();
+  snapshot.state.pending_host = snapshot.pending_host.c_str();
   page.view_available = false;
   in_callback = true;
   if (callbacks.page_event)
@@ -481,6 +511,7 @@ void TabRegistry::Impl::Closing(Page& page) {
   snapshot.state.url = snapshot.url.c_str();
   snapshot.state.title = snapshot.title.c_str();
   snapshot.state.failed_url = snapshot.failed_url.c_str();
+  snapshot.state.pending_host = snapshot.pending_host.c_str();
   in_callback = true;
   if (callbacks.page_event)
     callbacks.page_event(callbacks.context, BOAZ_HOST_PAGE_CLOSING, &snapshot.state);

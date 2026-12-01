@@ -890,7 +890,9 @@ private struct CopiedPageState {
             findMatchCount: Int(value.find_match_count), findActiveMatch: Int(value.find_active_match),
             findFinal: value.find_final != 0,
             loadFailure: value.load_error == 0 ? nil : EngineLoadFailure(code: Int(value.load_error),
-                url: value.failed_url.flatMap { URL(string: String(cString: $0)) }))
+                url: value.failed_url.flatMap { URL(string: String(cString: $0)) }),
+            awaitingPaint: value.awaiting_paint != 0,
+            pendingHost: value.pending_host.map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 #endif

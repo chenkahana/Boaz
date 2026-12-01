@@ -106,6 +106,10 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac: Pressing a link no longer blurs the page while the next one loads. The page stays sharp until the new one
+  draws; after a second without it, "Waiting for example.com…" shows at the bottom left. A restored tab's saved look
+  is now as sharp as the live page.
+- iPhone and Mac: The loading bar never moves backwards, and keeps creeping forward while a slow site hasn't answered.
 - Mac: When one tab's page crashes, only that tab stops, showing "This Page Stopped Responding" with Reload Page.
   Before, the crash closed the whole browser (#202).
 - Mac: ⌘W on the window's last open page, or Ask switching tabs, no longer closes the whole window. The page

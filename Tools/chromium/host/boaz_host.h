@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define BOAZ_HOST_ABI_VERSION 58u
+#define BOAZ_HOST_ABI_VERSION 59u
 
 typedef enum BoazHostDevToolsAction {
   BOAZ_DEVTOOLS_SHOW, BOAZ_DEVTOOLS_CONSOLE, BOAZ_DEVTOOLS_INSPECT,
@@ -177,6 +177,10 @@ typedef struct BoazHostPageState {
   uint8_t find_final;
   int32_t load_error;
   const char* failed_url;
+  /* A main-frame navigation is under way and its page hasn't painted yet; the
+   * old page's frame is still showing. pending_host names the site it waits on. */
+  uint8_t awaiting_paint;
+  const char* pending_host;
 } BoazHostPageState;
 
 typedef struct BoazHostWindowLayout {
