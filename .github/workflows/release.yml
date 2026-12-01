@@ -188,7 +188,7 @@ jobs:
         run: |
           mount=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$PACKAGE/Boaz.dmg" > /dev/null
-          trap 'hdiutil detach -quiet "$mount"' EXIT
+          trap 'hdiutil detach -quiet "$mount" || hdiutil detach -force -quiet "$mount"' EXIT
           app="$mount/Boaz.app"
           gatekeeper=$(spctl -a -t exec -vv "$app" 2>&1)
           [[ "$gatekeeper" == *'Notarized Developer ID'* ]] \
