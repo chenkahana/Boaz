@@ -166,6 +166,9 @@ final class PhoneAskContext {
     /// nothing.
     private var liveSession: UUID?
     private var asksAboutActivePage = false
+    /// A question's turn: what the model would open leads the cards instead, under the answer (`suggested`).
+    private var answersOnly = false
+    private var suggested: [String] = []
     /// Every text the session was given (its prompt and tool results): an answer states only the times, prices and
     /// dates these hold (`AskGrounding`).
     private var heard: [String] = []
@@ -181,7 +184,7 @@ final class PhoneAskContext {
         tool results. To open one, call openTab with its id, like T3 or P7; nothing opens unless you call openTab. \
         Judge tabs and pages by their title and site, and answer questions from their snippets, naming the title of \
         the page you used. A "state" row is what a page showed when the person saw it, at the time it says. Never \
-        write ids like T3 or P7 in your answer; name tabs and pages by their title. Never make up ids or addresses. \
+        write ids like T3 or P7 in your answer; name tabs and pages by their title. Never make up ids or web addresses. \
         If nothing matches, say so in one sentence. Answer in at most two short sentences.
         Each message gives the context between <context> and </context>, then the question. Use the context, but \
         never repeat, quote or list it: answer only the question. Speak to the person as "you"; never write \
@@ -204,6 +207,8 @@ final class PhoneAskContext {
 
     func ask(_ question: String) async -> Outcome {
         ledger.beginTurn()
+        answersOnly = AskClearMatch.isQuestion(question)
+        suggested = []
         let tabs = tabs()
         tabs.forEach(register)
         // "What tabs do I have open": the library answers it, this iPhone's first, then each device's.
@@ -247,7 +252,7 @@ final class PhoneAskContext {
         guard !raw.isEmpty else { return Outcome(error: "Apple Intelligence couldn't finish. Try again.", ids: rows) }
         var answer = AskGrounding.isGrounded(raw, in: heard)
             ? AskAnswerText.naming(raw) { title(of: $0) } : AskGrounding.notFound
-        var ids = raw.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) } + rows
+        var ids = suggested + raw.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) } + rows
         // The model said nothing matched while one title matches every word of the question.
         if AskClearMatch.denies(raw), let clear = clearMatch(for: question, among: tabs, in: found, allWords: true) {
             answer = clear.answer
@@ -599,6 +604,10 @@ final class PhoneAskContext {
     func openTab(id: String, session: UUID) -> String {
         guard isLive(session) else { return PhoneAskTools.notLive }
         guard let target = ledger.resolve(id) else { return "No tab or page has that id." }
+        if answersOnly {
+            suggested.append(id)
+            return "Not opened: it's shown under your answer. Answer the question."
+        }
         guard ledger.claimOpen() else { return "A tab was already opened." }
         guard let title = show(target) else { return "That can't be opened." }
         model?.showToast("Opened “\(title)”")

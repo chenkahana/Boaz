@@ -45,6 +45,16 @@ public enum AskClearMatch {
         return questionStarts.contains(first) || question.contains("?")
     }
 
+    /// A question to answer ("what is the address of that hotel?"), not a request to open something: its answer
+    /// stays on screen instead of a tab opening over it.
+    public static func isQuestion(_ question: String) -> Bool {
+        let words = words(question)
+        guard let first = words.first, !words.contains(where: openVerbs.contains) else { return false }
+        return questionStarts.contains(first) || question.contains("?")
+    }
+
+    static let openVerbs: Set<String> = ["open", "reopen", "show", "switch", "go", "take", "bring"]
+
     /// A tab or page described rather than asked about: "the tab with the flight to Paris", "my page about
     /// lentils", "tab where I booked the hotel". A clear match for all its words opens without the model.
     public static func isDescription(_ question: String) -> Bool {

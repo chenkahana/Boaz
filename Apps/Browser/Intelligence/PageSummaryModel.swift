@@ -54,8 +54,10 @@ enum PageSummaryModel {
     }
 
     /// A page state's 3-5 sentence summary, saying what changed since `previous` (the page's last state's summary)
-    /// when there is one. Same rate limit and fallback as `summary`.
-    static func stateSummary(title: String, excerpt: String, previous: String?) async -> String {
+    /// when there is one, with the street addresses in `addressesFrom` (the excerpt when nil). Same rate limit and
+    /// fallback as `summary`.
+    static func stateSummary(title: String, excerpt: String, previous: String?,
+                             addressesFrom fullText: String? = nil) async -> String {
         let earlier = previous.map { "Earlier summary of this page:\n\(AIFeatures.delimited($0))\n\n" } ?? ""
         let prompt = """
             \(earlier)The page now:
@@ -65,25 +67,30 @@ enum PageSummaryModel {
             """
         let summary = await respond(prompt, instructions: stateInstructions,
                                     fallback: PageMemoryExtractiveSummary.makeState(title: title, excerpt: excerpt))
-        return withAddresses(summary, from: excerpt)
+        return withAddresses(summary, from: fullText ?? excerpt)
     }
 
-    /// The page's street addresses the summary left out, added while they fit, so "the address of that hotel"
-    /// can still be answered from the summary alone.
+    /// The page's street addresses the summary left out, put first (Ask's snippets keep a summary's start; its last
+    /// sentences give way when it's long), so "the address of that hotel" can still be answered from it alone.
     static func withAddresses(_ summary: String, from excerpt: String) -> String {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.address.rawValue) else {
             return summary
         }
-        var result = summary
+        var added = ""
         for match in detector.matches(in: excerpt, range: NSRange(excerpt.startIndex..., in: excerpt)) {
             guard let range = Range(match.range, in: excerpt) else { continue }
             let address = excerpt[range].split(whereSeparator: \.isWhitespace).joined(separator: " ")
             let street = match.addressComponents?[.street] ?? address
-            guard !result.localizedCaseInsensitiveContains(street),
-                  result.count + address.count + 11 <= PageSummaryPolicy.maxSummary else { continue }
-            result += " Address: \(address)."
+            guard !summary.localizedCaseInsensitiveContains(street), !added.localizedCaseInsensitiveContains(street),
+                  added.count + address.count <= 200 else { continue }
+            added += "Address: \(address). "
         }
-        return result
+        guard !added.isEmpty else { return summary }
+        var kept = String(summary.prefix(PageSummaryPolicy.maxSummary - added.count))
+        if kept.count < summary.count, let end = kept.lastIndex(where: { ".!?".contains($0) }) {
+            kept = String(kept[...end])
+        }
+        return added + kept
     }
 
     private static func respond(_ prompt: String, instructions: String, fallback: String) async -> String {

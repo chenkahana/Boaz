@@ -213,7 +213,10 @@ final class PhonePageMemoryCapture {
             == true { return }
         let title = text.title.isEmpty ? page.title : text.title
         let previous = try? await model.store?.latestPageState(profileID: tab.profileID, url: url)?.summary
-        let summary = await PageSummaryModel.stateSummary(title: title, excerpt: excerpt, previous: previous)
+        // The reader excerpt drops text outside paragraphs, often where a page keeps its address.
+        let visible = await VisibleText.extract(from: page)
+        let summary = await PageSummaryModel.stateSummary(title: title, excerpt: excerpt, previous: previous,
+                                                          addressesFrom: visible)
         guard isCurrent(generation, tab: tab, url: url) else { return }
         try? await retrieval.rememberState(profileID: tab.profileID, spaceID: tab.spaceID, url: url, title: title,
                                            host: text.host, summary: summary, fingerprint: fingerprint,
