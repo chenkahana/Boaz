@@ -6,6 +6,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/permissions/system/system_permission_settings.h"
+#include "components/permissions/embedded_permission_prompt_flow_model.h"
 #include "components/permissions/permission_request.h"
 #include "components/permissions/permission_request_data.h"
 #include "components/permissions/resolvers/permission_prompt_options.h"
@@ -98,6 +100,29 @@ class NativePermissionPrompt final : public permissions::PermissionPrompt {
       Finish(Decision::kIgnore);
       return;
     }
+    // A page's own permission button (Meet's "Use microphone and camera" is <usermedia>) runs Chromium's
+    // step-by-step flow: the site question, then macOS's, then System Settings if macOS says no.
+    if (delegate_->Requests().front()->IsEmbeddedPermissionElementInitiated()) {
+      using Variant = permissions::EmbeddedPermissionPromptFlowModel::Variant;
+      const auto* flow = delegate_->GetEmbeddedPromptFlowModel();
+      switch (flow ? flow->prompt_variant() : Variant::kUninitialized) {
+        case Variant::kAsk:
+        case Variant::kPreviouslyDenied:
+        case Variant::kPreviouslyGranted:
+          break;
+        case Variant::kOsPrompt:
+          RequestSystemPermission();
+          return;
+        case Variant::kOsSystemSettings:
+          ShowSystemSettings(window);
+          return;
+        case Variant::kAdministratorGranted:
+        case Variant::kAdministratorDenied:
+        case Variant::kUninitialized:
+          Finish(Decision::kDismiss);
+          return;
+      }
+    }
     // Chromium CHECKs for a single request; camera and microphone together arrive as two.
     const auto geo_type = delegate_->Requests().size() == 1
         ? delegate_->GetGeolocationPromptType()
@@ -122,8 +147,7 @@ class NativePermissionPrompt final : public permissions::PermissionPrompt {
     bool temporary = true;
     for (const auto& request : delegate_->Requests()) {
       const auto type = request->request_type();
-      if (request->IsEmbeddedPermissionElementInitiated() ||
-          (type != permissions::RequestType::kCameraStream &&
+      if ((type != permissions::RequestType::kCameraStream &&
            type != permissions::RequestType::kMicStream &&
            type != permissions::RequestType::kNotifications &&
            type != permissions::RequestType::kLocalNetwork &&
@@ -181,7 +205,60 @@ class NativePermissionPrompt final : public permissions::PermissionPrompt {
       weak->Finish(decision);
     }];
   }
+  // macOS answers each type separately; the flow moves on once it has answered them all.
+  void RequestSystemPermission() {
+    std::vector<ContentSettingsType> types;
+    for (const auto& request : delegate_->Requests())
+      types.push_back(request->GetContentSettingsType());
+    pending_system_answers_ = types.size();
+    for (const auto type : types) {
+      system_permission_settings::Request(
+          type, base::BindOnce(&NativePermissionPrompt::SystemPermissionAnswered, weak_factory_.GetWeakPtr()));
+    }
+  }
+  void SystemPermissionAnswered() {
+    if (--pending_system_answers_ || !delegate_ || completed_)
+      return;
+    for (const auto& request : delegate_->Requests()) {
+      if (system_permission_settings::CanPrompt(request->GetContentSettingsType()))
+        return;  // macOS closed its prompt without deciding.
+    }
+    completed_ = true;
+    delegate_->AdvanceOrFinalizeEmbeddedPromptFlow();
+  }
+  void ShowSystemSettings(NSWindow* window) {
+    ContentSettingsType denied = ContentSettingsType::DEFAULT;
+    for (const auto& request : delegate_->Requests()) {
+      if (system_permission_settings::IsDenied(request->GetContentSettingsType())) {
+        denied = request->GetContentSettingsType();
+        break;
+      }
+    }
+    if (denied == ContentSettingsType::DEFAULT) {
+      // Turned back on in System Settings since the flow last looked.
+      completed_ = true;
+      delegate_->AdvanceOrFinalizeEmbeddedPromptFlow();
+      return;
+    }
+    const bool camera = denied == ContentSettingsType::MEDIASTREAM_CAMERA;
+    alert_ = [[NSAlert alloc] init];
+    alert_.messageText = camera ? @"macOS is blocking Boaz from using your camera"
+                                : @"macOS is blocking Boaz from using your microphone";
+    alert_.informativeText = @"Turn on Boaz in System Settings, then try again.";
+    [alert_ addButtonWithTitle:@"Open System Settings"];
+    [alert_ addButtonWithTitle:@"Cancel"];
+    auto weak = weak_factory_.GetWeakPtr();
+    [alert_ beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+      if (!weak || !weak->delegate_)
+        return;
+      if (result == NSAlertFirstButtonReturn) {
+        system_permission_settings::OpenSystemSettings(weak->delegate_->GetAssociatedWebContents(), denied);
+      }
+      weak->Finish(Decision::kDismiss);
+    }];
+  }
   base::WeakPtr<Delegate> delegate_;
+  size_t pending_system_answers_ = 0;
   NSAlert* __strong alert_ = nil;
   NSPopUpButton* __strong accuracy_picker_ = nil;
   PromptOptions prompt_options_ = std::monostate();
