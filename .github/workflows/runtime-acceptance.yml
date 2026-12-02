@@ -18,6 +18,9 @@ on:
       cohort:
         description: Chrome Web Store installs (one = uBlock Origin Lite, all = the 8-extension cohort)
         default: one
+      dmg_run:
+        description: Optional Release dry-run id whose Boaz-0.5.0 DMG artifact to check instead of the tag
+        default: ""
 
 # One run per commit, as in ci.yml: a later push never cancels an earlier commit's evidence.
 concurrency:
@@ -35,6 +38,7 @@ jobs:
     env:
       TAG: ${{ inputs.tag || 'v0.4.48' }}
       COHORT: ${{ inputs.cohort || 'one' }}
+      DMG_RUN: ${{ inputs.dmg_run || '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -64,7 +68,11 @@ jobs:
 
       - name: Download the release
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p Boaz.dmg -p Boaz.dmg.sha256 -D "$RUNNER_TEMP/$TAG"
+          if [ -n "$DMG_RUN" ]; then
+            gh run download "$DMG_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/$TAG"
+          else
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p Boaz.dmg -p Boaz.dmg.sha256 -D "$RUNNER_TEMP/$TAG"
+          fi
           (cd "$RUNNER_TEMP/$TAG" && shasum -a 256 -c Boaz.dmg.sha256)
 
       - name: Run the checks
