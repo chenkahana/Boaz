@@ -22,6 +22,9 @@ on:
       then:
         description: Optional release tag to upgrade to next, as someone already on the one above
         default: ""
+      to_run:
+        description: Optional Release dry-run id whose Boaz-0.5.0 DMG artifact stands in for the "to" release
+        default: ""
 
 # One run per commit, as in ci.yml: a later push never cancels an earlier commit's evidence.
 concurrency:
@@ -40,6 +43,7 @@ jobs:
       FROM: ${{ inputs.from || 'v0.2.18' }}
       TO: ${{ inputs.to || 'v0.4.48' }}
       THEN: ${{ inputs.then || '' }}
+      TO_RUN: ${{ inputs.to_run || '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -48,7 +52,11 @@ jobs:
         run: |
           for tag in "$FROM" "$TO" $THEN; do
             mkdir -p "$RUNNER_TEMP/$tag"
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p Boaz.dmg -p Boaz.dmg.sha256 -D "$RUNNER_TEMP/$tag"
+            if [ "$tag" = "$TO" ] && [ -n "$TO_RUN" ]; then
+              gh run download "$TO_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/$tag"
+            else
+              gh release download "$tag" --repo "$GITHUB_REPOSITORY" -p Boaz.dmg -p Boaz.dmg.sha256 -D "$RUNNER_TEMP/$tag"
+            fi
             (cd "$RUNNER_TEMP/$tag" && shasum -a 256 -c Boaz.dmg.sha256)
           done
 
