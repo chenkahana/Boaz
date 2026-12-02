@@ -4,12 +4,17 @@
 # project.yml now includes this file always; signing is Automatic, so Xcode creates the profiles.
 # The extension reads the app's own Keychain items through keychain-access-groups, listing the app's identifier, which
 # is the group those items are in today. The app itself must not get a keychain-access-groups entitlement: its first
-# entry would become the group new saves go to.
+# entry would become the group new saves go to. App Store Connect also requires the AutoFill Credential Provider
+# entitlement on the app that contains the extension (upload rejected without it, 2026-12-02), so both App IDs have
+# the capability.
 targets:
   Boaz-iOS:
     dependencies:
       - target: AutoFill
         embed: true
+    entitlements:
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
     settings:
       base:
         OTHER_SWIFT_FLAGS: $(inherited) -DAUTOFILL_EXTENSION

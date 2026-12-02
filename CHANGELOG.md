@@ -106,6 +106,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- iPhone: The app now carries the AutoFill Credential Provider entitlement next to its AutoFill extension, which
+  App Store Connect requires before it accepts the upload.
 - Mac: Google Meet's "Use microphone and camera" button now asks for your camera and microphone. It used to do
   nothing, because Boaz ignored requests from a page's own permission button. If macOS is blocking Boaz, it says so
   and offers System Settings.
