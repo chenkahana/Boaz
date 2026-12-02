@@ -199,6 +199,13 @@ jobs:
           codesign --verify --deep --strict "$app"
           shown=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
           [ "$shown" = "$VERSION" ] || { echo "::error::Boaz.app is version $shown, not $VERSION"; exit 1; }
+          # Without both entitlements and both usage strings, macOS never asks and calls (Google Meet) get no camera or microphone.
+          codesign -d --entitlements - --xml "$app" 2>/dev/null | /opt/homebrew/bin/python3.12 -c 'import plistlib, sys
+          granted = plistlib.loads(sys.stdin.buffer.read())
+          info = plistlib.load(open(sys.argv[1] + "/Contents/Info.plist", "rb"))
+          missing = [key for key in ("com.apple.security.device.camera", "com.apple.security.device.audio-input") if granted.get(key) is not True]
+          missing += [key for key in ("NSCameraUsageDescription", "NSMicrophoneUsageDescription") if not info.get(key)]
+          if missing: sys.exit("::error::Boaz.app cannot ask for the camera and microphone, missing " + ", ".join(missing))' "$app"
           echo "BUILD=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")" >> "$GITHUB_ENV"
           signature=$(/opt/homebrew/bin/python3.12 -c 'import sys, xml.etree.ElementTree as ET
           enclosure = ET.parse(sys.argv[1]).find("channel/item/enclosure")
