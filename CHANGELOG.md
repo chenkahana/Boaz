@@ -114,7 +114,8 @@ All notable changes to Boaz are recorded here. The format follows
   hasn't answered. A pull no longer stops working for the tab after a link interrupted its reload, and on a page that
   failed to load, a pull tries again and swipes go back.
 - Mac: When one tab's page crashes, only that tab stops, showing "This Page Stopped Responding" with Reload Page.
-  Before, the crash closed the whole browser (#202).
+  Before, the crash closed the whole browser (#202). The same holds when macOS ends a background tab's page to free
+  memory.
 - Mac: ⌘W on the window's last open page, or Ask switching tabs, no longer closes the whole window. The page
   unloads and the window stays; Close Window still closes it.
 - Mac: ⌘W with the ⌘T bar open closes only the bar, not the tab behind it.

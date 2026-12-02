@@ -1009,6 +1009,17 @@
           "after": "8a197d608645c4f7879ad2d90cb843972721dc6e23bc0b24aaf66f0512fa7026"
         }
       ]
+    },
+    {
+      "file": "patches/native-sad-tab-memory-eviction.patch",
+      "sha256": "7f58279e5f562dae1b0c1c50fd1a37179cc09f6678d0b218faf564b77e7e083c",
+      "files": [
+        {
+          "path": "chrome/browser/ui/sad_tab_helper.cc",
+          "before": "dcaa8a841a9918ec2dada9680aad1ae64f4863ca4b619da846370834bbd0c13d",
+          "after": "83fe059434a89dc4312da3dc9b3f0463e425126dfdda4302edc1bfb72075ce99"
+        }
+      ]
     }
   ]
 }
