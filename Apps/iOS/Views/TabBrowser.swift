@@ -24,11 +24,16 @@ struct TabBrowser: View {
 
     // Pull-to-refresh: derived straight from the page's own rubber-band at the top, so no extra
     // gesture competes with scrolling. `pullPeak` is the deepest pull seen since the finger went
-    // down; a reversal (offset recoiling toward zero) means the finger lifted.
+    // down; a reversal (offset recoiling toward zero) means the finger lifted. The offset is read
+    // from the scroll view itself: WebKit's scroll-geometry action goes quiet from a navigation's
+    // start until the new page paints, which would make the pull dead for the whole load.
     @State private var pullDistance: CGFloat = 0
     @State private var pullPeak: CGFloat = 0
     @State private var pullArmed = false
     @State private var reloading = false
+    /// One reload per pull: set on release, cleared once the page is back at rest at its top.
+    @State private var pullSpent = false
+    @State private var pullObservation: NSKeyValueObservation?
     /// Deep enough that the bounce off a flick to the top doesn't reload the page.
     private let pullThreshold: CGFloat = 120
 
@@ -195,7 +200,7 @@ struct TabBrowser: View {
             .webViewOnScrollGeometryChange(for: PageScroll.Sample.self, of: PageScroll.Sample.init) { old, new in
                 // Never `page` in here: WebKit keeps this action as long as the page's web view, so capturing the page
                 // would keep a page closed to save memory alive.
-                handlePullGeometry(old: old.offset, new: new.offset)
+                if pullObservation == nil { handlePullGeometry(old: old.offset, new: new.offset) }
                 model.pageDidScroll(tab)
                 scroll.note(new)
                 // Followed in every posture (this action can outlive an environment change); shown only where
@@ -217,7 +222,17 @@ struct TabBrowser: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: model.restoringTabs.contains(tab.id))
-            .onDisappear { [tab, hostID] in model.releasePage(tab.id, host: hostID) }
+            .onDisappear { [tab, hostID] in
+                pullObservation?.invalidate()
+                pullObservation = nil
+                model.releasePage(tab.id, host: hostID)
+            }
+            .onAppear { observePull(page) }
+            // A pull's reload that another navigation replaced never reports its end: the spinner follows the page.
+            .onChange(of: page.isLoading) { _, loading in
+                if !loading, reloading { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reloading = false } }
+            }
+            // The failure views below let swipes and pulls through to the page: a pull on a failed load tries again.
             .overlay {
                 // WebKit draws no error page of its own, so a failed load would otherwise stay blank.
                 if let loadFailure {
@@ -230,7 +245,7 @@ struct TabBrowser: View {
                             .buttonStyle(.glassProminent)
                     }
                     .tint(Theme.brand)
-                    .background(Color(.systemBackground).ignoresSafeArea())
+                    .background(Color(.systemBackground).ignoresSafeArea().allowsHitTesting(false))
                 } else if model.failedTabs.contains(tab.id), page.isLoading {
                     ContentUnavailableView {
                         Label(PageFailureKind.unreachable.title, systemImage: PageFailureKind.unreachable.symbol)
@@ -240,6 +255,7 @@ struct TabBrowser: View {
                         ProgressView()
                     }
                     .background(Color(.systemBackground).ignoresSafeArea())
+                    .allowsHitTesting(false)
                 }
             }
     }
@@ -284,7 +300,8 @@ struct TabBrowser: View {
     }
 
     private func handlePullGeometry(old: CGFloat, new: CGFloat) {
-        guard !reloading else { return }
+        if new >= 0 { pullSpent = false }
+        guard !pullSpent else { return }
         if new < 0 {
             let distance = -new
             if distance >= pullPeak {
@@ -294,15 +311,32 @@ struct TabBrowser: View {
             } else if pullPeak > 0 && distance < pullPeak - 4 {
                 // Offset is recoiling toward zero: the finger lifted.
                 let wasArmed = pullArmed
+                pullSpent = true
                 pullPeak = 0
                 pullArmed = false
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { pullDistance = 0 }
-                if wasArmed { reload(model.page(for: tab)) }
+                if wasArmed, loadFailure != nil {
+                    // The failed address never committed: reloading would load the page before it.
+                    reloading = true
+                    model.retry(tab.id)
+                } else if wasArmed {
+                    reload(model.page(for: tab))
+                }
             }
         } else if old < 0 {
             pullPeak = 0
             pullArmed = false
             pullDistance = 0
+        }
+    }
+
+    private func observePull(_ page: WebPage) {
+        pullObservation?.invalidate()
+        guard let scrollView = backingWebView(of: page)?.scrollView else { return }
+        pullObservation = scrollView.observe(\.contentOffset, options: [.old, .new]) { scrollView, change in
+            let top = scrollView.adjustedContentInset.top
+            let old = (change.oldValue?.y ?? 0) + top, new = (change.newValue?.y ?? 0) + top
+            MainActor.assumeIsolated { handlePullGeometry(old: old, new: new) }
         }
     }
 
