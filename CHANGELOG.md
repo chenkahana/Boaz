@@ -106,6 +106,9 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac: Google Meet's "Use microphone and camera" button now asks for your camera and microphone. It used to do
+  nothing, because Boaz ignored requests from a page's own permission button. If macOS is blocking Boaz, it says so
+  and offers System Settings.
 - Mac: Pressing a link no longer blurs the page while the next one loads. The page stays sharp until the new one
   draws; after a second without it, "Waiting for example.com…" shows at the bottom left. A restored tab's saved look
   is now as sharp as the live page.
