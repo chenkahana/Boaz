@@ -140,6 +140,7 @@ source_set("host") {
     "//chrome/browser/history",
     "//chrome/browser/supervised_user",
     "//chrome/browser/media/webrtc",
+    "//chrome/browser/permissions/system",
     "//chrome/browser/picture_in_picture",
     "//chrome/browser/printing",
     "//chrome/browser/printing:impl",
