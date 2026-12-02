@@ -106,6 +106,9 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- iPhone: Pull to refresh works while a page is loading, including before it first appears and on a site that
+  hasn't answered. A pull no longer stops working for the tab after a link interrupted its reload, and on a page that
+  failed to load, a pull tries again and swipes go back.
 - Mac: When one tab's page crashes, only that tab stops, showing "This Page Stopped Responding" with Reload Page.
   Before, the crash closed the whole browser (#202).
 - Mac: ⌘W on the window's last open page, or Ask switching tabs, no longer closes the whole window. The page
