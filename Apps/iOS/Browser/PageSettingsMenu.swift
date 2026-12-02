@@ -120,9 +120,13 @@ struct PageSettingsPanel: View {
             } label: {
                 NavTile(symbol: "chevron.backward", title: "Back")
             } primaryAction: {
-                if let previous = backList.last { _ = page.load(previous) }
+                if model.backUncoversPage(tab.id) {
+                    model.dismissLoadFailure(tab.id)
+                } else if let previous = backList.last {
+                    _ = page.load(previous)
+                }
             }
-            .disabled(backList.isEmpty)
+            .disabled(backList.isEmpty && !model.backUncoversPage(tab.id))
             Menu {
                 ForEach(forwardList) { item in
                     Button(item.title?.isEmpty == false ? item.title! : item.url.host() ?? item.url.absoluteString) {

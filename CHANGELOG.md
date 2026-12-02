@@ -110,9 +110,12 @@ All notable changes to Boaz are recorded here. The format follows
   draws; after a second without it, "Waiting for example.com…" shows at the bottom left. A restored tab's saved look
   is now as sharp as the live page.
 - iPhone and Mac: The loading bar never moves backwards, and keeps creeping forward while a slow site hasn't answered.
+- iPhone: After a second without the site answering, "Waiting for example.com…" shows at the bottom left, as on
+  the Mac.
 - iPhone: Pull to refresh works while a page is loading, including before it first appears and on a site that
   hasn't answered. A pull no longer stops working for the tab after a link interrupted its reload, and on a page that
-  failed to load, a pull tries again and swipes go back.
+  failed to load, a pull tries again. Swiping back from a link that failed to load returns to the page you pressed it
+  on, not the one before it.
 - Mac: When one tab's page crashes, only that tab stops, showing "This Page Stopped Responding" with Reload Page.
   Before, the crash closed the whole browser (#202). The same holds when macOS ends a background tab's page to free
   memory.

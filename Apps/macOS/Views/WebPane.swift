@@ -136,7 +136,7 @@ private struct ChromiumTabPane: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         if let host = waitingHost, host == adapter.state.pendingHost, adapter.state.awaitingPaint {
-                            ChromiumWaitingLine(host: host)
+                            WaitingLine(host: host)
                         }
                     }
             } else if let preview = browser.chromiumPreview(for: tab.id, url: tab.url) {
@@ -259,22 +259,6 @@ private struct ChromiumTabPane: View {
     }
 }
 
-/// Chrome's status line for a slow site: after a second without the new page painting, which site Boaz is waiting on.
-/// It sits on the old page, which stays readable, and goes the moment the new page paints.
-private struct ChromiumWaitingLine: View {
-    let host: String
-
-    var body: some View {
-        Text("Waiting for \(host)…")
-            .font(.caption).monospacedDigit().lineLimit(1).truncationMode(.middle)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            // Opaque, not a material: nothing blurs the page. Inset so the chip's corner is concentric with the pane's.
-            .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: Radius.icon, style: .continuous))
-            .padding(Radius.card - Radius.icon)
-            .allowsHitTesting(false)
-    }
-}
 #endif
 
 /// One tab's live page. In split view it gets a slim header that focuses the pane when clicked.

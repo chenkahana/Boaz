@@ -34,6 +34,14 @@ struct TabBrowser: View {
     /// One reload per pull: set on release, cleared once the page is back at rest at its top.
     @State private var pullSpent = false
     @State private var pullObservation: NSKeyValueObservation?
+    /// How far a back swipe pulls a failed link's error aside, uncovering the page the link was pressed on. Back to
+    /// zero however the gesture ends, even when a retry takes the error away mid-swipe.
+    @GestureState(resetTransaction: Transaction(animation: Motion.gesture(velocity: 0).animation))
+    private var failureDrag: CGFloat = 0
+    /// The failed address a finished back swipe is sliding away, and how far.
+    @State private var failureSlide: (url: URL, distance: CGFloat)?
+    /// The site the page has waited on for over a second (`AppModel.waitingHosts`).
+    @State private var waitingHost: String?
     /// Deep enough that the bounce off a flick to the top doesn't reload the page.
     private let pullThreshold: CGFloat = 120
 
@@ -94,6 +102,18 @@ struct TabBrowser: View {
                     .padding(.top, 10)
                     .opacity(pullDistance > 2 || reloading ? 1 : 0)
                     .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let waitingHost, waitingHost == model.waitingHosts[tab.id], page.isLoading, loadFailure == nil,
+                   !model.failedTabs.contains(tab.id) {
+                    WaitingLine(host: waitingHost)
+                }
+            }
+            .task(id: model.waitingHosts[tab.id]) {
+                waitingHost = nil
+                guard let host = model.waitingHosts[tab.id] else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { waitingHost = host }
             }
             .overlay {
                 // In the page area: beside the rail, above the bottom bar. Half-open, in the focused pane only.
@@ -246,6 +266,13 @@ struct TabBrowser: View {
                     }
                     .tint(Theme.brand)
                     .background(Color(.systemBackground).ignoresSafeArea().allowsHitTesting(false))
+                    .offset(x: failureSlide.map { $0.url == loadFailure.url ? $0.distance : 0 } ?? failureDrag)
+                    .overlay(alignment: .leading) {
+                        if model.backUncoversPage(tab.id) { backEdge(loadFailure) }
+                    }
+                    .accessibilityAction(.escape) {
+                        if model.backUncoversPage(tab.id) { model.dismissLoadFailure(tab.id) }
+                    }
                 } else if model.failedTabs.contains(tab.id), page.isLoading {
                     ContentUnavailableView {
                         Label(PageFailureKind.unreachable.title, systemImage: PageFailureKind.unreachable.symbol)
@@ -258,6 +285,29 @@ struct TabBrowser: View {
                     .allowsHitTesting(false)
                 }
             }
+    }
+
+    /// The screen's left edge over a failed link's error, standing in for WebKit's back swipe (`backUncoversPage`).
+    private func backEdge(_ failure: LoadFailure) -> some View {
+        GeometryReader { proxy in
+            Color.clear
+                .frame(width: 20)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .updating($failureDrag) { value, drag, _ in drag = max(0, value.translation.width) }
+                    .onEnded { value in
+                        let width = proxy.size.width
+                        guard max(value.translation.width, value.predictedEndTranslation.width) > width / 2,
+                              let url = failure.url else { return }
+                        let left = max(1, width - value.translation.width)
+                        let motion = Motion.gesture(velocity: max(0, value.velocity.width) / left)
+                        withAnimation(motion.animation) { failureSlide = (url, width) } completion: {
+                            model.dismissLoadFailure(tab.id, url: url)
+                            failureSlide = nil
+                        }
+                    })
+        }
+        .ignoresSafeArea()
     }
 
     private func setBarCollapsed(_ collapsed: Bool) {

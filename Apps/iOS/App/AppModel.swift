@@ -134,6 +134,8 @@ final class AppModel {
     var failedTabs: Set<String> = []
     /// What each tab's last load failed with, until a load commits (`followNavigations`). Observed per tab.
     let loadFailures = ObservedDictionary<String, LoadFailure>()
+    /// The site each tab's load is waiting on, from the request until the site answers (the load commits or fails).
+    let waitingHosts = ObservedDictionary<String, String>()
     /// Each live page's one `navigations` subscriber, which lives as long as the page.
     @ObservationIgnored private var navigationTasks: [String: Task<Void, Never>] = [:]
     /// When a page whose content iOS ended loads again on its own.
@@ -540,6 +542,7 @@ final class AppModel {
     private func dropPage(_ id: String) {
         pages[id] = nil
         navigationTasks.removeValue(forKey: id)?.cancel()
+        waitingHosts[id] = nil
         pageRecency.removeAll { $0 == id }
     }
 
@@ -668,10 +671,13 @@ final class AppModel {
                         case .startedProvisionalNavigation:
                             loadFailures[tabID] = nil
                             requested = page.url
+                            waitingHosts[tabID] = page.url?.host()
                             dropStalePendingScroll(tab)
                         case .receivedServerRedirect:
                             requested = page.url
+                            waitingHosts[tabID] = page.url?.host()
                         case .committed:
+                            waitingHosts[tabID] = nil
                             setLoadFailure(LoadFailure(blocked: requested, committed: page.url), for: tabID)
                             requested = nil
                             didCommitLoad(tab)
@@ -698,6 +704,7 @@ final class AppModel {
     }
 
     private func navigationFailed(_ error: any Error, tabID: String) {
+        waitingHosts[tabID] = nil
         guard let page = pages[tabID] else { return }
         if case WebPage.NavigationError.webContentProcessTerminated = error {
             PictureInPicture.controller(of: page)?.pageDidReset()
@@ -755,6 +762,20 @@ final class AppModel {
         guard loadFailures[tabID]?.passes == true else { return }
         logLoad(.retry, tabID)
         retry(tabID)
+    }
+
+    /// A failed link never became the current page, so the page it was pressed on is still loaded under the error:
+    /// Back uncovers that page, as in Safari, rather than leaving it for the one before.
+    func backUncoversPage(_ tabID: String) -> Bool {
+        guard let failure = loadFailures[tabID], failure.kind != .crashed, let failed = failure.url,
+              let current = pages[tabID]?.url else { return false }
+        return current != failed && ["http", "https"].contains(current.scheme?.lowercased() ?? "")
+    }
+
+    /// Back off a failed link's error: the page the link was pressed on shows again. With `url`, only that failure.
+    func dismissLoadFailure(_ tabID: String, url: URL? = nil) {
+        guard url == nil || loadFailures[tabID]?.url == url else { return }
+        setLoadFailure(nil, for: tabID)
     }
 
     /// Try Again: always allowed, and never counted against an ended page's automatic restore.
