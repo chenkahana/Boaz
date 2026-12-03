@@ -124,8 +124,9 @@ final class AskConversation {
         context.surface = surface
         context.withoutSnippets = false
         // A question asked in the panel is answered there, with chips to its pages; nothing opens over the answer.
-        context.answersOnly = surface == .panel && AskClearMatch.isQuestion(question)
-            && !AskClearMatch.isDescription(question)
+        // "Summarize this page" is answered from the page on screen, from either surface: never another tab or space.
+        context.answersOnly = AskClearMatch.isAboutCurrentPage(question)
+            || surface == .panel && AskClearMatch.isQuestion(question) && !AskClearMatch.isDescription(question)
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
         defer { context.liveSession = nil }
