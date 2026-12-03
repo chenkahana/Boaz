@@ -84,6 +84,8 @@ All notable changes to Boaz are recorded here. The format follows
   answer or load no longer flashes one.
 - Mac: The History window no longer says "No History" for a moment while it opens, and searching it narrows the
   list as you type instead of waiting for the lookup.
+- Mac: Ask fetches your other devices' tabs as soon as you switch to Ask, not after you press Return, and never
+  holds an answer more than a second for it. On a slow or offline network, answers used to wait for iCloud.
 - iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
 - Mac: Boaz no longer contacts Google at startup for the current time or to preconnect to a search engine.
 - Mac: Folders in Today are now groups. Their menu says Rename Group…, Ungroup and Archive Group. Archive Group
