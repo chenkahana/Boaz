@@ -169,15 +169,20 @@ final class BoazAcceptanceUITests: XCTestCase {
             record("controls \(id)")
         }
         if let fixture = ProcessInfo.processInfo.environment["BOAZ_ACCEPTANCE_FIXTURE"], !fixture.isEmpty {
-            window.typeKey("y", modifierFlags: [.command, .shift])  // _execute_action
+            // ⌥⇧Y, not ⌘⇧Y: Bitwarden in the cohort suggests ⌘⇧Y, and Chrome gives a contested key to one extension.
+            window.typeKey("y", modifierFlags: [.option, .shift])  // _execute_action
             XCTAssertTrue(app.descendants(matching: .any).matching(labelContaining: "Parity popup").firstMatch
-                .waitForExistence(timeout: 10), "The fixture's ⌘⇧Y shortcut didn't open its popup")
+                .waitForExistence(timeout: 10), "The fixture's ⌥⇧Y shortcut didn't open its popup")
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
             window.typeKey("u", modifierFlags: [.command, .shift])  // open-panel
             let panel = app.descendants(matching: .any)["screen.extensionSidePanel"].firstMatch
             XCTAssertTrue(panel.waitForExistence(timeout: 10), "The fixture's ⌘⇧U shortcut didn't open its side panel")
+            // The command calls sidePanel.open(), which leaves an open panel open in Chrome; its close button closes it.
             window.typeKey("u", modifierFlags: [.command, .shift])
+            sleep(1)
+            XCTAssertTrue(panel.exists, "Opening the side panel again closed it")
+            app.buttons["control.extensionSidePanel.close"].firstMatch.click()
             XCTAssertTrue(panel.waitForNonExistence(timeout: 10), "The side panel didn't close")
             record("fixture shortcut and side panel")
         }
