@@ -139,12 +139,16 @@ struct ArchiveWindow: View {
 struct HistoryWindow: View {
     @Environment(MacModel.self) private var model
     @State private var visits: [HistoryVisit] = []
+    /// The search `visits` answers; nil until the first lookup lands, so the window never claims "No History" early.
+    @State private var answered: String?
     @State private var query = ""
     @State private var selection: HistoryVisit.ID?
     @State private var confirmClear = false
 
     var body: some View {
-        let days = Dictionary(grouping: visits) { Calendar.current.startOfDay(for: $0.visitedAt) }
+        // Until the search for the current text lands, the visits already shown that match it.
+        let shown = answered == query || query.isEmpty ? visits : visits.filter { $0.matches(query) }
+        let days = Dictionary(grouping: shown) { Calendar.current.startOfDay(for: $0.visitedAt) }
             .sorted { $0.key > $1.key }
         List(selection: $selection) {
             ForEach(days, id: \.key) { day, entries in
@@ -175,10 +179,10 @@ struct HistoryWindow: View {
         }
         .accessibilityLabel("History")
         .contextMenu(forSelectionType: HistoryVisit.ID.self) { _ in } primaryAction: { ids in
-            for id in ids { if let visit = visits.first(where: { $0.id == id }) { model.openInMainWindow(visit.url, title: visit.title) } }
+            for id in ids { if let visit = shown.first(where: { $0.id == id }) { model.openInMainWindow(visit.url, title: visit.title) } }
         }
         .overlay {
-            if visits.isEmpty {
+            if shown.isEmpty, answered == query {
                 ContentUnavailableView(query.isEmpty ? "No History" : "No Results", systemImage: "clock",
                                        description: Text(query.isEmpty ? "Pages you visit appear here." : "Try another search."))
             }
@@ -196,11 +200,14 @@ struct HistoryWindow: View {
         .navigationTitle("History")
         .task(id: search) {
             guard let search, let store = model.store else { return }
-            if !search.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+            if !search.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             guard !Task.isCancelled else { return }
             // Follows the database rather than the page: a visit is written after the navigation that records it.
             do {
-                for try await found in store.historyUpdates(matching: search, limit: 1000) { visits = found }
+                for try await found in store.historyUpdates(matching: search, limit: 1000) {
+                    visits = found
+                    answered = search
+                }
             } catch {}
         }
     }
