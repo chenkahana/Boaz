@@ -1,6 +1,6 @@
 # Handoff: Boaz 0.5.0 blockers and perceived speed
 
-Last updated: 2026-12-03. Update after each landed step, and right before any usage limit.
+Last updated: 2026-12-03, after #223 and #224 merged. Update after each landed step, and right before any usage limit.
 
 Rules that hold throughout:
 - PRs go into `release/0.5.0` only, never `master`.
@@ -12,11 +12,11 @@ Rules that hold throughout:
 
 ## 1. Done
 
-Nothing has merged yet. Every item below is an open PR into `release/0.5.0`; see section 2.
+Merged into `release/0.5.0`:
+- **#223** (#220): "summarize this page" never opens another tab or space. Merged as 223a048.
+- **#224** (#221): the source chip is the page that was read; answers are grounded in that page; lists show bullets; a "couldn't finish" retry uses a smaller prompt. Merged as 7c6a194.
 
-**Verified locally**
-- #223 and #224: `swift test --filter "AskAnswersTests|AskGroundingTests"` passes 32 tests.
-- #223 and #224: the CI build passes. Their UI tests had not finished when this note was written.
+How #224 landed: CI passed on its own head. It then got a merge commit to settle the CHANGELOG conflict with #223, and after that merge the BoazKit Ask tests passed (33). The combined tip has not had a full CI run yet (section 3, step 4).
 
 **Not verified**
 - Every PR's app behavior on a running build.
@@ -28,8 +28,6 @@ Every PR here is open into `release/0.5.0`, with its worktree under `~/.worktree
 
 | PR | Branch | Worktree | What | State |
 |---|---|---|---|---|
-| #223 | `fix/ask-this-page` | `fix-ask-this-page` | #220: "summarize this page" never opens another tab or space | build passed, UI tests running |
-| #224 | `fix/ask-answer-accuracy` | `fix-ask-answer-accuracy` | #221: chip = page read, grounded in that page, list bullets, smaller retry | build passed, UI tests running |
 | #225 | `fix/quit-with-password-sheet` | `fix-quit-password-sheet` | #217: ⌘Q dismisses the save-password sheet and quits | CI queued |
 | #226 | `craft/fast-transitions` | `craft-fast-transitions` | rule 21: motion tokens about 0.2 s | CI queued |
 | #227 | `craft/delayed-spinners` | `craft-delayed-spinners` | rule 18: spinners behind `SpinnerGate` | CI queued |
@@ -54,7 +52,7 @@ Every PR except #230 and this one adds a line at the top of `### Fixed` or `### 
    ```sh
    git fetch origin
    git merge origin/release/0.5.0
-   # keep both CHANGELOG lines
+   # keep both CHANGELOG lines: the release one, then this branch's
    git commit
    git push
    ```
@@ -110,7 +108,7 @@ Every PR except #230 and this one adds a line at the top of `### Fixed` or `### 
 ## 4. Open PRs and issues that matter
 
 **Release-blocking issues (label `release-blocking`)**
-- **#220 and #221:** fixed by #223 and #224 once they merge.
+- **#220 and #221:** fixed by #223 and #224, both merged. Close the issues after the acceptance pass.
 - **#217:** fixed by #225 once it merges.
 - **#218:** #230 fixes the two test mistakes. The 1Password popup row still fails: its button opened its welcome tab. That is probably first-run behavior without the 1Password desktop app. Check it in a normal profile before calling it a Boaz bug.
 - **#216 Safe Browsing:** blocked on Chen.
