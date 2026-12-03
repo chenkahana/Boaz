@@ -20,11 +20,10 @@ jobs:
       DRY_RUN: "47201758834"
       ID: com.chenkahana.boaz
       URL: https://testsafebrowsing.appspot.com/s/phishing.html
-      OUT: ${{ runner.temp }}/probe
     steps:
       - name: Install the dry-run app
         run: |
-          mkdir -p "$OUT" "$RUNNER_TEMP/dmg"
+          mkdir -p "$RUNNER_TEMP/probe" "$RUNNER_TEMP/dmg"
           gh run download "$DRY_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/dmg"
           (cd "$RUNNER_TEMP/dmg" && shasum -a 256 -c Boaz.dmg.sha256)
           mount=$(mktemp -d)
@@ -47,27 +46,27 @@ jobs:
         run: |
           open -a /Applications/Boaz.app "$URL"
           sleep 45
-          screencapture -x "$OUT/1-first-load-45s.png"
+          screencapture -x "$RUNNER_TEMP/probe/1-first-load-45s.png"
           pid=$(pgrep -x Boaz | head -1)
           # The key reached the process? Count and length only.
           ps -E -ww -p "$pid" -o command= 2>/dev/null | tr ' ' '\n' | grep '^GOOGLE_API_KEY=' | awk '{print "process env GOOGLE_API_KEY length:", length($0) - 15}' || true
           ps -E -ww -p "$pid" -o command= 2>/dev/null | grep -c 'GOOGLE_API_KEY=' | sed 's/^/process env GOOGLE_API_KEY count: /' || true
           for minute in 1 2 3 4 5 6 7 8; do
             sleep 60
-            echo "== after $minute min" >> "$OUT/safe-browsing-dirs.txt"
+            echo "== after $minute min" >> "$RUNNER_TEMP/probe/safe-browsing-dirs.txt"
             find "$HOME/Library/Application Support/Boaz" -type d -name "Safe Browsing*" -print0 2>/dev/null \
-              | xargs -0 -I{} sh -c 'echo "dir: {}"; ls -la "{}"' >> "$OUT/safe-browsing-dirs.txt" 2>&1 || true
+              | xargs -0 -I{} sh -c 'echo "dir: {}"; ls -la "{}"' >> "$RUNNER_TEMP/probe/safe-browsing-dirs.txt" 2>&1 || true
             if find "$HOME/Library/Application Support/Boaz" -path "*Safe Browsing*" -type f -size +10k 2>/dev/null | grep -q .; then
               echo "lists present after $minute min"; break
             fi
           done
-          cat "$OUT/safe-browsing-dirs.txt"
+          cat "$RUNNER_TEMP/probe/safe-browsing-dirs.txt"
           open -a /Applications/Boaz.app "$URL"
           sleep 30
-          screencapture -x "$OUT/2-after-lists.png"
+          screencapture -x "$RUNNER_TEMP/probe/2-after-lists.png"
           log show --last 12m --style compact --predicate 'process == "Boaz" OR process BEGINSWITH "Boaz Helper"' 2>/dev/null \
-            | grep -i -E "safe.?browsing|safebrowsing|v4_|v5_|database_manager|api key|API_KEY" | grep -v -i "AIza" | tail -60 > "$OUT/log-safe-browsing.txt" || true
-          wc -l "$OUT/log-safe-browsing.txt"
+            | grep -i -E "safe.?browsing|safebrowsing|v4_|v5_|database_manager|api key|API_KEY" | grep -v -i "AIza" | tail -60 > "$RUNNER_TEMP/probe/log-safe-browsing.txt" || true
+          wc -l "$RUNNER_TEMP/probe/log-safe-browsing.txt"
           osascript -e 'tell application id "com.chenkahana.boaz" to quit' || true
 
       - name: Upload the evidence
