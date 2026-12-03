@@ -685,7 +685,10 @@ private final class ChromiumApplication: NSObject {
             forceQuit()
             return
         }
-        if NSApp.windows.contains(where: { $0.attachedSheet != nil }) {
+        // Quitting answers the save-password offer "Not Now", as Chrome drops its bubble; other sheets wait.
+        let offer = ChromiumPasswordSave.shared.sheet
+        ChromiumPasswordSave.shared.dismiss()
+        if NSApp.windows.contains(where: { $0.attachedSheet != nil && $0.attachedSheet !== offer }) {
             if quitWaiting { forceQuit() } else { quitWaiting = true }
             return
         }
