@@ -96,7 +96,7 @@ struct WebStoreInstallView: View {
             TextField("chromewebstore.google.com/detail/…", text: $text).textFieldStyle(.roundedBorder).onSubmit(install)
             if let error { Text(error).font(.callout).foregroundStyle(.red) }
             HStack {
-                if working { ProgressView().controlSize(.small) }
+                DelayedProgressView(isLoading: working).controlSize(.small)
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Install", action: install).keyboardShortcut(.defaultAction)

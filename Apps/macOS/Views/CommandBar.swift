@@ -249,7 +249,7 @@ struct CommandBar: View {
         HStack(spacing: 10) {
             switch askStatus {
             case .running:
-                ProgressView().controlSize(.small).frame(width: 20)
+                DelayedProgressView(isLoading: true).controlSize(.small).frame(width: 20)
                 Text("Looking through your tabs and pages…")
             case .answered(let answer):
                 Image(systemName: "sparkles").frame(width: 20)

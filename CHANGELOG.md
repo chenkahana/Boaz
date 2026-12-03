@@ -78,6 +78,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
+- Mac: Spinners in Peek, Ask, page summaries and the extension installer wait 200 ms before showing, so a quick
+  answer or load no longer flashes one.
 - iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
 - Mac: Boaz no longer contacts Google at startup for the current time or to preconnect to a search engine.
 - Mac: Folders in Today are now groups. Their menu says Rename Group…, Ungroup and Archive Group. Archive Group
