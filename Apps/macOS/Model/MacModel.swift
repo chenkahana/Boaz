@@ -249,16 +249,32 @@ final class MacModel {
         }
     }
 
-    /// Right before Ask answers: what other devices changed since the last check (at most every 15 seconds), with
+    /// When Ask opens, in the background: what other devices changed since the last check (at most every 15 seconds), with
     /// the iPhone's new page summaries copied into page memory, so a page just read on the iPhone is found. The
     /// Mac app gets no iCloud pushes, so otherwise it waits for the next check below.
-    func catchUpForAsk() async {
+    func startAskCatchUp() {
         guard let sync, Date.now.timeIntervalSince(lastAskCatchUp) > 15 else { return }
         lastAskCatchUp = .now
-        await sync.syncNow()
-        await PageMemoryCapture.shared.ingest()
+        askCatchingUp = true
+        Task {
+            await sync.syncNow()
+            await PageMemoryCapture.shared.ingest()
+            askCatchingUp = false
+        }
     }
+
+    /// The catch-up (`startAskCatchUp`), waited for at most `askCatchUpWait`: a slow or offline network never holds an
+    /// answer longer. Ask mode opening starts it, so by the time a question is asked it has usually finished.
+    func catchUpForAsk() async {
+        startAskCatchUp()
+        let deadline = ContinuousClock.now + Self.askCatchUpWait
+        while askCatchingUp, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+    static let askCatchUpWait = Duration.seconds(1)
     @ObservationIgnored private var lastAskCatchUp = Date.distantPast
+    @ObservationIgnored private var askCatchingUp = false
 
     /// CloudKit pushes can go missing, and a Mac browser can stay frontmost for hours, so the app checks for
     /// changes from other devices every couple of minutes while it's in use, or every ten in Low Power Mode.
@@ -1044,13 +1060,13 @@ final class MacModel {
     func showToast(_ message: String, canUndo: Bool = false, action: Toast.Action? = nil) {
         let toast = Toast(message: message, canUndo: canUndo, action: action)
         let canUndo = canUndo || action != nil
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { self.toast = toast }
+        withMotion(.standard) { self.toast = toast }
         // Toasts are visual only; VoiceOver hears them, and gets longer to reach Undo.
         AccessibilityNotification.Announcement(message).post()
         let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
         Task {
             try? await Task.sleep(for: .seconds(UITestMode.toastSeconds ?? (canUndo ? (voiceOver ? 10 : 5) : 2.5)))
-            if self.toast == toast { withAnimation(.easeOut(duration: 0.25)) { self.toast = nil } }
+            if self.toast == toast { withMotion(.standard) { self.toast = nil } }
         }
     }
 }
