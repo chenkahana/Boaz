@@ -70,6 +70,26 @@ def rebrand_localized_strings(app, distribution):
             plistlib.dump(localized, stream, fmt=plistlib.FMT_BINARY)
 
 
+GOOGLE_API_KEY_FORMAT = re.compile(r'[A-Za-z0-9_-]{30,60}')
+
+
+def launch_environment(environ):
+    """The Google API key Chromium reads at launch, for the production app's Info.plist (LSEnvironment).
+
+    Safe Browsing needs an API key and the base is not built with one. Chromium takes GOOGLE_API_KEY from its
+    environment, so the release build passes the key in BOAZ_GOOGLE_API_KEY (the repository secret GOOGLE_API_KEY) and
+    it lands in the signed app, not in git. It is a restricted key (Safe Browsing API only), which any shipped
+    browser exposes anyway. Nothing here prints it. Without the variable the app is unchanged. A value that does not
+    look like a key fails the build instead of shipping a broken one.
+    """
+    key = (environ.get('BOAZ_GOOGLE_API_KEY') or '').strip()
+    if not key:
+        return {}
+    if not GOOGLE_API_KEY_FORMAT.fullmatch(key):
+        raise RuntimeError('BOAZ_GOOGLE_API_KEY is not shaped like a Google API key; not shipping it')
+    return {'GOOGLE_API_KEY': key}
+
+
 def rebrand_notification_helpers(app, icon):
     """The alerts helpers post Boaz's notifications; macOS shows their name and icon on each one and in Settings."""
     helpers = sorted((app / 'Contents/Frameworks/Chromium Framework.framework/Helpers').glob('* (*Alerts).app'))
@@ -168,6 +188,9 @@ def assemble(base, receipt, output, native_launch=False, production_version=None
                              'CFBundleDisplayName': 'Boaz', 'BoazDistributionChannel': 'production',
                              'CrProductDirName': 'Boaz/Chromium',
                              'CFBundleShortVersionString': production_version, 'CFBundleVersion': production_build})
+            environment = launch_environment(os.environ)
+            if environment:
+                metadata['LSEnvironment'] = {**metadata.get('LSEnvironment', {}), **environment}
         else:
             metadata['SUEnableAutomaticChecks'] = False
             metadata.pop('SUFeedURL', None)
