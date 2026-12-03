@@ -1044,13 +1044,13 @@ final class MacModel {
     func showToast(_ message: String, canUndo: Bool = false, action: Toast.Action? = nil) {
         let toast = Toast(message: message, canUndo: canUndo, action: action)
         let canUndo = canUndo || action != nil
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { self.toast = toast }
+        withMotion(.standard) { self.toast = toast }
         // Toasts are visual only; VoiceOver hears them, and gets longer to reach Undo.
         AccessibilityNotification.Announcement(message).post()
         let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
         Task {
             try? await Task.sleep(for: .seconds(UITestMode.toastSeconds ?? (canUndo ? (voiceOver ? 10 : 5) : 2.5)))
-            if self.toast == toast { withAnimation(.easeOut(duration: 0.25)) { self.toast = nil } }
+            if self.toast == toast { withMotion(.standard) { self.toast = nil } }
         }
     }
 }

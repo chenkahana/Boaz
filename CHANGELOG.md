@@ -78,6 +78,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
+- Mac and iPhone: Panels, toasts, the command bar and switching spaces animate in about 0.2 s instead of up to
+  0.45 s, so the app keeps up with you.
 - iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
 - Mac: Boaz no longer contacts Google at startup for the current time or to preconnect to a search engine.
 - Mac: Folders in Today are now groups. Their menu says Rename Group…, Ungroup and Archive Group. Archive Group
