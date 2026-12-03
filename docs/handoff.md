@@ -1,6 +1,6 @@
 # Handoff: Boaz 0.5.0 blockers and perceived speed
 
-Last updated: 2026-12-03, after all eight PRs merged (tip 364e58a); acceptance in progress. Update after each landed step, and right before any usage limit.
+Last updated: 2026-12-03, acceptance pass done on d4b3d2a (code = 364e58a): verdict NO-GO. Update after each landed step, and right before any usage limit.
 
 Rules that hold throughout:
 - PRs go into `release/0.5.0` only, never `master`.
@@ -21,12 +21,33 @@ Merged into `release/0.5.0`:
 - **#228** (rules 14, 19, 20): the History window has no false "No History", and search narrows as you type, after 100 ms. Merged as 77da856.
 - **#229** (rules 16, 17): Ask's iCloud catch-up starts when Ask opens, and a question waits at most 1 s for it. Merged as 0a2c0ff.
 - **#230** (#218): the acceptance fixture's shortcut is ⌥⇧Y, and the side panel closes by its button. Merged as 364e58a.
+- **#231**: this note. Merged as d4b3d2a.
 
-How #224 and #225 landed: CI passed on its own head. It then got a merge commit to settle the CHANGELOG conflict with #223, and after that merge the BoazKit Ask tests passed (33). The combined tip has not had a full CI run yet (section 3, step 4).
+Each PR's own CI passed before it merged. Its CHANGELOG conflict was settled with an added merge commit.
+
+**Acceptance pass on the tip**
+- **CI** on d4b3d2a (run 47086137019): green.
+- **Release dry run** on 364e58a (run 47070684813): success. Artifact `Boaz-0.5.0`, 252 MB.
+- **Runtime acceptance** on that DMG (run 47088521130):
+  - Now pass: the `passwords:` quit rows, and the fixture's ⌥⇧Y shortcut.
+  - The runner showed no save-password offer, so the #217 path itself was **not** exercised.
+  - Still fail:
+    - the side panel's ✕ does not close it (a real bug, must-have #4; evidence on #218);
+    - the 1Password popup;
+    - "parity fixture loaded unpacked under its store ID" (baseline);
+    - "uBlock Origin Lite blocked the known ad script" (baseline);
+    - the Chrome Web Store rows: "store unreachable", which is inconclusive on CI.
+- **Upgrade acceptance** v0.4.48 → dry-run DMG (run 47088526687): identical to the GO baseline (46952286390), plus one more pass. No regressions.
+
+**Verdict: NO-GO.**
+1. #216 Safe Browsing is not built (no API key).
+2. #200 Web Store install is not fixed.
+3. The extension side panel's close button doesn't close it (#218, must-have #4).
+4. #217 is fixed in code but not runtime-verified: no save offer appeared on the runner.
+5. 1Password popup (#218), unverified.
 
 **Not verified**
-- Every PR's app behavior on a running build.
-- The acceptance rows, until the acceptance pass runs (section 3).
+- The new behavior of #223, #224, #226–#229 on a running build. CI and unit tests cover compilation and pure logic only.
 
 ## 2. In flight
 
@@ -34,16 +55,19 @@ Every PR here is open into `release/0.5.0`, with its worktree under `~/.worktree
 
 | PR | Branch | Worktree | What | State |
 |---|---|---|---|---|
-| — | `accept/0.5.0-candidate-2` | `accept-050-candidate-2` | scratch: 364e58a + c0c5616 (acceptance reads a dry-run DMG) | pushed; never merge |
-| — | run 47070626709 | — | CI on the 364e58a push | queued |
-| — | run 47070684813 | — | Release dry run on 364e58a | queued |
-| this PR | `docs/handoff` | `docs-handoff` | this note | open |
-
-Every PR except #230 and this one adds a line at the top of `### Fixed` or `### Changed` in `CHANGELOG.md`. After the first PR merges, the others will conflict there.
+No PRs are open. The scratch branch `accept/0.5.0-candidate-2` (worktree `accept-050-candidate-2`) is the tip plus c0c5616, so acceptance reads a dry-run DMG. Never merge it.
 
 ## 3. Next steps, in order
 
-Steps 1–3 are done for all eight PRs. Resume at step 4.
+Steps 1–7 are done (verdict NO-GO). Next:
+
+- **A.** Fix the side panel close in a live dev build. Start at `ChromiumAppWindow.sidePanel.close` → `close_extension_side_panel(front.handle)` → `NativeSidePanel::Hide`. This is a Chromium host change, so it needs a new Chromium base after the fix.
+- **B.** #216: when Chen adds the Safe Browsing key secret, wire it into the build. That also needs a new base.
+- **C.** #200: investigate what the store checks, in a headed, non-automated build.
+- **D.** Verify #217 by hand on a dev build: sign in on the `/login` fixture, get the save offer, press ⌘Q.
+- **E.** Then repeat steps 4–7 below.
+
+Steps 1–7, for the next round of PRs:
 
 1. **Merge each PR as soon as its CI is green.** Check it first:
 
@@ -116,8 +140,10 @@ Steps 1–3 are done for all eight PRs. Resume at step 4.
 
 **Release-blocking issues (label `release-blocking`)**
 - **#220 and #221:** fixed by #223 and #224, both merged. Close the issues after the acceptance pass.
-- **#217:** fixed by #225 (merged). The acceptance pass confirms it: the `passwords:` quit row.
-- **#218:** #230 fixes the two test mistakes. The 1Password popup row still fails: its button opened its welcome tab. That is probably first-run behavior without the 1Password desktop app. Check it in a normal profile before calling it a Boaz bug.
+- **#217:** fixed in code by #225 (merged). The quit rows pass, but no save offer appeared on the runner, so the fix still needs a manual check (step D).
+- **#218:** #230 fixed the two test mistakes, and ⌥⇧Y now passes. Still open:
+  - The side panel ✕ doesn't close the panel: a real bug (comment on #218).
+  - 1Password opens its welcome tab, not a popup: probably first-run behavior without the desktop app.
 - **#216 Safe Browsing:** blocked on Chen.
   - There is no Google Safe Browsing API key in the repo secrets.
   - Chen creates one in his Google Cloud account (Safe Browsing API enabled) and adds it as a secret.
