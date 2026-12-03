@@ -43,8 +43,9 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 ## Motion
 
 - Curves come from the tokens in `Apps/Shared/Theme/Motion.swift`, never from literals: `quick` for hover, press and
-  selection (`SidebarStyle.motion`, smooth 0.2 s on the Mac), `standard` for panels and list changes, `emphasized`
-  for presenting a hero, and `gesture(velocity:)` for anything a finger lets go of, carrying its speed.
+  selection (`SidebarStyle.motion`, smooth 0.2 s on the Mac), `standard` for panels, list changes and toasts (smooth
+  0.2 s), `emphasized` for presenting a hero and the space switch (a 0.25 s spring), and `gesture(velocity:)` for
+  anything a finger lets go of, carrying its speed. A transition takes about 0.2 s: longer reads as the app being slow.
 - With Reduce Motion, nothing moves or scales: hover lifts stay put and the space switch cross-fades. The tokens
   read the setting themselves (`withMotion(_:)` in models, `.motion(_:value:)` in views).
 

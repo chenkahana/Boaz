@@ -277,7 +277,7 @@ struct WindowBackdrop: View {
         // A translucent theme lets the desktop's colors through: the lighter blur shows more of them.
         .background(BlurredBackdrop(blending: blending,
                                     material: !browser.isIncognito && style.opacity < 1 ? .fullScreenUI : .underWindowBackground))
-        .animation(.easeInOut(duration: 0.45), value: browser.currentSpace)
+        .motion(.emphasized, value: browser.currentSpace)
     }
 }
 
@@ -500,7 +500,7 @@ private struct EmptyContent: View {
                                center: .center, startRadius: 0, endRadius: 520)
             }
         }
-        .animation(.smooth(duration: 0.4), value: browser.currentSpace?.id)
+        .motion(.emphasized, value: browser.currentSpace?.id)
     }
 }
 

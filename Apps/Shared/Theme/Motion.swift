@@ -27,20 +27,20 @@ enum Motion {
         case let (.gesture(velocity), false):
             .interpolatingSpring(duration: 0.42, bounce: 0.1, initialVelocity: velocity)
         case (.standard, true): .easeInOut(duration: 0.2)
-        case (.emphasized, true): .easeInOut(duration: 0.25)
+        case (.emphasized, true): .easeInOut(duration: 0.2)
         case (.gesture, true): .easeOut(duration: 0.2)
         }
     }
 
     #if os(macOS)
     private static let quickCurve = Animation.smooth(duration: 0.2)
-    private static let standardCurve = Animation.smooth(duration: 0.25)
-    private static let emphasizedCurve = Animation.spring(duration: 0.4, bounce: 0.1)
+    private static let standardCurve = Animation.smooth(duration: 0.2)
+    private static let emphasizedCurve = Animation.spring(duration: 0.25, bounce: 0.1)
     static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     #else
     private static let quickCurve = Animation.snappy(duration: 0.2)
-    private static let standardCurve = Animation.smooth(duration: 0.3)
-    private static let emphasizedCurve = Animation.spring(duration: 0.45, bounce: 0.12)
+    private static let standardCurve = Animation.smooth(duration: 0.2)
+    private static let emphasizedCurve = Animation.spring(duration: 0.25, bounce: 0.12)
     static var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
     #endif
 }
