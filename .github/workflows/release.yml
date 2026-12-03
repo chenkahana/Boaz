@@ -176,6 +176,8 @@ jobs:
         env:
           BOAZ_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           BOAZ_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          # Safe Browsing key (restricted to the Safe Browsing API). Optional: without it the app ships without Safe Browsing.
+          BOAZ_GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           IDENTITY: ${{ steps.keys.outputs.identity }}
         run: |
           output="$ROOT/artifacts/release-$VERSION"
