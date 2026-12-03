@@ -189,6 +189,9 @@ struct AskAnswersTests {
         #expect(link.runs.allSatisfy { $0.link == nil })
         let title = AskAnswerText.rendered("Open \(AskAnswerText.quoted("*New* [arrivals]_2_")) now.")
         #expect(String(title.characters) == "Open “\(i("*New* [arrivals]_2_"))” now.")
+        // List items show as bullets, not raw asterisks; bold inside one still renders.
+        let list = AskAnswerText.rendered("You need:\n* 1 cup lentils\n- 2 carrots\n  + **4 cups** broth")
+        #expect(String(list.characters) == "You need:\n• 1 cup lentils\n• 2 carrots\n  • 4 cups broth")
         // Too long to parse: shown as it is.
         let long = String(repeating: "**a** ", count: 1_000)
         #expect(String(AskAnswerText.rendered(long).characters) == long)
