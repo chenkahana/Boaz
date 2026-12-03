@@ -124,9 +124,11 @@ final class AskConversation {
         context.opened = nil
         context.surface = surface
         context.withoutSnippets = false
+        context.readActiveID = nil
         // A question asked in the panel is answered there, with chips to its pages; nothing opens over the answer.
-        context.answersOnly = surface == .panel && AskClearMatch.isQuestion(question)
-            && !AskClearMatch.isDescription(question)
+        // "Summarize this page" is answered from the page on screen, from either surface: never another tab or space.
+        context.answersOnly = AskClearMatch.isAboutCurrentPage(question)
+            || surface == .panel && AskClearMatch.isQuestion(question) && !AskClearMatch.isDescription(question)
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
         defer { context.liveSession = nil }
@@ -175,8 +177,9 @@ final class AskConversation {
         } catch where Self.restarts(after: error) && context.opened == nil && !Task.isCancelled {
             if AIFeatures.isContextOverflow(error) {
                 notice = "Earlier messages were summarized to make room."
-            } else if Self.isUnsupportedLanguage(error) {
-                // Page text tipped the language check: once more in a new session, by titles only.
+            } else if Self.isUnsupportedLanguage(error) || AIFeatures.message(for: error) == AIFeatures.couldNotFinish {
+                // Page text tipped the language check, or the model gave up: once more in a new session, by titles
+                // only, so the retry is a smaller prompt rather than the same one.
                 context.withoutSnippets = true
             }
             // The new session starts with the earlier turns, cut to a small share of the window.
@@ -195,9 +198,12 @@ final class AskConversation {
         turns[index].chips = chips(for: raw)
         // A question about "it" is answered from it alone (under each id it was listed with), not from another tab
         // the turn listed; one about "them", from every tab and page the last turn named.
-        let referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier)
+        // A question about the page on screen, once it was read, is answered from that page: another tab's snippet
+        // can't lend it a number.
+        var referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier).map(\.id)
+        if referred.isEmpty, let read = context.readActiveID { referred = [read] }
         let sources = referred.isEmpty ? context.heard
-            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0.id) }))
+            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0) }))
         if AskGrounding.isGrounded(raw, in: sources) {
             turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
         } else {
@@ -405,8 +411,9 @@ final class AskConversation {
             chips.append(chip(context.ledger.issue(opened.target), opened.title, opened: true))
         }
         var ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
-        // Only the pages the answer cites; with none cited, the best match it most likely drew on, not every candidate.
-        if context.opened == nil, ids.isEmpty { ids = Array(matchIDs.prefix(1)) }
+        // Only the pages the answer cites; with none cited, the page it read, else the best match it most likely drew
+        // on, not every candidate.
+        if context.opened == nil, ids.isEmpty { ids = context.readActiveID.map { [$0] } ?? Array(matchIDs.prefix(1)) }
         for id in ids {
             guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
             chips.append(chip(id, title, opened: false))

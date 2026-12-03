@@ -291,7 +291,7 @@ private struct TurnView: View {
                 Text(turn.renderedAnswer).textSelection(.enabled)
             } else if answering {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
+                    DelayedProgressView(isLoading: true).controlSize(.small)
                     Text("Looking through your tabs and pages…").foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
