@@ -1,0 +1,185 @@
+# Handoff: Boaz 0.5.0 blockers and perceived speed
+
+Last updated: 2026-12-03. Update after each landed step, and right before any usage limit.
+
+Rules that hold throughout:
+- PRs go into `release/0.5.0` only, never `master`.
+- Never merge #212: it publishes the DMG and needs Chen's explicit call.
+- Don't change `docs/must-haves.md`.
+- Add commits only: no force-push, no amend.
+- The developer never signs off their own work: the acceptance pass gives the GO or NO-GO.
+- Keep personal data out of the repo: no screenshots, tabs or history of Chen's.
+
+## 1. Done
+
+Nothing has merged yet. Every item below is an open PR into `release/0.5.0`; see section 2.
+
+**Verified locally**
+- #223 and #224: `swift test --filter "AskAnswersTests|AskGroundingTests"` passes 32 tests.
+- #223 and #224: the CI build passes. Their UI tests had not finished when this note was written.
+
+**Not verified**
+- Every PR's app behavior on a running build.
+- The acceptance rows, until the acceptance pass runs (section 3).
+
+## 2. In flight
+
+Every PR here is open into `release/0.5.0`, with its worktree under `~/.worktrees/Boaz/`.
+
+| PR | Branch | Worktree | What | State |
+|---|---|---|---|---|
+| #223 | `fix/ask-this-page` | `fix-ask-this-page` | #220: "summarize this page" never opens another tab or space | build passed, UI tests running |
+| #224 | `fix/ask-answer-accuracy` | `fix-ask-answer-accuracy` | #221: chip = page read, grounded in that page, list bullets, smaller retry | build passed, UI tests running |
+| #225 | `fix/quit-with-password-sheet` | `fix-quit-password-sheet` | #217: ⌘Q dismisses the save-password sheet and quits | CI queued |
+| #226 | `craft/fast-transitions` | `craft-fast-transitions` | rule 21: motion tokens about 0.2 s | CI queued |
+| #227 | `craft/delayed-spinners` | `craft-delayed-spinners` | rule 18: spinners behind `SpinnerGate` | CI queued |
+| #228 | `craft/history-instant` | `craft-history-instant` | rules 14, 19, 20: History window | CI queued |
+| #229 | `craft/ask-catch-up-background` | `craft-ask-catchup` | rules 16, 17: Ask iCloud catch-up in the background, 1 s cap | CI queued |
+| #230 | `fix/extension-controls` | `fix-extension-controls` | #218: test fixes (⌥⇧Y fixture key, side panel closes by its button) | CI queued |
+| this PR | `docs/handoff` | `docs-handoff` | this note | open |
+
+Every PR except #230 and this one adds a line at the top of `### Fixed` or `### Changed` in `CHANGELOG.md`. After the first PR merges, the others will conflict there.
+
+## 3. Next steps, in order
+
+1. **Merge each PR as soon as its CI is green.** Check it first:
+
+   ```sh
+   gh pr checks <n>
+   gh pr view <n> --json state,mergeable
+   ```
+
+2. **Fix a CHANGELOG conflict with an added commit,** never a rebase. In that PR's worktree:
+
+   ```sh
+   git fetch origin
+   git merge origin/release/0.5.0
+   # keep both CHANGELOG lines
+   git commit
+   git push
+   ```
+
+3. **Merge:**
+
+   ```sh
+   gh pr merge <n> --squash
+   ```
+
+   If a review is required, approve the PR in Chrome as chenkahana. Then:
+
+   ```sh
+   git log origin/release/0.5.0
+   ```
+
+   and check that the change landed.
+
+4. **Run CI on the new tip** once all are merged:
+
+   ```sh
+   gh workflow run ci.yml --ref release/0.5.0
+   ```
+
+   It must be green.
+
+5. **Release dry run.** It builds, signs and notarizes, and publishes nothing:
+
+   ```sh
+   gh workflow run release.yml --ref release/0.5.0 -f dry_run=true
+   ```
+
+   None of the PRs change Chromium base inputs, so the existing base (`python3 Tools/chromium/chromium-base.py key`) is reused.
+
+6. **Runtime and upgrade acceptance on that DMG.**
+   - Make a new scratch branch from the new tip and cherry-pick `c0c5616`, which points the acceptance workflows at an unpublished dry-run DMG.
+   - The branch is `accept/0.5.0-candidate-2`; never force-push the old one.
+   - Run the acceptance workflows on that branch:
+
+     ```sh
+     gh workflow run runtime-acceptance.yml --ref accept/0.5.0-candidate-2 -f tag=v0.5.0-candidate -f cohort=all -f dmg_run=<dry-run id>
+     gh workflow run upgrade-acceptance.yml --ref accept/0.5.0-candidate-2 -f to_run=<dry-run id>
+     # check the upgrade workflow's from/to inputs: gh workflow view upgrade-acceptance.yml
+     ```
+
+   - Rows to watch:
+     - `passwords: … exit within 10 s of quitting` (#217)
+     - `testExtensionControls` (#218)
+     - the Chrome Web Store rows (#200)
+
+7. **Give a plain GO or NO-GO** with ranked issues. One line per landed PR.
+
+## 4. Open PRs and issues that matter
+
+**Release-blocking issues (label `release-blocking`)**
+- **#220 and #221:** fixed by #223 and #224 once they merge.
+- **#217:** fixed by #225 once it merges.
+- **#218:** #230 fixes the two test mistakes. The 1Password popup row still fails: its button opened its welcome tab. That is probably first-run behavior without the 1Password desktop app. Check it in a normal profile before calling it a Boaz bug.
+- **#216 Safe Browsing:** blocked on Chen.
+  - There is no Google Safe Browsing API key in the repo secrets.
+  - Chen creates one in his Google Cloud account (Safe Browsing API enabled) and adds it as a secret.
+  - Then the key gets wired into the Chromium build. Changing build inputs needs a new Chromium base (`docs/release.md`, "Chromium base").
+- **#200 Web Store "Switch to Chrome":** not fixed.
+  - Probed with Chrome for Testing: the banner and a disabled "Add to Chrome" show with and without a "Google Chrome" UA-CH brand, even though `chrome.webstorePrivate` and `chrome.management` exist on the page.
+  - So the brand list is not the cause. The next lead is what the store checks beyond the brand, in a non-automated, headed build.
+- **#212:** the launch PR. Don't merge it.
+- **#222:** documents in `docs/ask.md` that Ask searching all spaces and profiles is intended (#219, closed).
+
+## 5. How to resume
+
+**Repo and worktrees**
+- Repo: `/Users/chenk/Boaz`, remote `chenkahana/Boaz`. gh is signed in as `ChenK14`.
+- Worktrees live in `~/.worktrees/Boaz/<name>`.
+
+**Build and test**
+- `make kit-test` runs the BoazKit unit tests. For a narrower run:
+
+  ```sh
+  cd Packages/BoazKit
+  swift test --filter <Suite>
+  ```
+
+- `make mac` builds the Mac app.
+- `make uitest` runs the UI tests.
+- CI (`ci.yml`) builds BoazKit, the iPhone and Mac apps, and runs the Mac UI tests. A run takes about 40 minutes, and runners take one job at a time.
+
+**Acceptance**
+- `runtime-acceptance.yml` and `upgrade-acceptance.yml` run on a throwaway CI Mac against a release tag or a dry-run DMG; see section 3, step 6.
+- Results are in the run artifact, in `results.md` and the `.xcresult` bundles:
+
+  ```sh
+  gh run download <id>
+  xcrun xcresulttool export attachments --path <bundle> --output-path <dir>
+  ```
+
+**Chromium host changes**
+- Build on the build Mac (`/Volumes/BoazBuild`), then upload a new base. The steps are in `docs/release.md` ("Chromium base").
+- The release fails with "base not uploaded" until that's done.
+
+**Steps that need Chen's Mac or phone**
+- Any GUI check on the installed app.
+  - First run `pgrep -x CptHost`. If a screen share is running, stop.
+  - Don't touch the clipboard, and never type passwords or one-time codes.
+- iPhone UI goes on the Simulator. The physical iPhone is only for Mac–iPhone sync.
+- Demo shots of Ask use a clean profile with public pages only (`docs/ask.md`).
+
+## 6. Known traps
+
+**Ask**
+- Ask searches every profile on purpose. A result list on Chen's real profile shows his own tabs and history, so never capture it for the site.
+- On Chen's profile, opening the wrong tab can load a work sign-in tab, which raises the system's sign-in prompts. Cancel them; never type into them.
+
+**Machine and GUI**
+- Don't add a virtual display on Chen's Mac: it became the main display and mirrored a monitor.
+- The lid is closed, so there is no native 2x capture.
+- AppleScript control of Boaz from the terminal triggers a macOS automation prompt. Use keyboard or accessibility automation instead.
+
+**Shell and git**
+- zsh fails on `'"'"'` quoting inside long `gh pr create --body` strings. Write the body to a file and use `--body-file`.
+- CHANGELOG entries from parallel PRs conflict. Resolve with an added merge commit, never a force-push.
+
+**CI and access**
+- The Chrome Web Store rows in CI can come back "store unreachable" (inconclusive). Re-run before judging.
+- `chenkahana/design` (the craft rules) returns 404 for the `ChenK14` gh token and in Chrome, so the B2 audit used the rule names from Chen's message. Rule 15 (optimistic UI) has not been audited yet.
+
+**Model**
+- Apple's cloud model (`PrivateCloudComputeLanguageModel`) needs macOS 27, while the app targets macOS 26.
+- If it's ever used, change the README and privacy wording in the same PR.
