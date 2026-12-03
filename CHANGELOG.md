@@ -78,6 +78,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
+- Mac: The History window no longer says "No History" for a moment while it opens, and searching it narrows the
+  list as you type instead of waiting for the lookup.
 - iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
 - Mac: Boaz no longer contacts Google at startup for the current time or to preconnect to a search engine.
 - Mac: Folders in Today are now groups. Their menu says Rename Group…, Ungroup and Archive Group. Archive Group
