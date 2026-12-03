@@ -26,6 +26,8 @@ final class AskToolContext {
     /// Whether this turn's question is about the tab the person is looking at (`AskClearMatch.isAbout`). Only then
     /// does `readActivePage` read it: another page's text, read for nothing, makes the model repeat it or fail.
     var asksAboutActivePage = true
+    /// The id of the tab `readActivePage` read this turn, if it read one: the page the answer comes from.
+    var readActiveID: String?
     /// Every text this conversation's session was given (its prompts and tool results): an answer states only the
     /// times, prices and dates these hold (`AskGrounding`). Starts over with each new session.
     var heard: [String] = []
@@ -518,6 +520,7 @@ final class AskToolContext {
               let page = engine.adapter as? ChromiumEnginePageAdapter, !page.profile.isPrivate,
               let text = try? await PageText.extractThrowing(from: page) else { return unreadable }
         let fitted = await AIFeatures.fit(text.text, tokens: AIFeatures.contextSize / 3)
+        readActiveID = ledger.issue(.tab(id: tab.id))
         return record(AskToolOutput.page(title: text.title, host: text.host, text: fitted.text))
         #else
         return unreadable

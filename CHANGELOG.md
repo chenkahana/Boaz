@@ -78,6 +78,10 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
+- Mac and iPhone: Panels, toasts, the command bar and switching spaces animate in about 0.2 s instead of up to
+  0.45 s, so the app keeps up with you.
+- Mac: Spinners in Peek, Ask, page summaries and the extension installer wait 200 ms before showing, so a quick
+  answer or load no longer flashes one.
 - Mac: The History window no longer says "No History" for a moment while it opens, and searching it narrows the
   list as you type instead of waiting for the lookup.
 - iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
@@ -108,6 +112,13 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac and iPhone: "Summarize this page", "explain this" and "what's the price here?" are answered from the page on
+  screen. Ask used to be able to open another tab for them, even one in another space.
+- Mac: An Ask answer about the page on screen shows that page as its source, and keeps a time, price or number only
+  if that page holds it; another tab's text can no longer lend it one. Lists in answers show as bullets instead of
+  raw asterisks, and a turn Apple Intelligence couldn't finish is retried once with a shorter prompt.
+- Mac: Quitting while "Save the password for …?" is showing quits Boaz, as Not Now would. The first ⌘Q used to be
+  ignored and left Boaz running.
 - iPhone: The app now carries the AutoFill Credential Provider entitlement next to its AutoFill extension, which
   App Store Connect requires before it accepts the upload.
 - Mac: Google Meet's "Use microphone and camera" button now asks for your camera and microphone. It used to do
