@@ -1,0 +1,79 @@
+name: Safe Browsing probe
+
+# Scratch (#216): the signed Release dry-run app on a throwaway Mac with a fresh profile, launched by LaunchServices so
+# its Info.plist LSEnvironment applies. Never merged. The key is never printed: only its presence and length.
+on:
+  push:
+    branches: ["accept/safe-browsing-probe"]
+    paths: [".github/workflows/safe-browsing-probe.yml"]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DRY_RUN: "47201758834"
+      ID: com.chenkahana.boaz
+      URL: https://testsafebrowsing.appspot.com/s/phishing.html
+      OUT: ${{ runner.temp }}/probe
+    steps:
+      - name: Install the dry-run app
+        run: |
+          mkdir -p "$OUT" "$RUNNER_TEMP/dmg"
+          gh run download "$DRY_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/dmg"
+          (cd "$RUNNER_TEMP/dmg" && shasum -a 256 -c Boaz.dmg.sha256)
+          mount=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mount" "$RUNNER_TEMP/dmg/Boaz.dmg" >/dev/null
+          sudo rm -rf /Applications/Boaz.app
+          ditto "$mount/Boaz.app" /Applications/Boaz.app
+          hdiutil detach -quiet "$mount" || true
+          /usr/libexec/PlistBuddy -c "Print :BoazCommit" /Applications/Boaz.app/Contents/Info.plist
+          python3 -I -c 'import plistlib; e = plistlib.load(open("/Applications/Boaz.app/Contents/Info.plist", "rb")).get("LSEnvironment", {}); k = e.get("GOOGLE_API_KEY", ""); print("LSEnvironment GOOGLE_API_KEY present:", bool(k), "length:", len(k))'
+
+      - name: Fresh profile
+        run: |
+          pkill -x Boaz || true
+          rm -rf "$HOME/Library/Application Support/Boaz" "$HOME/Library/Caches/$ID" "$HOME/Library/Saved Application State/$ID.savedState"
+          defaults delete "$ID" 2>/dev/null || true
+          defaults write "$ID" onboardingCompleted -bool YES
+          defaults write "$ID" SUEnableAutomaticChecks -bool NO
+
+      - name: Open the test phishing page, then watch the Safe Browsing folder
+        run: |
+          open -a /Applications/Boaz.app "$URL"
+          sleep 45
+          screencapture -x "$OUT/1-first-load-45s.png"
+          pid=$(pgrep -x Boaz | head -1)
+          # The key reached the process? Count and length only.
+          ps -E -ww -p "$pid" -o command= 2>/dev/null | tr ' ' '\n' | grep '^GOOGLE_API_KEY=' | awk '{print "process env GOOGLE_API_KEY length:", length($0) - 15}' || true
+          ps -E -ww -p "$pid" -o command= 2>/dev/null | grep -c 'GOOGLE_API_KEY=' | sed 's/^/process env GOOGLE_API_KEY count: /' || true
+          for minute in 1 2 3 4 5 6 7 8; do
+            sleep 60
+            echo "== after $minute min" >> "$OUT/safe-browsing-dirs.txt"
+            find "$HOME/Library/Application Support/Boaz" -type d -name "Safe Browsing*" -print0 2>/dev/null \
+              | xargs -0 -I{} sh -c 'echo "dir: {}"; ls -la "{}"' >> "$OUT/safe-browsing-dirs.txt" 2>&1 || true
+            if find "$HOME/Library/Application Support/Boaz" -path "*Safe Browsing*" -type f -size +10k 2>/dev/null | grep -q .; then
+              echo "lists present after $minute min"; break
+            fi
+          done
+          cat "$OUT/safe-browsing-dirs.txt"
+          open -a /Applications/Boaz.app "$URL"
+          sleep 30
+          screencapture -x "$OUT/2-after-lists.png"
+          log show --last 12m --style compact --predicate 'process == "Boaz" OR process BEGINSWITH "Boaz Helper"' 2>/dev/null \
+            | grep -i -E "safe.?browsing|safebrowsing|v4_|v5_|database_manager|api key|API_KEY" | grep -v -i "AIza" | tail -60 > "$OUT/log-safe-browsing.txt" || true
+          wc -l "$OUT/log-safe-browsing.txt"
+          osascript -e 'tell application id "com.chenkahana.boaz" to quit' || true
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: safe-browsing-probe
+          path: ${{ runner.temp }}/probe
+          retention-days: 14
