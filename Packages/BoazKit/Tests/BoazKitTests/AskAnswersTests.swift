@@ -134,6 +134,19 @@ struct AskAnswersTests {
         #expect(AskClearMatch.isAbout("what's the top news?", title: nyt))
     }
 
+    @Test func requestsAboutTheCurrentPage() {
+        #expect(AskClearMatch.isAboutCurrentPage("summarize this page"))
+        #expect(AskClearMatch.isAboutCurrentPage("Summarize"))
+        #expect(AskClearMatch.isAboutCurrentPage("please explain this"))
+        #expect(AskClearMatch.isAboutCurrentPage("translate the current page"))
+        #expect(AskClearMatch.isAboutCurrentPage("what's the price here?"))
+        #expect(AskClearMatch.isAboutCurrentPage("what does this tab say about parking?"))
+        #expect(!AskClearMatch.isAboutCurrentPage("summarize the tab with the flight to Paris"))
+        #expect(!AskClearMatch.isAboutCurrentPage("open the recipe"))
+        #expect(!AskClearMatch.isAboutCurrentPage("the tab with the flight to Paris"))
+        #expect(!AskClearMatch.isAboutCurrentPage("which tab is a recipe?"))
+    }
+
     @Test func deniesNoAndNone() {
         #expect(AskClearMatch.denies("There is no recipe tab."))
         #expect(AskClearMatch.denies("None of your tabs is a recipe."))
@@ -189,6 +202,9 @@ struct AskAnswersTests {
         #expect(link.runs.allSatisfy { $0.link == nil })
         let title = AskAnswerText.rendered("Open \(AskAnswerText.quoted("*New* [arrivals]_2_")) now.")
         #expect(String(title.characters) == "Open “\(i("*New* [arrivals]_2_"))” now.")
+        // List items show as bullets, not raw asterisks; bold inside one still renders.
+        let list = AskAnswerText.rendered("You need:\n* 1 cup lentils\n- 2 carrots\n  + **4 cups** broth")
+        #expect(String(list.characters) == "You need:\n• 1 cup lentils\n• 2 carrots\n  • 4 cups broth")
         // Too long to parse: shown as it is.
         let long = String(repeating: "**a** ", count: 1_000)
         #expect(String(AskAnswerText.rendered(long).characters) == long)

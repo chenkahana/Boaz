@@ -207,7 +207,7 @@ final class PhoneAskContext {
 
     func ask(_ question: String) async -> Outcome {
         ledger.beginTurn()
-        answersOnly = AskClearMatch.isQuestion(question)
+        answersOnly = AskClearMatch.isQuestion(question) || AskClearMatch.isAboutCurrentPage(question)
         suggested = []
         let tabs = tabs()
         tabs.forEach(register)

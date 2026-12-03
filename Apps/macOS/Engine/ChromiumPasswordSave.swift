@@ -13,6 +13,9 @@ final class ChromiumPasswordSave {
     private var alert: NSAlert?
     private weak var window: NSWindow?
 
+    /// The "Save the password?" sheet while it's shown.
+    var sheet: NSWindow? { alert?.window }
+
     func offer(on page: ChromiumEnginePageAdapter, target: ChromiumCapturedDocument,
                sourceOrigin: URL, username: String, password: String, window: NSWindow) {
         dismiss()
