@@ -5,7 +5,7 @@ name: Safe Browsing probe
 on:
   push:
     branches: ["accept/safe-browsing-probe"]
-    paths: [".github/workflows/safe-browsing-probe.yml"]
+    paths: [".github/workflows/safe-browsing-probe.yml", ".github/sb_probe.py"]
 
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
       ID: com.chenkahana.boaz
       URL: https://testsafebrowsing.appspot.com/s/phishing.html
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
       - name: Install the dry-run app
         run: |
           mkdir -p "$RUNNER_TEMP/probe" "$RUNNER_TEMP/dmg"
@@ -33,6 +35,7 @@ jobs:
           hdiutil detach -quiet "$mount" || true
           /usr/libexec/PlistBuddy -c "Print :BoazCommit" /Applications/Boaz.app/Contents/Info.plist
           python3 -I -c 'import plistlib; e = plistlib.load(open("/Applications/Boaz.app/Contents/Info.plist", "rb")).get("LSEnvironment", {}); k = e.get("GOOGLE_API_KEY", ""); print("LSEnvironment GOOGLE_API_KEY present:", bool(k), "length:", len(k))'
+          echo "::add-mask::$(/usr/libexec/PlistBuddy -c 'Print :LSEnvironment:GOOGLE_API_KEY' /Applications/Boaz.app/Contents/Info.plist)"
 
       - name: Fresh profile
         run: |
@@ -41,17 +44,17 @@ jobs:
           defaults delete "$ID" 2>/dev/null || true
           defaults write "$ID" onboardingCompleted -bool YES
           defaults write "$ID" SUEnableAutomaticChecks -bool NO
+          defaults write "$ID" boaz.chromium.automation.enabled -bool YES
+
+      - name: Key, process environment and chrome://safe-browsing
+        run: python3 .github/sb_probe.py
 
       - name: Open the test phishing page, then watch the Safe Browsing folder
         run: |
           open -a /Applications/Boaz.app "$URL"
-          sleep 45
+          sleep 30
           screencapture -x "$RUNNER_TEMP/probe/1-first-load-45s.png"
-          pid=$(pgrep -x Boaz | head -1)
-          # The key reached the process? Count and length only.
-          ps -E -ww -p "$pid" -o command= 2>/dev/null | tr ' ' '\n' | grep '^GOOGLE_API_KEY=' | awk '{print "process env GOOGLE_API_KEY length:", length($0) - 15}' || true
-          ps -E -ww -p "$pid" -o command= 2>/dev/null | grep -c 'GOOGLE_API_KEY=' | sed 's/^/process env GOOGLE_API_KEY count: /' || true
-          for minute in 1 2 3 4 5 6 7 8; do
+          for minute in 1 2; do
             sleep 60
             echo "== after $minute min" >> "$RUNNER_TEMP/probe/safe-browsing-dirs.txt"
             find "$HOME/Library/Application Support/Boaz" -type d -name "Safe Browsing*" -print0 2>/dev/null \
