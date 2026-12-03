@@ -134,6 +134,19 @@ struct AskAnswersTests {
         #expect(AskClearMatch.isAbout("what's the top news?", title: nyt))
     }
 
+    @Test func requestsAboutTheCurrentPage() {
+        #expect(AskClearMatch.isAboutCurrentPage("summarize this page"))
+        #expect(AskClearMatch.isAboutCurrentPage("Summarize"))
+        #expect(AskClearMatch.isAboutCurrentPage("please explain this"))
+        #expect(AskClearMatch.isAboutCurrentPage("translate the current page"))
+        #expect(AskClearMatch.isAboutCurrentPage("what's the price here?"))
+        #expect(AskClearMatch.isAboutCurrentPage("what does this tab say about parking?"))
+        #expect(!AskClearMatch.isAboutCurrentPage("summarize the tab with the flight to Paris"))
+        #expect(!AskClearMatch.isAboutCurrentPage("open the recipe"))
+        #expect(!AskClearMatch.isAboutCurrentPage("the tab with the flight to Paris"))
+        #expect(!AskClearMatch.isAboutCurrentPage("which tab is a recipe?"))
+    }
+
     @Test func deniesNoAndNone() {
         #expect(AskClearMatch.denies("There is no recipe tab."))
         #expect(AskClearMatch.denies("None of your tabs is a recipe."))

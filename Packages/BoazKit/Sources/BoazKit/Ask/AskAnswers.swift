@@ -59,6 +59,23 @@ public enum AskClearMatch {
         words.drop(while: requestLeads.contains).first.map(openVerbs.contains) ?? false
     }
 
+    /// "Summarize this page", "translate this", "what's the price here?": a request about the page on screen. Ask
+    /// answers it from that page and never opens another tab or moves the window for it. Not when it names another
+    /// tab ("summarize the tab with the flight to Paris") or asks to open something.
+    public static func isAboutCurrentPage(_ question: String) -> Bool {
+        let words = words(question)
+        guard !asksToOpen(words) else { return false }
+        let pairs = zip([""] + words, words)
+        if pairs.contains(where: { placeWords.contains($1) && !deictic.contains($0) }) { return false }
+        if words.contains("here") || pairs.contains(where: { deictic.contains($0) && placeWords.contains($1) }) {
+            return true
+        }
+        return words.drop(while: requestLeads.contains).first.map(pageVerbs.contains) ?? false
+    }
+
+    static let deictic: Set<String> = ["this", "current"]
+    static let pageVerbs: Set<String> = ["summarize", "summarise", "summary", "tldr", "explain", "translate"]
+
     static let openVerbs: Set<String> = ["open", "reopen", "show", "switch", "go", "take", "bring"]
     static let requestLeads: Set<String> = ["please", "can", "could", "would", "will", "you", "i", "help", "me", "just"]
 

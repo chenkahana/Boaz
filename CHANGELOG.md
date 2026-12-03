@@ -106,6 +106,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac and iPhone: "Summarize this page", "explain this" and "what's the price here?" are answered from the page on
+  screen. Ask used to be able to open another tab for them, even one in another space.
 - Mac: An Ask answer about the page on screen shows that page as its source, and keeps a time, price or number only
   if that page holds it; another tab's text can no longer lend it one. Lists in answers show as bullets instead of
   raw asterisks, and a turn Apple Intelligence couldn't finish is retried once with a shorter prompt.
