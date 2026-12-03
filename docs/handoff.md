@@ -1,6 +1,6 @@
 # Handoff: Boaz 0.5.0 blockers and perceived speed
 
-Last updated: 2026-12-03, after #223–#228 merged. Update after each landed step, and right before any usage limit.
+Last updated: 2026-12-03, after #223–#229 merged. Update after each landed step, and right before any usage limit.
 
 Rules that hold throughout:
 - PRs go into `release/0.5.0` only, never `master`.
@@ -19,6 +19,7 @@ Merged into `release/0.5.0`:
 - **#226** (rule 21): the motion tokens are about 0.2 s, and the space switch and toasts use the tokens. Merged as cc8d990.
 - **#227** (rule 18): spinners in Peek, Ask, page summaries and the extension installer wait 200 ms (`SpinnerGate`). Merged as ffa935f.
 - **#228** (rules 14, 19, 20): the History window has no false "No History", and search narrows as you type, after 100 ms. Merged as 77da856.
+- **#229** (rules 16, 17): Ask's iCloud catch-up starts when Ask opens, and a question waits at most 1 s for it. Merged as 0a2c0ff.
 
 How #224 and #225 landed: CI passed on its own head. It then got a merge commit to settle the CHANGELOG conflict with #223, and after that merge the BoazKit Ask tests passed (33). The combined tip has not had a full CI run yet (section 3, step 4).
 
@@ -32,7 +33,6 @@ Every PR here is open into `release/0.5.0`, with its worktree under `~/.worktree
 
 | PR | Branch | Worktree | What | State |
 |---|---|---|---|---|
-| #229 | `craft/ask-catch-up-background` | `craft-ask-catchup` | rules 16, 17: Ask iCloud catch-up in the background, 1 s cap | CI queued |
 | #230 | `fix/extension-controls` | `fix-extension-controls` | #218: test fixes (⌥⇧Y fixture key, side panel closes by its button) | CI queued |
 | this PR | `docs/handoff` | `docs-handoff` | this note | open |
 
