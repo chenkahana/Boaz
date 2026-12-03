@@ -1,6 +1,6 @@
 # Handoff: Boaz 0.5.0 blockers and perceived speed
 
-Last updated: 2026-12-03, after #223 and #224 merged. Update after each landed step, and right before any usage limit.
+Last updated: 2026-12-03, after #223, #224 and #225 merged. Update after each landed step, and right before any usage limit.
 
 Rules that hold throughout:
 - PRs go into `release/0.5.0` only, never `master`.
@@ -15,8 +15,9 @@ Rules that hold throughout:
 Merged into `release/0.5.0`:
 - **#223** (#220): "summarize this page" never opens another tab or space. Merged as 223a048.
 - **#224** (#221): the source chip is the page that was read; answers are grounded in that page; lists show bullets; a "couldn't finish" retry uses a smaller prompt. Merged as 7c6a194.
+- **#225** (#217): quitting dismisses the save-password sheet and quits. Merged as d2cc529.
 
-How #224 landed: CI passed on its own head. It then got a merge commit to settle the CHANGELOG conflict with #223, and after that merge the BoazKit Ask tests passed (33). The combined tip has not had a full CI run yet (section 3, step 4).
+How #224 and #225 landed: CI passed on its own head. It then got a merge commit to settle the CHANGELOG conflict with #223, and after that merge the BoazKit Ask tests passed (33). The combined tip has not had a full CI run yet (section 3, step 4).
 
 **Not verified**
 - Every PR's app behavior on a running build.
@@ -28,7 +29,6 @@ Every PR here is open into `release/0.5.0`, with its worktree under `~/.worktree
 
 | PR | Branch | Worktree | What | State |
 |---|---|---|---|---|
-| #225 | `fix/quit-with-password-sheet` | `fix-quit-password-sheet` | #217: ⌘Q dismisses the save-password sheet and quits | CI queued |
 | #226 | `craft/fast-transitions` | `craft-fast-transitions` | rule 21: motion tokens about 0.2 s | CI queued |
 | #227 | `craft/delayed-spinners` | `craft-delayed-spinners` | rule 18: spinners behind `SpinnerGate` | CI queued |
 | #228 | `craft/history-instant` | `craft-history-instant` | rules 14, 19, 20: History window | CI queued |
@@ -109,7 +109,7 @@ Every PR except #230 and this one adds a line at the top of `### Fixed` or `### 
 
 **Release-blocking issues (label `release-blocking`)**
 - **#220 and #221:** fixed by #223 and #224, both merged. Close the issues after the acceptance pass.
-- **#217:** fixed by #225 once it merges.
+- **#217:** fixed by #225 (merged). The acceptance pass confirms it: the `passwords:` quit row.
 - **#218:** #230 fixes the two test mistakes. The 1Password popup row still fails: its button opened its welcome tab. That is probably first-run behavior without the 1Password desktop app. Check it in a normal profile before calling it a Boaz bug.
 - **#216 Safe Browsing:** blocked on Chen.
   - There is no Google Safe Browsing API key in the repo secrets.
