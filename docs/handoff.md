@@ -1,6 +1,6 @@
 # Handoff: Boaz 0.5.0 blockers and perceived speed
 
-Last updated: 2026-12-03, after #223–#229 merged. Update after each landed step, and right before any usage limit.
+Last updated: 2026-12-03, after all eight PRs merged (tip 364e58a); acceptance in progress. Update after each landed step, and right before any usage limit.
 
 Rules that hold throughout:
 - PRs go into `release/0.5.0` only, never `master`.
@@ -20,6 +20,7 @@ Merged into `release/0.5.0`:
 - **#227** (rule 18): spinners in Peek, Ask, page summaries and the extension installer wait 200 ms (`SpinnerGate`). Merged as ffa935f.
 - **#228** (rules 14, 19, 20): the History window has no false "No History", and search narrows as you type, after 100 ms. Merged as 77da856.
 - **#229** (rules 16, 17): Ask's iCloud catch-up starts when Ask opens, and a question waits at most 1 s for it. Merged as 0a2c0ff.
+- **#230** (#218): the acceptance fixture's shortcut is ⌥⇧Y, and the side panel closes by its button. Merged as 364e58a.
 
 How #224 and #225 landed: CI passed on its own head. It then got a merge commit to settle the CHANGELOG conflict with #223, and after that merge the BoazKit Ask tests passed (33). The combined tip has not had a full CI run yet (section 3, step 4).
 
@@ -33,12 +34,16 @@ Every PR here is open into `release/0.5.0`, with its worktree under `~/.worktree
 
 | PR | Branch | Worktree | What | State |
 |---|---|---|---|---|
-| #230 | `fix/extension-controls` | `fix-extension-controls` | #218: test fixes (⌥⇧Y fixture key, side panel closes by its button) | CI queued |
+| — | `accept/0.5.0-candidate-2` | `accept-050-candidate-2` | scratch: 364e58a + c0c5616 (acceptance reads a dry-run DMG) | pushed; never merge |
+| — | run 47070626709 | — | CI on the 364e58a push | queued |
+| — | run 47070684813 | — | Release dry run on 364e58a | queued |
 | this PR | `docs/handoff` | `docs-handoff` | this note | open |
 
 Every PR except #230 and this one adds a line at the top of `### Fixed` or `### Changed` in `CHANGELOG.md`. After the first PR merges, the others will conflict there.
 
 ## 3. Next steps, in order
+
+Steps 1–3 are done for all eight PRs. Resume at step 4.
 
 1. **Merge each PR as soon as its CI is green.** Check it first:
 
@@ -94,14 +99,16 @@ Every PR except #230 and this one adds a line at the top of `### Fixed` or `### 
 
      ```sh
      gh workflow run runtime-acceptance.yml --ref accept/0.5.0-candidate-2 -f tag=v0.5.0-candidate -f cohort=all -f dmg_run=<dry-run id>
-     gh workflow run upgrade-acceptance.yml --ref accept/0.5.0-candidate-2 -f to_run=<dry-run id>
-     # check the upgrade workflow's from/to inputs: gh workflow view upgrade-acceptance.yml
+     gh workflow run upgrade-acceptance.yml --ref accept/0.5.0-candidate-2 -f from=v0.4.48 -f to=v0.5.0-candidate -f to_run=<dry-run id>
      ```
 
    - Rows to watch:
      - `passwords: … exit within 10 s of quitting` (#217)
      - `testExtensionControls` (#218)
      - the Chrome Web Store rows (#200)
+
+   - Baseline from the earlier GO (upgrade run 46952286390): "no library after first launch", "could not seed the library", "library changed: 0 rows", "a second library appeared", "BoazLibraryLocation is not legacy" and the cookie rows also failed there. They are harness limits with v0.4.48, not new regressions. Compare against this list.
+   - A push that touches the acceptance test file also starts a runtime acceptance run against the default tag v0.4.48. That run says nothing about 0.5.0; cancel it.
 
 7. **Give a plain GO or NO-GO** with ranked issues. One line per landed PR.
 
