@@ -306,11 +306,13 @@ public enum AskAnswerText {
     /// Longer answers show as plain text: parsing is bounded, and done once per answer, never in a view's body.
     static let maxRenderedLength = 4_000
 
-    /// The answer as the panel shows it: the model's inline Markdown (`**bold**`, `*italic*`, `code`) rendered, links
-    /// and images left as plain text, and titles (`quoted`) kept verbatim, so a title with `*` or `_` stays as is.
+    /// The answer as the panel shows it: the model's inline Markdown (`**bold**`, `*italic*`, `code`) rendered, list
+    /// items ("* ", "- ", "+ ") shown as "• ", links and images left as plain text, and titles (`quoted`) kept
+    /// verbatim, so a title with `*` or `_` stays as is.
     public static func rendered(_ answer: String) -> AttributedString {
         guard answer.count <= maxRenderedLength else { return AttributedString(answer) }
-        let escaped = answer.replacing(#/\u{2068}[^\u{2069}]*\u{2069}/#) { match in
+        let bulleted = answer.replacing(#/(?m)^([ \t]*)[*+\-][ \t]+/#) { "\($0.output.1)• " }
+        let escaped = bulleted.replacing(#/\u{2068}[^\u{2069}]*\u{2069}/#) { match in
             match.output.replacing(#/[!-\/:-@\[-`{-~]/#) { "\\" + $0.output }
         }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
