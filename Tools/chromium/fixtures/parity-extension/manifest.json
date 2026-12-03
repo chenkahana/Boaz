@@ -11,7 +11,7 @@
   "side_panel": { "default_path": "panel.html" },
   "content_scripts": [{ "matches": ["https://example.com/*"], "js": ["content.js"], "run_at": "document_idle" }],
   "commands": {
-    "_execute_action": { "suggested_key": { "default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y" } },
+    "_execute_action": { "suggested_key": { "default": "Alt+Shift+Y", "mac": "Alt+Shift+Y" } },
     "open-panel": { "suggested_key": { "default": "Ctrl+Shift+U", "mac": "Command+Shift+U" }, "description": "Open the side panel" }
   }
 }
