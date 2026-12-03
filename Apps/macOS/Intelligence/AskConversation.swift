@@ -90,6 +90,7 @@ final class AskConversation {
         """
 
     func prewarm(for surface: Surface = .panel) {
+        MacModel.shared.startAskCatchUp()
         if surface == .commandBar { startOverForCommandBar() }
         makeSession(replaying: surface == .panel ? turns : []).prewarm(promptPrefix: Prompt(AskAnswerText.promptPrefix))
     }
