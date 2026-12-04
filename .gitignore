@@ -31,3 +31,4 @@ tasks/
 /STATUS.md
 /ADR.md
 /HANDOFF.md
+__pycache__/
