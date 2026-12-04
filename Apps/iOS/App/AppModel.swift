@@ -426,6 +426,18 @@ final class AppModel {
         // Videos play in the page, as in Safari, rather than jumping to fullscreen (the iPhone default). Autoplay keeps
         // WebKit's default: nothing plays before the user taps.
         let debugSkip = (UserDefaults.standard.string(forKey: "BoazDebugSkip") ?? "").split(separator: ",").map(String.init)
+        if UserDefaults.standard.bool(forKey: "BoazDebugProbe") {
+            configuration.userContentController.addUserScript(WKUserScript(source: """
+            (function(){var d=Object.getOwnPropertyDescriptor(HTMLElement.prototype,'offsetHeight');var n=0;
+            function post(m){try{window.webkit.messageHandlers.bzdbg.postMessage(m)}catch(e){}}
+            Object.defineProperty(HTMLElement.prototype,'offsetHeight',{get:function(){n++;
+              if(n===200||n===3000){post('n='+n+' '+new Error().stack+' | el='+this.tagName+'#'+this.id+'.'+this.className+' hidden='+document.hidden+' vis='+document.visibilityState+' inner='+innerWidth+'x'+innerHeight+' ready='+document.readyState)}
+              if(n>60000){throw new Error('dbg-break')}
+              return d.get.call(this)},configurable:true});
+            post('probe installed '+location.href);})();
+            """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+            configuration.userContentController.add(DebugMessages(), contentWorld: .page, name: "bzdbg")
+        }
         if !debugSkip.contains("media") { configuration.mediaPlaybackBehavior = .allowsInlinePlayback }
         let blocksContent = Preferences.blockTrackers
             && PageSettings.settings(for: tab.url, isPrivate: tabIsPrivate).contentBlocking

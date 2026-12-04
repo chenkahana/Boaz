@@ -3,6 +3,7 @@ import CloudKit
 import CoreSpotlight
 import BoazKit
 import SwiftUI
+import WebKit
 import TipKit
 import UIKit
 
@@ -96,5 +97,12 @@ final class BoazAppDelegate: NSObject, UIApplicationDelegate {
         guard CKNotification(fromRemoteNotificationDictionary: userInfo) != nil else { return .noData }
         await model.backgroundSync()
         return .newData
+    }
+}
+
+/// SCRATCH (never merged): logs a debug probe's messages from the page.
+final class DebugMessages: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        NSLog("BZDBG %@", String(describing: message.body))
     }
 }
