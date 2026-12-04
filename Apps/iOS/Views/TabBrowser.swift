@@ -220,12 +220,12 @@ struct TabBrowser: View {
             .dbgOff("scroll") { $0.webViewOnScrollGeometryChange(for: PageScroll.Sample.self, of: PageScroll.Sample.init) { old, new in
                     // Never `page` in here: WebKit keeps this action as long as the page's web view, so capturing the page
                     // would keep a page closed to save memory alive.
-                    if pullObservation == nil { handlePullGeometry(old: old.offset, new: new.offset) }
-                    model.pageDidScroll(tab)
-                    scroll.note(new)
+                    if !DebugView.off.contains("cbpull"), pullObservation == nil { handlePullGeometry(old: old.offset, new: new.offset) }
+                    if !DebugView.off.contains("cbpds") { model.pageDidScroll(tab) }
+                    if !DebugView.off.contains("cbnote") { scroll.note(new) }
                     // Followed in every posture (this action can outlive an environment change); shown only where
                     // the bar collapses.
-                    setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
+                    if !DebugView.off.contains("cbbar") { setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed)) }
                 } }
             .findNavigator(isPresented: $findVisible)
             .dbgOff("overlays") { $0.overlay { PasswordSuggestions(tabID: tab.id, page: page) } }
