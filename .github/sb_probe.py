@@ -42,7 +42,7 @@ CHROMIUM.mkdir(parents=True, exist_ok=True)
 (CHROMIUM / 'Local State').write_text(json.dumps({'internal_only_uis_enabled': True}))
 
 subprocess.run(['open', '-a', str(APP), 'https://example.com/', '--args',
-                f'--log-net-log={NETLOG}', '--net-log-capture-mode=Default'], check=True)
+                f'--log-net-log={NETLOG}', '--net-log-capture-mode=Default', '--disable-features=SafeBrowsingLocalListsUseSBv5'], check=True)
 record = None
 for _ in range(90):
     try:
