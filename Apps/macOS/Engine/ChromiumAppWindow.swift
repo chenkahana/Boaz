@@ -319,10 +319,12 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
     }
 
     private func showSidePanel(_ view: NSView?, title: String, of host: Host) {
+        Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: presenter called, view \(view == nil ? "nil" : "set"), front \(host === self.front)")
         host.sidePanel = view.map { ($0, title) }
         guard host === front else { return }
         sidePanel.show(view, title: title)
         layoutSidePanel()
+        Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: hidden=\(self.sidePanel.isHidden)")
         if let view { window.makeFirstResponder(view) }
     }
 
