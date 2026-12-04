@@ -425,7 +425,8 @@ final class AppModel {
         }
         // Videos play in the page, as in Safari, rather than jumping to fullscreen (the iPhone default). Autoplay keeps
         // WebKit's default: nothing plays before the user taps.
-        configuration.mediaPlaybackBehavior = .allowsInlinePlayback
+        let debugSkip = (UserDefaults.standard.string(forKey: "BoazDebugSkip") ?? "").split(separator: ",").map(String.init)
+        if !debugSkip.contains("media") { configuration.mediaPlaybackBehavior = .allowsInlinePlayback }
         let blocksContent = Preferences.blockTrackers
             && PageSettings.settings(for: tab.url, isPrivate: tabIsPrivate).contentBlocking
         if blocksContent, let contentBlockLists { contentBlockLists.forEach(configuration.userContentController.add) }
@@ -433,7 +434,6 @@ final class AppModel {
             configuration.userContentController.addUserScript(CookieBanners.userScript())
         }
         // SCRATCH bisect (never merged): -BoazDebugSkip edges,state,pw
-        let debugSkip = (UserDefaults.standard.string(forKey: "BoazDebugSkip") ?? "").split(separator: ",").map(String.init)
         if !debugSkip.contains("edges") { configuration.userContentController.addUserScript(SiteEdges.userScript()) }
         if !debugSkip.contains("state") { PageState.install(in: &configuration) { [weak self] state in self?.pageDidSettle(state, tabID: tab.id) } }
         if !debugSkip.contains("pw") { PasswordAutofill.shared.install(in: &configuration, tabID: tab.id, offersToSave: !tabIsPrivate) }
@@ -468,7 +468,7 @@ final class AppModel {
         let page = WebPage(configuration: configuration, navigationDecider: decider)
         // Safari's Develop menu on a Mac can inspect it.
         page.isInspectable = true
-        pictureInPicture.attach(page)
+        if !debugSkip.contains("pipattach") { pictureInPicture.attach(page) }
         pictureInPicture.onRestore = { [weak self] in
             guard let self, let tab = self.item(withID: tab.id), !self.pagesInView.contains(tab.id) else { return }
             self.activate(tab)
