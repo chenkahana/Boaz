@@ -160,8 +160,14 @@ final class BoazAcceptanceUITests: XCTestCase {
             XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
             let before = app.popovers.count + app.windows.count
             action.click()
-            XCTAssertTrue(waitUntil(15) { self.app.popovers.count + self.app.windows.count > before },
-                          "\(id)'s popup didn't open")
+            let opened = waitUntil(15) { self.app.popovers.count + self.app.windows.count > before }
+            print("BoazAcceptance: DIAG \(id) opened=\(opened) popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before)")
+            if !opened {
+                sleep(5)
+                print("BoazAcceptance: DIAG \(id) after 5s popovers=\(app.popovers.count) windows=\(app.windows.count)")
+                print("BoazAcceptance: DIAG TREE \(id) " + String(app.debugDescription.prefix(7000)))
+            }
+            XCTAssertTrue(opened, "\(id)'s popup didn't open")
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
             setPinned(id, false)
