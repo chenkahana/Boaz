@@ -51,15 +51,13 @@ final class ScrollBehaviourUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Paragraph 1.'")).firstMatch.waitForExistence(timeout: 90), "The page text never showed")
         attach("1 loaded")
 
-        // Down: the bar collapses.
+        // The bar collapses only on a foldable iPhone (RootView: `fold != nil`); a plain iPhone keeps it. The
+        // simulator is a plain iPhone, so: scrolling down moves the page and the bar stays.
         for _ in 0..<3 { web.swipeUp(velocity: .fast); RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
-        XCTAssertTrue(waitUntil(10) { !self.barShown }, "The bar didn't collapse while scrolling down")
-        attach("2 scrolled down, bar collapsed")
-
-        // Up: the bar comes back.
-        for _ in 0..<2 { web.swipeDown() }
-        XCTAssertTrue(waitUntil(10) { self.barShown }, "The bar didn't come back while scrolling up")
-        attach("3 scrolled up, bar back")
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Paragraph 1.'")).firstMatch.isHittable,
+                       "Swiping up didn't scroll the page")
+        XCTAssertTrue(barShown, "The bar went away on a plain iPhone")
+        attach("2 scrolled down, bar stays")
 
         // Pull down at the top: the page loads again.
         for _ in 0..<6 { web.swipeDown() }
