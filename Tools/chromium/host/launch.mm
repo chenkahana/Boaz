@@ -65,8 +65,13 @@ void ConfigurePackagedApplicationLaunch() {
   // browsing: NetworkTimeServiceQuerying only improves the wording on clock-related certificate errors (Chromium
   // falls back to its build-time check), and PreconnectToSearch preconnects to Chromium's default engine before
   // Boaz's set_default_search_provider switches it to DuckDuckGo (PLAN-05's launch-time network pass).
+  // SafeBrowsingLocalListsUseSBv5 (#216): with it on, Safe Browsing asks Google's v5 API for lists that include
+  // Google-internal allowlists (UrlCsdDownloadAllowlist_v5, UrlHighConfidenceAllowlist_v5). A third-party API key
+  // gets 404 for those, and one 404 fails the whole batch, so no list ever downloads. Off, Chromium uses the v4
+  // update API, which the key can use: the lists download (about 34 MB) and the test phishing page is blocked.
   constexpr char kDisabledFeatures[] =
-      "OmniboxEverywhere,UnoPhase2FollowUp,NetworkTimeServiceQuerying,PreconnectToSearch";
+      "OmniboxEverywhere,UnoPhase2FollowUp,NetworkTimeServiceQuerying,PreconnectToSearch,"
+      "SafeBrowsingLocalListsUseSBv5";
   std::string disabled = command->GetSwitchValueASCII("disable-features");
   command->AppendSwitchASCII("disable-features",
                              disabled.empty() ? kDisabledFeatures : disabled + "," + kDisabledFeatures);
