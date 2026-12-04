@@ -167,9 +167,25 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         sidePanel.isHidden = true
         sidePanel.autoresizingMask = [.minXMargin, .height]
         sidePanel.close = { [weak self] in
-            guard let self, !finished, handle != 0, let close = runtime.api.close_extension_side_panel else { return }
-            let result = close(handle)
-            Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: close returned \(result.rawValue)")
+            guard let self, !finished, let close = runtime.api.close_extension_side_panel else { return }
+            // With two profiles in the window the panel can belong to a browser that is not in front (a shortcut opens
+            // it in the browser that got the key). Close it in every browser that has one, and in the front one.
+            let log = Logger(subsystem: "com.chenkahana.boaz", category: "app")
+            var handles = hosts.filter { $0.sidePanel != nil }.map(\.handle)
+            if !handles.contains(front.handle) { handles.append(front.handle) }
+            for handle in handles where handle != 0 {
+                log.notice("Extension side panel: close returned \(close(handle).rawValue) for a browser, front \(handle == self.front.handle)")
+            }
+            // The browser tells the window through the presenter. If it did not (no panel found there), drop the
+            // panel here, so the button always does what it says.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let self, !finished, !sidePanel.isHidden else { return }
+                log.notice("Extension side panel: still showing after close, hiding it here")
+                for host in hosts { host.sidePanel = nil }
+                sidePanel.show(nil, title: "")
+                layoutSidePanel()
+            }
         }
         sidePanel.resized = { [weak self] in self?.layoutSidePanel() }
         contentContainer.addSubview(sidePanel)
