@@ -443,11 +443,11 @@ final class AppModel {
         // Website Settings' camera/microphone pickers, per host; re-read on every request, so a change
         // made while the tab is open takes effect on the site's next request, not just its next open. Keyed by
         // the page's host, as the sheet is: an embedded frame doesn't get its own say.
-        configuration.deviceSensorAuthorization = .init { [weak self] permission, _, _ in
+        if !debugSkip.contains("sensor") { configuration.deviceSensorAuthorization = .init { [weak self] permission, _, _ in
             guard case .mediaCapture(let type) = permission else { return .prompt }
             let host = self?.pages[tab.id]?.url?.host() ?? tab.url?.host()
             return PageSettings.mediaCaptureDecision(type, host: host, isPrivate: tabIsPrivate)
-        }
+        } }
         let dataStore = configuration.websiteDataStore
         let decider = BoazNavigationDecider(
             isPrivate: tabIsPrivate,
@@ -465,7 +465,7 @@ final class AppModel {
                 self?.popupBlocked(url, tabID: tab.id)
             })
         let pictureInPicture = PictureInPicture.install(in: &configuration)
-        let page = WebPage(configuration: configuration, navigationDecider: decider)
+        let page = debugSkip.contains("decider") ? WebPage(configuration: configuration) : WebPage(configuration: configuration, navigationDecider: decider)
         // Safari's Develop menu on a Mac can inspect it.
         page.isInspectable = true
         if !debugSkip.contains("pipattach") { pictureInPicture.attach(page) }
