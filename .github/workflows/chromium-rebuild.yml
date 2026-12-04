@@ -1,0 +1,19 @@
+name: Chromium rebuild probe
+on:
+  push:
+    branches: [accept/chromium-rebuild]
+    paths: [.github/workflows/chromium-rebuild.yml]
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: |
+          whoami; hostname; ls -la /Volumes | head; ls /Volumes/BoazBuild/cef/direct 2>&1 | head -20
+          df -h /Volumes/BoazBuild 2>&1 | tail -2
+          cat /Volumes/BoazBuild/cef/direct/native-built.json 2>&1 | head -c 600
+          ls /Volumes/BoazBuild/cef/direct/chromium/src/out 2>&1 | head
+          /opt/homebrew/bin/python3.12 Tools/chromium/chromium-base.py key
+          ps aux | grep -ci "ninja\|autoninja" || true
+          sysctl -n hw.ncpu hw.memsize
