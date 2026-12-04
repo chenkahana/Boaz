@@ -55,17 +55,21 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
           U=https://www.bezeq.co.il/internetandphone/packages/internet_self/
-          xcrun simctl openurl "$UDID" "$U"
-          sleep 45
-          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/safari.png"
-          xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
-          xcrun simctl launch --console-pty "$UDID" "$BID" -BoazUITest YES -BoazDebugOpen "$U" > "$RUNNER_TEMP/sim/boaz-console.log" 2>&1 &
-          LP=$!
-          sleep 60
-          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/boaz.png"
-          kill $LP 2>/dev/null || true
-          xcrun simctl terminate "$UDID" "$BID" || true
-          xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate 'process == "Boaz"' > "$RUNNER_TEMP/sim/app.log" || true
+          run_variant() {
+            name=$1; shift
+            xcrun simctl uninstall "$UDID" "$BID" || true
+            xcrun simctl install "$UDID" "$APP"
+            xcrun simctl launch --console-pty "$UDID" "$BID" -BoazUITest YES -BoazDebugOpen "$U" "$@" > "$RUNNER_TEMP/sim/$name-console.log" 2>&1 &
+            LP=$!
+            sleep 50
+            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/$name.png"
+            kill $LP 2>/dev/null || true
+            xcrun simctl terminate "$UDID" "$BID" || true
+          }
+          run_variant base
+          run_variant notrackers -blockTrackers NO
+          run_variant nocookie -hideCookieBanners NO
+          run_variant neither -blockTrackers NO -hideCookieBanners NO
           xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
