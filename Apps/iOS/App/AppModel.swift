@@ -474,6 +474,7 @@ final class AppModel {
             self.activate(tab)
         }
         page.customUserAgent = PageSettings.userAgent(forHost: tab.url?.host(), isPrivate: tabIsPrivate)
+        if let ua = UserDefaults.standard.string(forKey: "BoazDebugUA"), !ua.isEmpty { page.customUserAgent = ua }
         if let url = tab.url {
             logLoad(evictedTabs.contains(tab.id) ? .reopenAfterClosing : .firstOpen, tab.id)
             if blocksContent, contentBlockLists == nil {
