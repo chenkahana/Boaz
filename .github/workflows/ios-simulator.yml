@@ -79,3 +79,4 @@ jobs:
           name: iphone-simulator
           path: ${{ runner.temp }}/sim/*
           if-no-files-found: warn
+# rerun
