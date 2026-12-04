@@ -1,5 +1,6 @@
 #if BOAZ_CHROMIUM
 import AppKit
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -167,7 +168,8 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         sidePanel.autoresizingMask = [.minXMargin, .height]
         sidePanel.close = { [weak self] in
             guard let self, !finished, handle != 0, let close = runtime.api.close_extension_side_panel else { return }
-            _ = close(handle)
+            let result = close(handle)
+            Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: close returned \(result.rawValue)")
         }
         sidePanel.resized = { [weak self] in self?.layoutSidePanel() }
         contentContainer.addSubview(sidePanel)
@@ -572,6 +574,9 @@ final class ChromiumExtensionSidePanel: NSView {
             if let view { addSubview(view) }
             content = view
         }
+        // The header stays above the extension's page: Chromium's view must never cover the close button (#218).
+        addSubview(titleLabel, positioned: .above, relativeTo: nil)
+        addSubview(closeButton, positioned: .above, relativeTo: nil)
         titleLabel.stringValue = title
         setAccessibilityLabel(title)
         isHidden = view == nil
@@ -599,6 +604,9 @@ final class ChromiumExtensionSidePanel: NSView {
     }
     override func mouseUp(with event: NSEvent) { dragStart = nil }
 
-    @objc private func closeClicked() { close?() }
+    @objc private func closeClicked() {
+        Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: close clicked")
+        close?()
+    }
 }
 #endif
