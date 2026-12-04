@@ -169,9 +169,9 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         sidePanel.close = { [weak self] in
             guard let self, !finished, let close = runtime.api.close_extension_side_panel else { return }
             // With two profiles in the window the panel can belong to a browser that is not in front (a shortcut opens
-            // it in the browser that got the key). Close it in every browser that has one, and in the front one.
+            // it in the browser that got the key). Close it in every browser of the window, the front one first.
             let log = Logger(subsystem: "com.chenkahana.boaz", category: "app")
-            var handles = hosts.filter { $0.sidePanel != nil }.map(\.handle)
+            var handles = hosts.map(\.handle)
             if !handles.contains(front.handle) { handles.append(front.handle) }
             for handle in handles where handle != 0 {
                 log.notice("Extension side panel: close returned \(close(handle).rawValue) for a browser, front \(handle == self.front.handle)")
