@@ -67,8 +67,8 @@ jobs:
             kill $LP 2>/dev/null || true
             xcrun simctl terminate "$UDID" "$BID" || true
           }
-          run_variant wpbare -BoazDebugWP https://www.bezeq.co.il/internetandphone/packages/internet_self/
-          run_variant wpmods -BoazDebugWP https://www.bezeq.co.il/internetandphone/packages/internet_self/ -BoazDebugMods YES
+          for v in relayout scroll pad overlays; do run_variant "sk-$v" -BoazDebugView "$v"; done
+          run_variant sk-all -BoazDebugView relayout,scroll,pad,overlays
           xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -82,3 +82,5 @@ jobs:
 # round 8
 
 # round 9
+
+# round 10

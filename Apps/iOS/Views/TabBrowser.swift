@@ -73,11 +73,11 @@ struct TabBrowser: View {
                     .overlay { TopEdgeBand(edges: edges, height: statusAcrossTop ? 0 : outerInsets.top) }
                     // WebKit leaves the top safe area to the page while the web view touches the window's top edge,
                     // so the status cluster would sit on the page; one point of clearance makes it inset the page.
-                    .padding(.top, statusAcrossTop ? 1 : 0)
+                    .padding(.top, statusAcrossTop && !DebugView.off.contains("pad") ? 1 : 0)
                     // The page ends where the rail begins. A web view touching the rail's column runs on under it,
                     // and pages sized in `vw` (which counts that hidden strip) lose their right-hand side; one point
                     // of clearance keeps it out of the column too.
-                    .padding(.trailing, hasRail ? 1 : 0)
+                    .padding(.trailing, hasRail && !DebugView.off.contains("pad") ? 1 : 0)
             } else {
                 // Shown for the moment another layout's browser still holds this page.
                 Color(.systemBackground)
@@ -217,24 +217,24 @@ struct TabBrowser: View {
             .webViewBackForwardNavigationGestures(.enabled)
             // A page that fits the width doesn't rubber-band sideways.
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .webViewOnScrollGeometryChange(for: PageScroll.Sample.self, of: PageScroll.Sample.init) { old, new in
-                // Never `page` in here: WebKit keeps this action as long as the page's web view, so capturing the page
-                // would keep a page closed to save memory alive.
-                if pullObservation == nil { handlePullGeometry(old: old.offset, new: new.offset) }
-                model.pageDidScroll(tab)
-                scroll.note(new)
-                // Followed in every posture (this action can outlive an environment change); shown only where
-                // the bar collapses.
-                setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
-            }
+            .dbgOff("scroll") { $0.webViewOnScrollGeometryChange(for: PageScroll.Sample.self, of: PageScroll.Sample.init) { old, new in
+                    // Never `page` in here: WebKit keeps this action as long as the page's web view, so capturing the page
+                    // would keep a page closed to save memory alive.
+                    if pullObservation == nil { handlePullGeometry(old: old.offset, new: new.offset) }
+                    model.pageDidScroll(tab)
+                    scroll.note(new)
+                    // Followed in every posture (this action can outlive an environment change); shown only where
+                    // the bar collapses.
+                    setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
+                } }
             .findNavigator(isPresented: $findVisible)
-            .overlay { PasswordSuggestions(tabID: tab.id, page: page) }
+            .dbgOff("overlays") { $0.overlay { PasswordSuggestions(tabID: tab.id, page: page) } }
             .overlay(alignment: .top) { SavePasswordPrompt(tabID: tab.id) }
             .animation(.smooth(duration: 0.25), value: PasswordAutofill.shared.offer)
-            .modifier(RelayoutCover(page: page, scroll: scroll, snapshot: { [tab] in model.snapshots[tab.id] },
+            .dbgOff("relayout") { $0.modifier(RelayoutCover(page: page, scroll: scroll, snapshot: { [tab] in model.snapshots[tab.id] },
                                     background: edges?.page.color ?? Color(.systemBackground),
                                     shownWidth: model.shownWidth(of: tab.id),
-                                    onWidth: { [tab] in model.pageShows(tab.id, atWidth: $0) }))
+                                    onWidth: { [tab] in model.pageShows(tab.id, atWidth: $0) })) }
             // A page loaded again shows its top until it is back at the reader's place: its preview covers it.
             .overlay {
                 if model.restoringTabs.contains(tab.id), let preview = model.snapshots[tab.id] {
@@ -581,3 +581,13 @@ private struct TopEdgeBand: View {
     }
 }
 
+
+/// SCRATCH (never merged): switches parts of the page view off, to find which one hangs the Bezeq page.
+enum DebugView {
+    static let off: Set<String> = Set((UserDefaults.standard.string(forKey: "BoazDebugView") ?? "").split(separator: ",").map(String.init))
+}
+extension View {
+    @ViewBuilder func dbgOff<V: View>(_ name: String, _ transform: (Self) -> V) -> some View {
+        if DebugView.off.contains(name) { self } else { transform(self) }
+    }
+}
