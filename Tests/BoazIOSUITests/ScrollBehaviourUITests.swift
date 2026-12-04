@@ -124,6 +124,7 @@ final class LocalPage: @unchecked Sendable {
             while true {
                 let client = accept(fd, nil, nil)
                 if client < 0 { return }
+                Thread.detachNewThread { [weak self] in
                 var buffer = [UInt8](repeating: 0, count: 4096)
                 let n = read(client, &buffer, buffer.count)
                 let request = String(decoding: buffer.prefix(max(n, 0)), as: UTF8.self)
@@ -140,6 +141,7 @@ final class LocalPage: @unchecked Sendable {
                     }
                 }
                 close(client)
+                }
             }
         }
     }
