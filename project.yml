@@ -47,7 +47,8 @@ targets:
   Boaz-iOS:
     type: application
     platform: iOS
-    scheme: {}
+    scheme:
+      testTargets: [BoazIOSUITests]
     sources: [Apps/iOS, Apps/Shared, Apps/Browser]
     dependencies:
       - package: BoazKit
@@ -214,6 +215,18 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz.widgets
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: YES
+  # iPhone UI tests (scrolling, #235), run in the simulator by .github/workflows/ios-uitests.yml.
+  BoazIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/BoazIOSUITests
+    settings:
+      base:
+        TEST_TARGET_NAME: Boaz-iOS
+        PRODUCT_NAME: BoazIOSUITests
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz.ios.uitests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
   # Ad-hoc signing for `make uitest` is applied on the command line (CODE_SIGN_IDENTITY=- etc.), not here, so
   # the Boaz-macOS app under test and this bundle both get it for that one invocation, and release signing
   # (Automatic, team DPF8459C2J) is untouched for `make mac`/`archive`.
