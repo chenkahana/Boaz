@@ -10,6 +10,39 @@ Rules that hold throughout:
 - The developer never signs off their own work: the acceptance pass gives the GO or NO-GO.
 - Keep personal data out of the repo: no screenshots, tabs or history of Chen's.
 
+<!-- chromium-base:start -->
+## Chromium base rebuild for #216 (Safe Browsing)
+
+Building `chromium-base-c6e2c37ee63d600a` on the build Mac from `release/0.5.0` at 3bdd842 (includes #239), worktree `~/.worktrees/Boaz/release-0.5.0`.
+
+- Started: 2026-12-04 11:16:40 IST
+- Updated: 2026-12-04 11:17:06 IST
+- Current step: `build` (apply-patches → install-host → build --jobs 10 → pack --upload)
+- Step log:
+  - 2026-12-04 11:16:22 START apply-patches
+  - 2026-12-04 11:16:24 END rc=1
+  - 2026-12-04 11:16:40 START apply-patches
+  - 2026-12-04 11:16:42 END rc=0
+  - 2026-12-04 11:16:42 START install-host
+  - 2026-12-04 11:16:43 END rc=0
+  - 2026-12-04 11:16:43 START build
+- Note: Restarted at 11:16:40 after remounting BoazBuild with owners enabled (first attempt failed: 'Build volume ownership is disabled').
+- Errors: Build stopped: Command '['/Users/chenk/.worktrees/Boaz/release-0.5.0/Tools/cef/volume.sh', 'attach']' returned non-zero exit status 1.
+
+Last log lines:
+
+```
+  "image_exists": true,
+  "attached": true,
+  "mount": "/Volumes/BoazBuild",
+  "filesystem": "apfs",
+  "ownership_enabled": true,
+  "image_free_bytes": 192034766848
+}
+Build log: /Volumes/BoazBuild/cef/logs/20261204T091644.123958Z.log
+```
+<!-- chromium-base:end -->
+
 ## 1. Done
 
 Merged into `release/0.5.0`:
