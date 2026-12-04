@@ -1,0 +1,79 @@
+name: iPhone App Store Connect upload
+
+# Archives the iPhone app (Boaz-iOS) from this branch and uploads the build to App Store Connect. It does not submit
+# anything for review. Runs on a push to a work/ios-upload* branch that touches this file.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["work/ios-upload**"]
+    paths: [".github/workflows/ios-appstore-upload.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: command -v xcodegen || brew install xcodegen
+
+      - name: Generate the project
+        run: make project
+
+      - name: Write the App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p build/private_keys "$HOME/private_keys"
+          printf '%s' "$ASC_KEY_P8" > "build/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          cp "build/private_keys/AuthKey_${ASC_KEY_ID}.p8" "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      - name: Write the export options
+        run: |
+          cat > build/ExportOptions-AppStore.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>method</key>
+          	<string>app-store-connect</string>
+          	<key>destination</key>
+          	<string>upload</string>
+          	<key>signingStyle</key>
+          	<string>automatic</string>
+          	<key>teamID</key>
+          	<string>DPF8459C2J</string>
+          	<key>uploadSymbols</key>
+          	<true/>
+          </dict>
+          </plist>
+          PLIST
+
+      - name: Archive and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          KEY="$PWD/build/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          BUILD_NUMBER=$(date -u +%Y%m%d%H%M)
+          echo "Uploading build $BUILD_NUMBER of $(git rev-parse --short HEAD)"
+          xcodebuild archive -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/archives/Boaz-iOS.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+          xcodebuild -exportArchive -archivePath build/archives/Boaz-iOS.xcarchive \
+            -exportOptionsPlist build/ExportOptions-AppStore.plist -exportPath build/ipa \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
