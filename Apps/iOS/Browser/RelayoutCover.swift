@@ -11,6 +11,15 @@ final class PageScroll {
         var contentHeight: CGFloat
         var container: CGSize
 
+        /// The same numbers, read from the page's scroll view.
+        init(_ scrollView: UIScrollView) {
+            let insets = scrollView.adjustedContentInset
+            offset = scrollView.contentOffset.y + insets.top
+            contentHeight = scrollView.contentSize.height
+            container = scrollView.bounds.size
+            maxOffset = contentHeight + insets.top + insets.bottom - container.height
+        }
+
         init(_ geometry: ScrollGeometry) {
             offset = geometry.contentOffset.y + geometry.contentInsets.top
             contentHeight = geometry.contentSize.height

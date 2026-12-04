@@ -34,6 +34,8 @@ struct TabBrowser: View {
     /// One reload per pull: set on release, cleared once the page is back at rest at its top.
     @State private var pullSpent = false
     @State private var pullObservation: NSKeyValueObservation?
+    /// The page's scroll position, size and bounds, followed on its scroll view (see `observePull`).
+    @State private var scrollObservations: [NSKeyValueObservation] = []
     /// How far a back swipe pulls a failed link's error aside, uncovering the page the link was pressed on. Back to
     /// zero however the gesture ends, even when a retry takes the error away mid-swipe.
     @GestureState(resetTransaction: Transaction(animation: Motion.gesture(velocity: 0).animation))
@@ -217,16 +219,6 @@ struct TabBrowser: View {
             .webViewBackForwardNavigationGestures(.enabled)
             // A page that fits the width doesn't rubber-band sideways.
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .webViewOnScrollGeometryChange(for: PageScroll.Sample.self, of: PageScroll.Sample.init) { old, new in
-                // Never `page` in here: WebKit keeps this action as long as the page's web view, so capturing the page
-                // would keep a page closed to save memory alive.
-                if pullObservation == nil { handlePullGeometry(old: old.offset, new: new.offset) }
-                model.pageDidScroll(tab)
-                scroll.note(new)
-                // Followed in every posture (this action can outlive an environment change); shown only where
-                // the bar collapses.
-                setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
-            }
             .findNavigator(isPresented: $findVisible)
             .overlay { PasswordSuggestions(tabID: tab.id, page: page) }
             .overlay(alignment: .top) { SavePasswordPrompt(tabID: tab.id) }
@@ -245,6 +237,8 @@ struct TabBrowser: View {
             .onDisappear { [tab, hostID] in
                 pullObservation?.invalidate()
                 pullObservation = nil
+                scrollObservations.forEach { $0.invalidate() }
+                scrollObservations = []
                 model.releasePage(tab.id, host: hostID)
             }
             .onAppear { observePull(page) }
@@ -380,9 +374,30 @@ struct TabBrowser: View {
         }
     }
 
+    /// What the page's scrolling means for the browser: the preview capture, the reader's place and the bar.
+    private func followScroll(_ scrollView: UIScrollView) {
+        let new = PageScroll.Sample(scrollView)
+        model.pageDidScroll(tab)
+        scroll.note(new)
+        // Followed in every posture (this can outlive an environment change); shown only where the bar collapses.
+        setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
+    }
+
     private func observePull(_ page: WebPage) {
         pullObservation?.invalidate()
+        scrollObservations.forEach { $0.invalidate() }
+        scrollObservations = []
         guard let scrollView = backingWebView(of: page)?.scrollView else { return }
+        // Followed on the scroll view itself, not with `webViewOnScrollGeometryChange`: that modifier makes WebKit
+        // lay the page out for its size while a page's own script is mid-layout, and a page such as bezeq.co.il
+        // then never finishes ("This Page Stopped Responding", #235). Key-value observing only listens.
+        // Never `page` in the callbacks: WebKit keeps the scroll view as long as the page's web view, so capturing
+        // the page would keep a page closed to save memory alive.
+        scrollObservations = [
+            scrollView.observe(\.contentOffset) { scrollView, _ in MainActor.assumeIsolated { followScroll(scrollView) } },
+            scrollView.observe(\.contentSize) { scrollView, _ in MainActor.assumeIsolated { followScroll(scrollView) } },
+            scrollView.observe(\.bounds) { scrollView, _ in MainActor.assumeIsolated { followScroll(scrollView) } },
+        ]
         pullObservation = scrollView.observe(\.contentOffset, options: [.old, .new]) { scrollView, change in
             let top = scrollView.adjustedContentInset.top
             let old = (change.oldValue?.y ?? 0) + top, new = (change.newValue?.y ?? 0) + top
