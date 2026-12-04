@@ -29,6 +29,17 @@ struct BoazApp: App {
                 .task { await model.start() }
                 // SCRATCH (never merged): open a debug URL given as a launch argument.
                 .task {
+                    if let raw = UserDefaults.standard.string(forKey: "BoazDebugWP"), let url = URL(string: raw) {
+                        try? await Task.sleep(for: .seconds(6))
+                        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                        if let win = scene?.keyWindow {
+                            let host = UIHostingController(rootView: DebugWP(url: url, mods: UserDefaults.standard.bool(forKey: "BoazDebugMods")))
+                            host.view.frame = win.bounds
+                            host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                            win.addSubview(host.view)
+                            DebugWP.keep.append(host)
+                        }
+                    }
                     if let raw = UserDefaults.standard.string(forKey: "BoazDebugWK"), let url = URL(string: raw) {
                         try? await Task.sleep(for: .seconds(6))
                         let c = WKWebViewConfiguration()
@@ -116,5 +127,24 @@ final class BoazAppDelegate: NSObject, UIApplicationDelegate {
 final class DebugMessages: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         NSLog("BZDBG %@", String(describing: message.body))
+    }
+}
+
+/// SCRATCH (never merged): a standalone WebPage in a plain view, to see whether the page loads outside Boaz's browser view.
+struct DebugWP: View {
+    nonisolated(unsafe) static var keep: [UIViewController] = []
+    let url: URL
+    let mods: Bool
+    @State private var page = WebPage()
+    var body: some View {
+        Group {
+            if mods {
+                WebView(page).webViewBackForwardNavigationGestures(.enabled).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            } else {
+                WebView(page)
+            }
+        }
+        .background(Color.white)
+        .task { _ = page.load(url) }
     }
 }
