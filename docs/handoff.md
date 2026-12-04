@@ -16,8 +16,8 @@ Rules that hold throughout:
 Building `chromium-base-c6e2c37ee63d600a` on the build Mac from `release/0.5.0` at 3bdd842 (includes #239), worktree `~/.worktrees/Boaz/release-0.5.0`.
 
 - Started: 2026-12-04 11:16:40 IST
-- Updated: 2026-12-04 11:17:06 IST
-- Current step: `build` (apply-patches → install-host → build --jobs 10 → pack --upload)
+- Updated: 2026-12-04 11:19:11 IST
+- Current step: `done` (apply-patches → install-host → build --jobs 10 → pack --upload)
 - Step log:
   - 2026-12-04 11:16:22 START apply-patches
   - 2026-12-04 11:16:24 END rc=1
@@ -26,20 +26,25 @@ Building `chromium-base-c6e2c37ee63d600a` on the build Mac from `release/0.5.0` 
   - 2026-12-04 11:16:42 START install-host
   - 2026-12-04 11:16:43 END rc=0
   - 2026-12-04 11:16:43 START build
-- Note: Restarted at 11:16:40 after remounting BoazBuild with owners enabled (first attempt failed: 'Build volume ownership is disabled').
+  - 2026-12-04 11:18:00 END rc=0
+  - 2026-12-04 11:18:00 START pack-upload
+  - 2026-12-04 11:18:00 END rc=1
+  - 2026-12-04 11:18:15 START pack-upload (--output build/chromium-base-c6e2c37ee63d600a)
+  - 2026-12-04 11:18:55 END rc=0
+- Note: Done. Build was incremental (only the framework relinked, 77 s). The first pack refused to overwrite a Nov 29 archive in build/chromium-base/, so it was packed with --output build/chromium-base-c6e2c37ee63d600a. Prerelease chromium-base-c6e2c37ee63d600a uploaded at 11:18:55 (target 3bdd842, chromium-base.tar.gz sha256 7f4594ac…6249). releases/latest is still v0.4.48. Next: re-run the failed release workflow.
 - Errors: Build stopped: Command '['/Users/chenk/.worktrees/Boaz/release-0.5.0/Tools/cef/volume.sh', 'attach']' returned non-zero exit status 1.
 
 Last log lines:
 
 ```
-  "image_exists": true,
-  "attached": true,
-  "mount": "/Volumes/BoazBuild",
-  "filesystem": "apfs",
-  "ownership_enabled": true,
-  "image_free_bytes": 192034766848
-}
-Build log: /Volumes/BoazBuild/cef/logs/20261204T091644.123958Z.log
+=== 2026-12-04 11:18:00 END rc=0
+=== 2026-12-04 11:18:00 START pack-upload
+Chromium base: Refusing to overwrite /Users/chenk/.worktrees/Boaz/release-0.5.0/build/chromium-base/chromium-base.tar.gz
+=== 2026-12-04 11:18:00 END rc=1
+=== 2026-12-04 11:18:15 START pack-upload (--output build/chromium-base-c6e2c37ee63d600a)
+https://github.com/chenkahana/Boaz/releases/tag/chromium-base-c6e2c37ee63d600a
+chromium-base-c6e2c37ee63d600a: /Users/chenk/.worktrees/Boaz/release-0.5.0/build/chromium-base-c6e2c37ee63d600a/chromium-base.tar.gz
+=== 2026-12-04 11:18:55 END rc=0
 ```
 <!-- chromium-base:end -->
 
