@@ -258,7 +258,12 @@ final class BoazAcceptanceUITests: XCTestCase {
         for _ in 0..<3 {
             if app.popovers.count == 0 { break }
             app.typeKey(.escape, modifierFlags: [])
-            _ = waitUntil(2) { self.app.popovers.count == 0 }
+            if !waitUntil(2, { self.app.popovers.count == 0 }) {
+                // Escape did not dismiss the extensions menu popover (run 47437716518 still had it open
+                // before the click). Click on the page body, as testWebStoreInstallSheet does.
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).click()
+                _ = waitUntil(2) { self.app.popovers.count == 0 }
+            }
         }
         var last = -1
         _ = waitUntil(4) {
