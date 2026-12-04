@@ -60,8 +60,11 @@ jobs:
           xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/safari.png"
           xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
           xcrun simctl launch --console-pty "$UDID" "$BID" -BoazUITest YES -BoazDebugOpen "$U" > "$RUNNER_TEMP/sim/boaz-console.log" 2>&1 &
+          LP=$!
           sleep 60
           xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/boaz.png"
+          kill $LP 2>/dev/null || true
+          xcrun simctl terminate "$UDID" "$BID" || true
           xcrun simctl spawn "$UDID" log show --last 3m --style compact --predicate 'process == "Boaz"' > "$RUNNER_TEMP/sim/app.log" || true
           xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
