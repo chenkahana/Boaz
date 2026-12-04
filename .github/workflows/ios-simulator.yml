@@ -5,7 +5,7 @@ name: Bezeq simulator repro
 on:
   workflow_dispatch:
   push:
-    branches: ["accept/bezeq-sim"]
+    branches: ["accept/bezeq-sim", "accept/bezeq-verify"]
     paths:
       - ".github/workflows/ios-simulator.yml"
       - "Apps/iOS/App/BoazApp.swift"
