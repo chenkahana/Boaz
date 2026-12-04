@@ -26,6 +26,13 @@ struct BoazApp: App {
             RootView()
                 .environment(model)
                 .task { await model.start() }
+                // SCRATCH (never merged): open a debug URL given as a launch argument.
+                .task {
+                    if let raw = UserDefaults.standard.string(forKey: "BoazDebugOpen"), let url = URL(string: raw) {
+                        try? await Task.sleep(for: .seconds(6))
+                        DeepLink.handle(url, model: model)
+                    }
+                }
                 .onOpenURL { url in DeepLink.handle(url, model: model) }
                 // A page handed off from the Mac opens as a new tab on top (web addresses only, as `boaz://open`).
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
