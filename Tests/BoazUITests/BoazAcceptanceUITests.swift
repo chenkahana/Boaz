@@ -167,7 +167,12 @@ final class BoazAcceptanceUITests: XCTestCase {
                 print("BoazAcceptance: DIAG \(id) after 5s popovers=\(app.popovers.count) windows=\(app.windows.count)")
                 print("BoazAcceptance: DIAG TREE \(id) " + String(app.debugDescription.prefix(7000)))
             }
-            XCTAssertTrue(opened, "\(id)'s popup didn't open")
+            var detail = ""
+            if !opened {
+                let tree = app.debugDescription.replacingOccurrences(of: "\n", with: " | ")
+                detail = " [popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before) windowTitles=\(app.windows.allElementsBoundByIndex.map { $0.title }) tree=\(String(tree.prefix(2500)))]"
+            }
+            XCTAssertTrue(opened, "\(id)'s popup didn't open\(detail)")
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
             setPinned(id, false)
