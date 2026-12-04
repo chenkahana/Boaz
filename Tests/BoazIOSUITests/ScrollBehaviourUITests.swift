@@ -48,10 +48,11 @@ final class ScrollBehaviourUITests: XCTestCase {
         XCTAssertTrue(web.waitForExistence(timeout: 30), "The page view never appeared")
         XCTAssertTrue(waitUntil(30) { self.server.requests(for: "/") >= 1 }, "The page was never requested")
         XCTAssertTrue(waitUntil(20) { self.barShown }, "The browser bar isn't showing on the loaded page")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Paragraph 1.'")).firstMatch.waitForExistence(timeout: 90), "The page text never showed")
         attach("1 loaded")
 
         // Down: the bar collapses.
-        for _ in 0..<3 { web.swipeUp() }
+        for _ in 0..<3 { web.swipeUp(velocity: .fast); RunLoop.current.run(until: Date().addingTimeInterval(0.5)) }
         XCTAssertTrue(waitUntil(10) { !self.barShown }, "The bar didn't collapse while scrolling down")
         attach("2 scrolled down, bar collapsed")
 
