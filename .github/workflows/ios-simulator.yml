@@ -1,13 +1,14 @@
-name: iPhone simulator run
+name: Bezeq simulator repro
 
 # Builds the iPhone app for the simulator, boots an iPhone, launches Boaz and uploads a screenshot and the app log.
 # Runtime evidence for hat reviews that CI's compile-only build cannot give. Manual, or when this file changes.
 on:
   workflow_dispatch:
   push:
-    branches: ["release/**"]
+    branches: ["accept/bezeq-sim"]
     paths:
       - ".github/workflows/ios-simulator.yml"
+      - "Apps/iOS/App/BoazApp.swift"
 
 permissions:
   contents: read
@@ -53,11 +54,22 @@ jobs:
           APP=$(find build/SimDerived/Build/Products -maxdepth 2 -name 'Boaz.app' | head -1)
           xcrun simctl install "$UDID" "$APP"
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
-          xcrun simctl launch "$UDID" "$BID" -BoazUITest YES
-          sleep 12
-          xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/launch.png"
-          xcrun simctl spawn "$UDID" log show --last 2m --style compact --predicate 'process == "Boaz"' > "$RUNNER_TEMP/sim/app.log" || true
-          xcrun simctl listapps "$UDID" | grep -c "$BID"
+          U=https://www.bezeq.co.il/internetandphone/packages/internet_self/
+          run_variant() {
+            name=$1; shift
+            U=${VU:-https://www.bezeq.co.il/internetandphone/packages/internet_self/}
+            xcrun simctl uninstall "$UDID" "$BID" || true
+            xcrun simctl install "$UDID" "$APP"
+            xcrun simctl launch --console-pty "$UDID" "$BID" -BoazUITest YES -BoazDebugOpen "$U" "$@" > "$RUNNER_TEMP/sim/$name-console.log" 2>&1 &
+            LP=$!
+            sleep 50
+            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/$name.png"
+            kill $LP 2>/dev/null || true
+            xcrun simctl terminate "$UDID" "$BID" || true
+          }
+          run_variant fix
+          VU=https://en.wikipedia.org/wiki/Israel run_variant wiki
+          xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -65,3 +77,12 @@ jobs:
           name: iphone-simulator
           path: ${{ runner.temp }}/sim/*
           if-no-files-found: warn
+# rerun
+
+# round 8
+
+# round 9
+
+# round 10
+
+# round 11
