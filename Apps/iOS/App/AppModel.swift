@@ -465,7 +465,7 @@ final class AppModel {
                 self?.popupBlocked(url, tabID: tab.id)
             })
         let pictureInPicture = PictureInPicture.install(in: &configuration)
-        let page = debugSkip.contains("decider") ? WebPage(configuration: configuration) : WebPage(configuration: configuration, navigationDecider: decider)
+        let page = debugSkip.contains("bare") ? WebPage() : (debugSkip.contains("decider") ? WebPage(configuration: configuration) : WebPage(configuration: configuration, navigationDecider: decider))
         // Safari's Develop menu on a Mac can inspect it.
         page.isInspectable = true
         if !debugSkip.contains("pipattach") { pictureInPicture.attach(page) }

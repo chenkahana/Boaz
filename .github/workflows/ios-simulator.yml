@@ -67,10 +67,12 @@ jobs:
             kill $LP 2>/dev/null || true
             xcrun simctl terminate "$UDID" "$BID" || true
           }
-          run_variant ua-safari -BoazDebugUA "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
-          run_variant nodecider -BoazDebugSkip decider
-          run_variant nosensor -BoazDebugSkip sensor
-          run_variant allcfg -BoazDebugSkip decider,sensor,edges,state,pw,pipattach,media -blockTrackers NO -hideCookieBanners NO
+          run_variant bare -BoazDebugSkip bare
+          run_variant base3
+          ls -la "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | tail -20 > "$RUNNER_TEMP/sim/diag-list.txt" || true
+          find "$HOME/Library/Logs/DiagnosticReports" -iname "*WebContent*" -mmin -60 -exec cp {} "$RUNNER_TEMP/sim/" \; 2>/dev/null || true
+          log show --last 40m --style compact --predicate 'process == "com.apple.WebKit.WebContent" OR eventMessage CONTAINS[c] "WebContent" AND (eventMessage CONTAINS[c] "terminat" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "unresponsive" OR eventMessage CONTAINS[c] "memory")' 2>/dev/null | grep -i -E "terminat|jetsam|unresponsive|memory|crash|exceed|kill" | tail -80 > "$RUNNER_TEMP/sim/webcontent-log.txt" || true
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact 2>/dev/null | grep -i -E "WebContent.*(terminat|jetsam|crash|exceed|kill|memory)|jetsam|process.*terminated|unresponsive" | tail -80 > "$RUNNER_TEMP/sim/sim-webcontent-log.txt" || true
           xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
