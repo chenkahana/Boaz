@@ -11,12 +11,17 @@ jobs:
       - name: probe
         run: |
           echo "::add-mask::$K"
-          base=https://safebrowsing.googleapis.com/v5/hashLists:batchGet
-          for n in gc mw se uws mwb ap cpg UrlCsdDownloadAllowlist_v5 UrlHighConfidenceAllowlist_v5 NoSuchList; do
-            code=$(curl -s -o /tmp/o.txt -w '%{http_code}' -G "$base" --data-urlencode "key=$K" --data-urlencode "names=$n" --data-urlencode 'sizeConstraints.maxUpdateEntries=1')
-            echo "single $n -> $code $(head -c 160 /tmp/o.txt | tr '\n' ' ' | sed "s/$K/KEY/g")"
+          code=$(curl -s -o /tmp/l.json -w '%{http_code}' -G https://safebrowsing.googleapis.com/v5/hashLists --data-urlencode "key=$K")
+          echo "list -> $code"
+          python3 - <<'PY'
+          import json
+          try:
+              d=json.load(open('/tmp/l.json'))
+              print("names:", [h.get('name') for h in d.get('hashLists',[])] or d)
+          except Exception as e: print(e)
+          PY
+          names=$(python3 -c "import json;print(' '.join(h['name'] for h in json.load(open('/tmp/l.json')).get('hashLists',[])))")
+          for n in $names; do
+            code=$(curl -s -o /tmp/o.txt -w '%{http_code}' -G https://safebrowsing.googleapis.com/v5/hashLists:batchGet --data-urlencode "key=$K" --data-urlencode "names=$n" --data-urlencode 'sizeConstraints.maxUpdateEntries=1')
+            echo "batchGet $n -> $code"
           done
-          code=$(curl -s -o /tmp/o.txt -w '%{http_code}' -G "$base" --data-urlencode "key=$K" --data-urlencode "names=gc" --data-urlencode "names=mw" --data-urlencode "names=se")
-          echo "multi gc,mw,se -> $code"
-          code=$(curl -s -o /tmp/o.txt -w '%{http_code}' -G "$base" --data-urlencode "key=$K" --data-urlencode "names=gc" --data-urlencode "names=UrlCsdDownloadAllowlist_v5")
-          echo "gc+csd -> $code"
