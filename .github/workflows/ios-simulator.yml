@@ -7,7 +7,8 @@ on:
   push:
     branches: ["accept/bezeq-sim"]
     paths:
-      - ".github/workflows/ios-simulator.yml", "Apps/iOS/App/BoazApp.swift"
+      - ".github/workflows/ios-simulator.yml"
+      - "Apps/iOS/App/BoazApp.swift"
 
 permissions:
   contents: read
