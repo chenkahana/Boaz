@@ -66,10 +66,10 @@ jobs:
             kill $LP 2>/dev/null || true
             xcrun simctl terminate "$UDID" "$BID" || true
           }
-          run_variant base
-          run_variant notrackers -blockTrackers NO
-          run_variant nocookie -hideCookieBanners NO
-          run_variant neither -blockTrackers NO -hideCookieBanners NO
+          run_variant skipall -BoazDebugSkip edges,state,pw
+          run_variant skipedges -BoazDebugSkip edges
+          run_variant skipstate -BoazDebugSkip state
+          run_variant skippw -BoazDebugSkip pw
           xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

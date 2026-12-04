@@ -432,9 +432,11 @@ final class AppModel {
         if Preferences.hideCookieBanners {
             configuration.userContentController.addUserScript(CookieBanners.userScript())
         }
-        configuration.userContentController.addUserScript(SiteEdges.userScript())
-        PageState.install(in: &configuration) { [weak self] state in self?.pageDidSettle(state, tabID: tab.id) }
-        PasswordAutofill.shared.install(in: &configuration, tabID: tab.id, offersToSave: !tabIsPrivate)
+        // SCRATCH bisect (never merged): -BoazDebugSkip edges,state,pw
+        let debugSkip = (UserDefaults.standard.string(forKey: "BoazDebugSkip") ?? "").split(separator: ",").map(String.init)
+        if !debugSkip.contains("edges") { configuration.userContentController.addUserScript(SiteEdges.userScript()) }
+        if !debugSkip.contains("state") { PageState.install(in: &configuration) { [weak self] state in self?.pageDidSettle(state, tabID: tab.id) } }
+        if !debugSkip.contains("pw") { PasswordAutofill.shared.install(in: &configuration, tabID: tab.id, offersToSave: !tabIsPrivate) }
         configuration.userContentController.add(SiteEdges.Messages { [weak self] edges, url in
             self?.didSampleEdges(edges, at: url, tabID: tab.id, isPrivate: tabIsPrivate)
         }, contentWorld: .defaultClient, name: SiteEdges.messageName)
