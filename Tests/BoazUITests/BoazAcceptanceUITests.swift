@@ -160,6 +160,7 @@ final class BoazAcceptanceUITests: XCTestCase {
             XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
             settleBeforePopup()
             let before = app.popovers.count + app.windows.count
+            let beforeDesc = "popovers=\(app.popovers.count) windows=" + app.windows.allElementsBoundByIndex.map { "[\($0.title)|\($0.frame)]" }.joined(separator: ",")
             action.click()
             let opened = waitUntil(15) { self.app.popovers.count + self.app.windows.count > before }
             print("BoazAcceptance: DIAG \(id) opened=\(opened) popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before)")
@@ -171,7 +172,7 @@ final class BoazAcceptanceUITests: XCTestCase {
             var detail = ""
             if !opened {
                 let tree = app.debugDescription.replacingOccurrences(of: "\n", with: " | ")
-                detail = " [popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before) windowTitles=\(app.windows.allElementsBoundByIndex.map { $0.title }) tree=\(String(tree.prefix(2500)))]"
+                detail = " [popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before) beforeState={\(beforeDesc)} windowTitles=\(app.windows.allElementsBoundByIndex.map { $0.title }) tree=\(String(tree.prefix(300)))]"
             }
             XCTAssertTrue(opened, "\(id)'s popup didn't open\(detail)")
             app.typeKey(.escape, modifierFlags: [])
