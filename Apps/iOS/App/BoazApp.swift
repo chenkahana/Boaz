@@ -30,7 +30,7 @@ struct BoazApp: App {
                 // SCRATCH (never merged): open a debug URL given as a launch argument.
                 .task {
                     if let mode = UserDefaults.standard.string(forKey: "BoazDebugScroll") {
-                        try? await Task.sleep(for: .seconds(25))
+                        try? await Task.sleep(for: .seconds(40))
                         if let tab = model.activeTab {
                             let page = model.page(for: tab)
                             _ = try? await page.callJavaScript("window.scrollTo(0, 1500)")

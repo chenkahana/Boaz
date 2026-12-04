@@ -62,7 +62,7 @@ jobs:
             xcrun simctl install "$UDID" "$APP"
             xcrun simctl launch --console-pty "$UDID" "$BID" -BoazUITest YES -BoazDebugOpen "$U" "$@" > "$RUNNER_TEMP/sim/$name-console.log" 2>&1 &
             LP=$!
-            sleep 50
+            sleep 80
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/sim/$name.png"
             kill $LP 2>/dev/null || true
             xcrun simctl terminate "$UDID" "$BID" || true
