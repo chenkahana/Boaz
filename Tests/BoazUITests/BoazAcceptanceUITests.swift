@@ -158,6 +158,7 @@ final class BoazAcceptanceUITests: XCTestCase {
             setPinned(id, true)
             let action = app.buttons["control.extensionAction.\(id)"].firstMatch
             XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
+            settleBeforePopup()
             let before = app.popovers.count + app.windows.count
             action.click()
             let opened = waitUntil(15) { self.app.popovers.count + self.app.windows.count > before }
@@ -247,6 +248,23 @@ final class BoazAcceptanceUITests: XCTestCase {
         attachment.lifetime = .keepAlways
         add(attachment)
         print("BoazAcceptance: \(text)")
+    }
+
+    /// The extensions menu popover (or a popup left open) is still on screen right after a pin, and a click on the
+    /// toolbar button then closes it instead of opening the popup, so the count falls. Close and wait until the
+    /// count is steady before measuring "before".
+    private func settleBeforePopup() {
+        for _ in 0..<3 {
+            if app.popovers.count == 0 { break }
+            app.typeKey(.escape, modifierFlags: [])
+            _ = waitUntil(2) { self.app.popovers.count == 0 }
+        }
+        var last = -1
+        _ = waitUntil(4) {
+            let now = self.app.popovers.count + self.app.windows.count
+            defer { last = now }
+            return now == last
+        }
     }
 
     private func waitUntil(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
