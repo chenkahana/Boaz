@@ -11,19 +11,13 @@ jobs:
       - name: probe
         run: |
           echo "::add-mask::$K"
-          code=$(curl -s -o /tmp/l.bin -w '%{http_code}' -G https://safebrowsing.googleapis.com/v5/hashLists --data-urlencode "key=$K")
-          echo "list -> $code"
-          python3 -c "
-          import re
-          d=open('/tmp/l.bin','rb').read()
-          print('names:', sorted(set(m.decode() for m in re.findall(rb'[A-Za-z][A-Za-z0-9_-]{1,40}', d))))
-          "
-          names=$(python3 -c "
-          import re
-          d=open('/tmp/l.bin','rb').read()
-          print(' '.join(sorted(set(m.decode() for m in re.findall(rb'[A-Za-z][A-Za-z0-9_-]{1,40}', d)))))
-          ")
-          for n in $names; do
-            code=$(curl -s -o /tmp/o.bin -w '%{http_code}' -G https://safebrowsing.googleapis.com/v5/hashLists:batchGet --data-urlencode "key=$K" --data-urlencode "names=$n" --data-urlencode 'sizeConstraints.maxUpdateEntries=1')
-            echo "batchGet $n -> $code"
-          done
+          b=https://safebrowsing.googleapis.com/v5/hashLists:batchGet
+          t() { code=$(curl -s -o /tmp/o.bin -w '%{http_code}' -G $b --data-urlencode "key=$K" "$@"); echo "$code size=$(wc -c </tmp/o.bin) :: $(echo "$@" | sed 's/--data-urlencode//g')"; }
+          t --data-urlencode names=mw-4b
+          t --data-urlencode names=se-4b
+          t --data-urlencode names=gc-32b
+          t --data-urlencode names=uws-4b
+          t --data-urlencode names=mw-4b --data-urlencode names=se-4b --data-urlencode names=gc-32b
+          t --data-urlencode names=mw-4b --data-urlencode names=UrlCsdDownloadAllowlist_v5
+          t --data-urlencode names=UrlCsdDownloadAllowlist_v5
+          t --data-urlencode names=UrlHighConfidenceAllowlist_v5
