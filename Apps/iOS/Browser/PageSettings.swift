@@ -95,7 +95,7 @@ enum PageSettings {
     /// The user agent for a main-frame load of `host`: Mac Safari's for a desktop-site host, otherwise WebKit's own.
     static func userAgent(forHost host: String?, isPrivate: Bool) -> String? {
         if let ua = UserDefaults.standard.string(forKey: "BoazDebugUA"), !ua.isEmpty { return ua }
-        settings(forHost: host, isPrivate: isPrivate).desktopSite ? desktopUserAgent : nil
+        return settings(forHost: host, isPrivate: isPrivate).desktopSite ? desktopUserAgent : nil
     }
 
     /// Combines camera + microphone for `WKMediaCaptureType.cameraAndMicrophone`: denies if either is
