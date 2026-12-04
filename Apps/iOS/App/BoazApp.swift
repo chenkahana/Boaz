@@ -29,6 +29,17 @@ struct BoazApp: App {
                 .task { await model.start() }
                 // SCRATCH (never merged): open a debug URL given as a launch argument.
                 .task {
+                    if let mode = UserDefaults.standard.string(forKey: "BoazDebugScroll") {
+                        try? await Task.sleep(for: .seconds(25))
+                        if let tab = model.activeTab {
+                            let page = model.page(for: tab)
+                            _ = try? await page.callJavaScript("window.scrollTo(0, 1500)")
+                            if mode == "up" {
+                                try? await Task.sleep(for: .seconds(6))
+                                _ = try? await page.callJavaScript("window.scrollTo(0, 1200)")
+                            }
+                        }
+                    }
                     if let raw = UserDefaults.standard.string(forKey: "BoazDebugWP"), let url = URL(string: raw) {
                         try? await Task.sleep(for: .seconds(6))
                         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
