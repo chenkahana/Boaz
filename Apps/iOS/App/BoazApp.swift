@@ -29,6 +29,18 @@ struct BoazApp: App {
                 .task { await model.start() }
                 // SCRATCH (never merged): open a debug URL given as a launch argument.
                 .task {
+                    if let raw = UserDefaults.standard.string(forKey: "BoazDebugWK"), let url = URL(string: raw) {
+                        try? await Task.sleep(for: .seconds(6))
+                        let c = WKWebViewConfiguration()
+                        if UserDefaults.standard.bool(forKey: "BoazDebugDesktop") { c.defaultWebpagePreferences.preferredContentMode = .desktop }
+                        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+                        if let win = scene?.keyWindow {
+                            let wv = WKWebView(frame: win.bounds, configuration: c)
+                            wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                            win.addSubview(wv)
+                            wv.load(URLRequest(url: url))
+                        }
+                    }
                     if let raw = UserDefaults.standard.string(forKey: "BoazDebugOpen"), let url = URL(string: raw) {
                         try? await Task.sleep(for: .seconds(6))
                         DeepLink.handle(url, model: model)

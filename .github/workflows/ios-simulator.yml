@@ -67,8 +67,8 @@ jobs:
             kill $LP 2>/dev/null || true
             xcrun simctl terminate "$UDID" "$BID" || true
           }
-          run_variant probe -BoazDebugProbe YES
-          xcrun simctl spawn "$UDID" log show --last 10m --style compact --predicate 'process == "Boaz"' 2>/dev/null | grep -i "BZDBG" | cut -c1-6000 > "$RUNNER_TEMP/sim/bzdbg.txt" || true
+          run_variant wk -BoazDebugWK https://www.bezeq.co.il/internetandphone/packages/internet_self/
+          run_variant wkdesk -BoazDebugWK https://www.bezeq.co.il/internetandphone/packages/internet_self/ -BoazDebugDesktop YES
           xcrun simctl listapps "$UDID" | grep -c "$BID" || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -78,3 +78,5 @@ jobs:
           path: ${{ runner.temp }}/sim/*
           if-no-files-found: warn
 # rerun
+
+# round 8
