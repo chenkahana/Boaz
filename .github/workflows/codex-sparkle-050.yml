@@ -32,10 +32,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       # Preserve the existing branch-push smoke run with the approved candidate.
-      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id || '47578319827' }}
-      CANDIDATE_SHA256: ${{ inputs.candidate_sha256 || '6a4fea199f05ef1877f3b24137d230f75129779f1ee2a07e805682cade202840' }}
-      CANDIDATE_COMMIT: ${{ inputs.candidate_commit || 'c23babf3b0da36755633d45a0dd317992d2c0f03' }}
-      CANDIDATE_BUILD: ${{ inputs.candidate_build || '202612052247' }}
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id || '47581163036' }}
+      CANDIDATE_SHA256: ${{ inputs.candidate_sha256 || '96a963f036ad94ca620894e135587bc5840def07a7cfb7f855520576f85d8082' }}
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit || '6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0' }}
+      CANDIDATE_BUILD: ${{ inputs.candidate_build || '202612052320' }}
     steps:
       - name: Verify and exercise the isolated update
         shell: bash
