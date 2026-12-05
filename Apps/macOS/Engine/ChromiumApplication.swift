@@ -709,12 +709,7 @@ private final class ChromiumApplication: NSObject {
     private func revealWindowsForQuit() {
         NSApp.activate()
         for window in NSApp.windows {
-            guard window.isVisible || window.isMiniaturized else { continue }
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            guard !window.isOnActiveSpace else { continue }
-            window.collectionBehavior.insert([.moveToActiveSpace, .canJoinAllSpaces])
-            window.orderOut(nil)
-            window.orderFrontRegardless()
+            revealWindowForQuit(window)
         }
     }
     private func forceQuit() {
