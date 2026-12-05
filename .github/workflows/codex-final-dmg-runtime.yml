@@ -145,7 +145,6 @@ jobs:
               func testMainTabToolbar() throws {
                   let env = ProcessInfo.processInfo.environment
                   let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_CI_APP"])))
-                  let out = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_CI_OUT"]))
                   let fixture = try XCTUnwrap(env["BOAZ_CI_FIXTURE"])
                   continueAfterFailure = false
                   app.launchArguments = ["-onboardingCompleted", "YES", "-SUEnableAutomaticChecks", "NO", "--load-extension=" + fixture]
@@ -176,8 +175,15 @@ jobs:
                           .filter { $0.contains("cnn.com") || $0.contains("example.com") }
                       let a = getAction()
                       let note = "phase=\(phase)\nwindow=\(window.title)\naddresses=\(addresses)\nmenu=\(button.exists)\naction=\(a.exists)\nactionEnabled=\(a.exists && a.isEnabled)\n"
-                      try note.write(to: out.appendingPathComponent("tab-\(phase).txt"), atomically: true, encoding: .utf8)
-                      try XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("tab-\(phase).png"))
+                      print("BOAZ_TOOLBAR_OBSERVATION\n" + note)
+                      let info = XCTAttachment(string: note)
+                      info.name = "tab-\(phase)"
+                      info.lifetime = .keepAlways
+                      add(info)
+                      let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                      picture.name = "tab-\(phase)"
+                      picture.lifetime = .keepAlways
+                      add(picture)
                   }
                   nav("https://example.com/")
                   sleep(5)
@@ -213,12 +219,30 @@ jobs:
           }
           SWIFT
           ./xcodegen/bin/xcodegen generate
+          rc=0
           TEST_RUNNER_BOAZ_CI_APP="$app" TEST_RUNNER_BOAZ_CI_OUT="$out" TEST_RUNNER_BOAZ_CI_FIXTURE="$PWD/fixture" \
             xcodebuild -project DMGToolbarQA.xcodeproj -scheme DMGToolbarQA -destination 'platform=macOS' \
               -derivedDataPath "$PWD/Derived" -resultBundlePath "$PWD/Test.xcresult" \
               CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
               -test-timeouts-enabled YES -maximum-test-execution-time-allowance 140 \
-              -only-testing:DMGToolbarQATests/Toolbar/testMainTabToolbar test > "$out/tab-xctest.log" 2>&1
+              -only-testing:DMGToolbarQATests/Toolbar/testMainTabToolbar test > "$out/tab-xctest.log" 2>&1 || rc=$?
+          if [ -d Test.xcresult ]; then
+            xcrun xcresulttool export attachments --path "$PWD/Test.xcresult" --output-path "$PWD/attachments" || true
+            python3 - "$out" <<'PY'
+          import json, pathlib, shutil, sys
+          src = pathlib.Path("attachments")
+          manifest = src / "manifest.json"
+          if manifest.is_file():
+              for test in json.loads(manifest.read_text()):
+                  for a in test["attachments"]:
+                      name = a.get("suggestedHumanReadableName", "")
+                      extension = pathlib.Path(name).suffix
+                      for phase in ("control", "cnn", "edition-direct"):
+                          if name.startswith("tab-" + phase + "_") and extension in (".png", ".txt"):
+                              shutil.copyfile(src / a["exportedFileName"], pathlib.Path(sys.argv[1]) / ("tab-" + phase + extension))
+          PY
+          fi
+          exit "$rc"
 
       - name: Upload runner-only evidence
         if: always()
