@@ -1,0 +1,66 @@
+name: Sparkle DMG copy diagnostics
+on:
+  push:
+    branches: [codex/ci-sparkle-copy-diagnostics]
+    paths: [.github/workflows/codex-sparkle-copy-diagnostics.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  copy-check:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - name: Verify and compare copies of exact signed candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          root="$(mktemp -d "$RUNNER_TEMP/boaz-copy.XXXXXXXX")"
+          mkdir "$root/evidence"
+          mnt=/Volumes/Boaz
+          test ! -e "$mnt"
+          test ! -e /tmp/x && test ! -L /tmp/x
+          test ! -e /tmp/y && test ! -L /tmp/y
+          attached=0
+          cleanup() {
+            if [ "$attached" = 1 ]; then hdiutil detach "$mnt" >/dev/null || true; fi
+            rm -rf -- /tmp/x /tmp/y
+          }
+          trap cleanup EXIT
+          gh api repos/chenkahana/Boaz/actions/runs/47543638259 --jq .head_sha > "$root/evidence/commit.txt"
+          grep -Fx 0b7084e1aa14373fab927023ef91456a586ecbab "$root/evidence/commit.txt"
+          gh run download 47543638259 -R chenkahana/Boaz -n Boaz-0.5.0 -D "$root"
+          (cd "$root" && echo '0fd7a93cb801fbb2eb3b2e02f70709b417a9604dd6f5f946a3c498cdc9ce0c68  Boaz.dmg' | shasum -a 256 -c)
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mnt" "$root/Boaz.dmg"
+          attached=1
+          test -d /Volumes/Boaz/Boaz.app
+          cp_ec=0
+          cp -R /Volumes/Boaz/Boaz.app /tmp/x > "$root/evidence/cp.stdout" 2> "$root/evidence/cp.stderr" || cp_ec=$?
+          ditto_ec=0
+          ditto /Volumes/Boaz/Boaz.app /tmp/y > "$root/evidence/ditto.stdout" 2> "$root/evidence/ditto.stderr" || ditto_ec=$?
+          printf 'cp -R exit=%s\nditto exit=%s\n' "$cp_ec" "$ditto_ec" | tee "$root/evidence/status.txt"
+          for f in cp.stderr ditto.stderr; do
+            printf -- '--- %s ---\n' "$f"
+            cat "$root/evidence/$f"
+          done
+          {
+            for app in /Volumes/Boaz/Boaz.app /tmp/x /tmp/y; do
+              file="$app/Contents/Resources/org.chromium.Chromium.manifest"
+              printf -- '--- %s ---\n' "$file"
+              ls -ld "$file" || true
+              if [ -L "$file" ]; then readlink "$file"; fi
+              if [ -e "$file" ]; then echo 'resolves=yes'; else echo 'resolves=no'; fi
+            done
+            find /Volumes/Boaz/Boaz.app -name '*.manifest' -print
+          } 2>&1 | tee "$root/evidence/manifest-layout.txt"
+          echo "BOAZ_COPY_EVIDENCE=$root/evidence" >> "$GITHUB_ENV"
+      - name: Preserve raw diagnostic outputs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sparkle-copy-diagnostics
+          path: ${{ env.BOAZ_COPY_EVIDENCE }}
+          retention-days: 7
