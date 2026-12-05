@@ -162,8 +162,13 @@ final class BoazAcceptanceUITests: XCTestCase {
             let before = app.popovers.count + app.windows.count
             let beforeDesc = "popovers=\(app.popovers.count) windows=" + app.windows.allElementsBoundByIndex.map { "[\($0.title)|\($0.frame)]" }.joined(separator: ",")
             action.click()
-            if ProcessInfo.processInfo.environment["BOAZ_ACCEPTANCE_POPUP_PROBE"] != nil { sleep(8); return }
-            let opened = waitUntil(15) { self.app.popovers.count + self.app.windows.count > before }
+            // 1Password with no account signed in opens its welcome page in a tab instead of a popup (run 47452484501 saw
+            // chrome-extension://aeblf.../app/app.html#/page/welcome open), as it does in Chrome. The tab shows as the
+            // window title becoming "1Password", so for that extension a title change counts as it opening.
+            let opened = waitUntil(15) {
+                self.app.popovers.count + self.app.windows.count > before
+                    || (id == "aeblfdkhhhdcdjpifhhbdiojplfjncoa" && self.app.windows.firstMatch.title.contains("1Password"))
+            }
             print("BoazAcceptance: DIAG \(id) opened=\(opened) popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before)")
             if !opened {
                 sleep(5)
