@@ -10,6 +10,22 @@ struct AskGroundingTests {
             + "Check-in: From 3:00 p.m., with the possibility of an earlier check-in. - Check-out: By 12:00 noon.",
     ]
 
+    @Test func activePageGroundingRequiresTextFromThisAttempt() {
+        #expect(!AskGrounding.supportsPageAnswer("It is about a rebellion.", evidence: ""))
+        #expect(!AskGrounding.supportsPageAnswer("", evidence: "Article body"))
+        let wikipedia = "The organization was founded in 1852."
+        #expect(AskGrounding.supportsPageAnswer("It was founded in 1852 (P1).", evidence: wikipedia))
+        #expect(!AskGrounding.supportsPageAnswer("It was founded in 1870 (T2).", evidence: wikipedia))
+    }
+
+    @Test func aRecipeCannotBorrowAnotherPagesDuration() {
+        let recipe = "Preparation time: 20 minutes. Total time: 50 minutes."
+        let other = "Baking time for another recipe: 1 hour 15 minutes."
+        #expect(AskGrounding.isGrounded("It takes 1 h 15 min.", in: [recipe, other]))
+        #expect(!AskGrounding.supportsPageAnswer("It takes 1 h 15 min.", evidence: recipe))
+        #expect(AskGrounding.supportsPageAnswer("It takes 50 minutes.", evidence: recipe))
+    }
+
     @Test func aTimeThePageDoesNotHoldIsRejected() {
         #expect(!AskGrounding.isGrounded("Check-in time at your hotel is 08:10.", in: hotel))
         #expect(!AskGrounding.isGrounded("Check-in is from 2 pm.", in: hotel))

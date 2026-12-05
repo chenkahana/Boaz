@@ -70,6 +70,27 @@ public struct SiteEngineRule: Codable, Equatable, Sendable {
     }
 }
 
+extension SiteEngineRule {
+    /// True for the streaming services Boaz knows need protected playback. Only these move to WebKit on their own.
+    /// Any other page that merely asks for a DRM key system (a news site's video player probes on load) stays in
+    /// Chromium, so its extensions keep working.
+    public static func isKnownProtectedService(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        return BoazStore.protectedMediaSeedSites.contains { site, path in
+            guard host == site || host.hasSuffix("." + site) else { return false }
+            guard let path else { return true }
+            return url.path == path || url.path.hasPrefix(path + "/")
+        }
+    }
+
+    /// Rules to honour when choosing an engine. An automatic protected-media rule saved by an earlier build for a
+    /// site outside the known list (a DRM probe, not real playback) is ignored, so it cannot keep that site in
+    /// WebKit. Rules the user chose always apply.
+    public static func effectiveRules(_ rules: [Self], for url: URL) -> [Self] {
+        rules.filter { $0.reason == .user || $0.engine != .webkit || isKnownProtectedService(url) }
+    }
+}
+
 extension BoazStore {
     static let protectedMediaSeedSites: [(String, String?)] = [
             ("netflix.com", nil), ("disneyplus.com", nil), ("max.com", nil),

@@ -102,6 +102,11 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 - [ ] **Settings**: General (the About links are visible without scrolling), Privacy, Sync (Sync Now is disabled when
       sync can't run), Shortcuts (rebind one key, then reset it). ⌘W closes the window.
 - [ ] **Incognito window** and its command bar.
+- [ ] **Password CSV import pill (EDI-29, draft only):** use a throwaway profile and a synthetic CSV, never an
+  actual password export for screenshots. Check picker on Mac and iPhone, and file drop on Mac: enter/leave,
+  read, measured row progress, done, unsupported file, and cancellation before and after the first write.
+  Previously saved rows must be reported, never rolled back silently. Repeat with VoiceOver and Reduce Motion;
+  the form must remain locked until the existing authentication succeeds.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari
@@ -193,6 +198,15 @@ than by hoping the isolation holds.
   Boaz has no scripting dictionary or URL scheme for, so those two still drive System Events and are skipped by
   default (`perf.py all --include-accessibility-rows` to include them once granted; reported as
   "needs Accessibility grant (Chen)" otherwise).
+- **Main window AX regression (#193):** with a separate Chromium development app and fresh fixed HOME, poll
+  the app PID's `AXWindows` before opening any other window (`swift Tools/perf/window-wait.swift <pid> 15 --ax-main`).
+  Require an `AXWindow` with `AXIdentifier=window.browser`
+  and the sidebar beneath it. A WindowServer row, an AX query with an error, or a Quick Window alone is not a pass.
+  Repeat via the direct executable and a LaunchServices launch; after opening and closing one Quick Window, the
+  main-window entry must remain. Check that background windows do not appear as main browser windows.
+- **Tab routing:** `open -a <copy> <url>` tests external-link routing, not creating a Today tab in the existing
+  browser window. Without a matching route it opens a Quick Window by design. For an existing-window fixture,
+  use the gated development control socket's `Control.open(url, space=…)` and verify the tab in that space.
 - **What needs Chen first:** typing/archive need an Accessibility grant for whatever runs the harness, per above.
   `Tools/perf/perf.py guard-check` reports whether the isolation guards currently pass without launching anything.
   Real-device iPhone numbers wait until Chen picks a spare or disposable device; the table's simulator column is
@@ -249,13 +263,15 @@ run's `UITestResults` artifact (kept 7 days when the run fails, 3 when it passes
   whole test (`.mp4`); the recording usually shows a flake's cause. The expected skips, all on CI's WebKit build:
   `ChromiumExtensionsUITests` ×9 (no `BOAZ_UITEST_APP`), `ScreenTests.testAISheet` (no Apple Intelligence on the
   runner), `ScreenTests.testRemovePinnedTabConfirmation` (the runner isn't trusted for Accessibility, so it can't
-  middle-click) and `ScreenTests.testQRCodeSheet` (quarantined, #187). Any other skip is new and needs a look. A test
+  middle-click) and `ScreenTests.testQRCodeSheet` (requires Chromium’s page context menu, #187). Any other skip is new and needs a look. A test
   is quarantined only after a root-cause attempt fails: one issue per test titled `UI test quarantined: Suite.test`
   (run links, failure text, hypothesis), and `throw XCTSkip("Quarantined: #NNN …")` as the test's first line. Never
   `-skip-testing` or `continue-on-error`. Pushes to master and release branches each finish their own run (a later
   push doesn't cancel it), so every red run on them stays visible.
-- **Chromium build:** set `BOAZ_UITEST_APP=<path to the staged .app>` to run the same suite against it instead of the
-  WebKit app the scheme builds.
+- **Chromium build:** set `TEST_RUNNER_BOAZ_UITEST_APP=<path to a separately staged Chromium development .app>`
+  when invoking `xcodebuild test` (Xcode forwards the variable into the runner as `BOAZ_UITEST_APP`).
+  Do not point it at the installed Boaz app. For the QR test alone add
+  `-only-testing:BoazUITests/ScreenTests/testQRCodeSheet`. The fixture is loopback-only.
 - **Isolation:** the test build is ad hoc signed with its own bundle id, `com.chenkahana.boaz.uitest`, so its sandbox
   container, defaults and Keychain are never the installed Boaz's. `-BoazUITest YES` (`UITestMode`) gives each launch
   a fresh store in a temporary folder, seeded from `Tests/BoazUITests/Fixtures/*.json`, wipes the test build's

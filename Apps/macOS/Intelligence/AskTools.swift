@@ -26,8 +26,9 @@ final class AskToolContext {
     /// Whether this turn's question is about the tab the person is looking at (`AskClearMatch.isAbout`). Only then
     /// does `readActivePage` read it: another page's text, read for nothing, makes the model repeat it or fail.
     var asksAboutActivePage = true
-    /// The id of the tab `readActivePage` read this turn, if it read one: the page the answer comes from.
-    var readActiveID: String?
+    /// Selection at submission and the URL-bound evidence actually returned in this model attempt.
+    var submittedPage: (tabID: String, url: URL)?
+    var activePageRead: (id: String, text: String)?
     /// Every text this conversation's session was given (its prompts and tool results): an answer states only the
     /// times, prices and dates these hold (`AskGrounding`). Starts over with each new session.
     var heard: [String] = []
@@ -266,7 +267,7 @@ final class AskToolContext {
     /// says "it" (`referent`), else the one its words point to.
     func asksAboutActivePage(_ question: String, referent: String?) -> Bool {
         guard let tab = browser?.activeTab else { return false }
-        if let referent { return ledger.resolve(referent) == .tab(id: tab.id) }
+        if let referent { return ids(ofSamePageAs: referent).contains(ledger.issue(.tab(id: tab.id))) }
         return AskClearMatch.isAbout(question, title: tab.title ?? tab.url?.host() ?? "")
     }
 
@@ -428,14 +429,6 @@ final class AskToolContext {
         return title
     }
 
-    /// The ledger ids of `found`'s entries, as `tabsOutput` and `pagesOutput` issued them, best first.
-    func ids(of found: AskCandidates) -> [String] {
-        found.tabs.map { ledger.issue(.tab(id: $0.id)) }
-            + found.memory.map { issue(target(of: $0), from: origin(of: $0)) }
-            + found.states.map { issue(target(of: $0), from: origin(of: $0)) }
-            + found.history.map { issue(target(of: $0), from: origin(of: $0)) }
-    }
-
     /// Every id this conversation issued for the page `id` names: its tab, and its page, state and history rows, at
     /// the same address in the same profile.
     func ids(ofSamePageAs id: String) -> Set<String> {
@@ -509,19 +502,29 @@ final class AskToolContext {
         return record(parts.joined(separator: "\n"))
     }
 
-    func readActivePage() async -> String {
+    func readActivePage(session: UUID) async -> String {
         let unreadable = "The active tab can't be read."
         guard asksAboutActivePage else { return AskToolOutput.notAboutActivePage }
+        // A title-only retry must not reintroduce the same site text or reuse an earlier attempt's evidence.
+        guard !withoutSnippets, isLive(session) else { return unreadable }
         #if BOAZ_CHROMIUM
-        // Only the conversation's own profile's page, even when the window moved to another profile's space.
-        guard let browser, !browser.isIncognito, let space, showsOwnProfile(browser, space),
-              let tab = browser.activeTab, !browser.isPrivate(tab), tab.profileID == space.profileID,
-              let engine = try? browser.enginePage(for: tab),
-              let page = engine.adapter as? ChromiumEnginePageAdapter, !page.profile.isPrivate,
+        guard let submittedPage, let browser, !browser.isIncognito, let space, showsOwnProfile(browser, space),
+              let tab = browser.activeTab, tab.id == submittedPage.tabID, !browser.isPrivate(tab),
+              tab.profileID == space.profileID, let engine = try? browser.enginePage(for: tab),
+              let page = engine.adapter as? ChromiumEnginePageAdapter, !page.profile.isPrivate else { return unreadable }
+        let original = page.state
+        guard let url = original.url, url == submittedPage.url,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let text = try? await PageText.extractThrowing(from: page) else { return unreadable }
         let fitted = await AIFeatures.fit(text.text, tokens: AIFeatures.contextSize / 3)
-        readActiveID = ledger.issue(.tab(id: tab.id))
-        return record(AskToolOutput.page(title: text.title, host: text.host, text: fitted.text))
+        let delivered = fitted.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !delivered.isEmpty, isLive(session), browser.activeTabID == tab.id,
+              page.state.lifecycle == .active, page.state.navigationID == original.navigationID,
+              page.state.url == url else { return unreadable }
+        // A tab ID could later resolve to a different address. The source chip must keep this exact page and profile.
+        let id = issue(.pageInProfile(url: url, title: text.title, profileID: tab.profileID), from: origin(of: tab))
+        activePageRead = (id, delivered)
+        return "Source: \(id)\n" + AskToolOutput.page(title: text.title, host: text.host, text: delivered)
         #else
         return unreadable
         #endif
@@ -720,7 +723,7 @@ nonisolated struct ReadActivePageTool: Tool {
     @concurrent func call(arguments: Arguments) async throws -> String {
         guard AskToolRegistry.standard.allows(name) else { return AskTools.notAllowed }
         guard await context.isLive(session) else { return AskTools.notLive }
-        return await context.readActivePage()
+        return await context.readActivePage(session: session)
     }
 }
 

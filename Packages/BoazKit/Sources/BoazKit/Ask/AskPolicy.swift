@@ -30,8 +30,11 @@ public struct AskToolRegistry: Sendable, Equatable {
         names = resolved
     }
 
-    /// All four tools, in declaration order. Every real Ask session uses this.
+    /// All four tools, in declaration order, for general tab and browsing-memory questions.
     public static let standard = try! AskToolRegistry(names: AskToolName.allCases.map(\.rawValue))
+
+    /// An explicit current-page question may not search other pages or open tabs.
+    public static let currentPage = try! AskToolRegistry(names: [AskToolName.readActivePage.rawValue])
 
     public func allows(_ name: String) -> Bool {
         guard let toolName = AskToolName(rawValue: name) else { return false }

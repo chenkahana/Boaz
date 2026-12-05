@@ -29,6 +29,18 @@ public enum AskGrounding {
         }
     }
 
+    /// A current-page answer needs actual text from that read, never titles, prior turns, or the question.
+    /// In addition to the normal fact checks, reject plausible standalone years absent from that page.
+    public static func supportsPageAnswer(_ answer: String, evidence: String) -> Bool {
+        guard !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              isGrounded(answer, in: [evidence]) else { return false }
+        let years = Set(evidence.matches(of: year).map { String($0.output) })
+        return answer.matches(of: year).allSatisfy { years.contains(String($0.output)) }
+    }
+
+    nonisolated(unsafe) private static let year = #/\b(?:1[0-9]{3}|20[0-9]{2})\b/#
+
     /// `sources` without the rows that list a tab or page other than `ids`: the sources of a question about "it".
     /// "How much is a ticket?" about a history article can't borrow the price of a flight listed in the same turn.
     public static func sources(_ sources: [String], about ids: Set<String>) -> [String] {

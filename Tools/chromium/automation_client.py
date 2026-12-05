@@ -32,6 +32,7 @@ class Socket:
         if b" 101 " not in head.split(b"\r\n", 1)[0]:
             raise RuntimeError("Automation refused the WebSocket: " + head.split(b"\r\n", 1)[0].decode())
         self.next_id = 0
+        self.on_event = None  # Optional per-socket observer; no event storage by default.
 
     def _read(self, count):
         data = b""
@@ -63,6 +64,8 @@ class Socket:
                 if "error" in message:
                     raise RuntimeError(f"{method}: {message['error'].get('message')}")
                 return message["result"]
+            if self.on_event is not None and "method" in message:
+                self.on_event(message)
 
 
 def connection(record_dir):

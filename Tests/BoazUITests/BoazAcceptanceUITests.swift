@@ -155,16 +155,13 @@ final class BoazAcceptanceUITests: XCTestCase {
         let ids = try required("BOAZ_ACCEPTANCE_EXTENSIONS").split(separator: ",").map(String.init)
         let window = app.windows.firstMatch
         for id in ids {
-            setPinned(id, true)
+            guard setPinned(id, true) else { return }
             let action = app.buttons["control.extensionAction.\(id)"].firstMatch
             XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
-            let before = app.popovers.count + app.windows.count
-            action.click()
-            XCTAssertTrue(waitUntil(15) { self.app.popovers.count + self.app.windows.count > before },
-                          "\(id)'s popup didn't open")
+            assertToolbarPopup(id, from: action, in: window)
             app.typeKey(.escape, modifierFlags: [])
             sleep(1)
-            setPinned(id, false)
+            guard setPinned(id, false) else { return }
             XCTAssertTrue(action.waitForNonExistence(timeout: 10), "Unpinning \(id) left its toolbar button")
             record("controls \(id)")
         }
@@ -188,16 +185,58 @@ final class BoazAcceptanceUITests: XCTestCase {
         }
     }
 
-    private func setPinned(_ id: String, _ pinned: Bool) {
+    /// EDI-56: with the DRM probe page (`/drm`, on a non-streaming host) in the front tab, a pinned extension's toolbar
+    /// button stays enabled. A probe used to move the tab to WebKit, which has no extensions.
+    func testDRMProbeKeepsExtensionsOn() throws {
+        let id = try required("BOAZ_ACCEPTANCE_EXTENSIONS").split(separator: ",").map(String.init)[0]
+        sleep(8)
+        guard setPinned(id, true) else { return }
         let action = app.buttons["control.extensionAction.\(id)"].firstMatch
-        guard action.exists != pinned else { return }
-        let button = app.windows.firstMatch.buttons["control.extensions"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10), "No extensions button")
-        button.click()
-        let pin = app.descendants(matching: .any)["control.extensionPin.\(id)"]
-        XCTAssertTrue(pin.waitForExistence(timeout: 10), "\(id) isn't in the extensions menu")
-        pin.click()
-        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
+        XCTAssertTrue(action.isEnabled, "The extension button is disabled on a page that only probes for DRM")
+        record("extension button enabled after a DRM probe")
+        _ = setPinned(id, false)
+    }
+
+    private func setPinned(_ id: String, _ pinned: Bool) -> Bool {
+        let action = app.buttons["control.extensionAction.\(id)"].firstMatch
+        let menu = app.descendants(matching: .any)["screen.extensions"].firstMatch
+        let button = app.windows.firstMatch.buttons["control.extensions"].firstMatch
+        if action.exists != pinned {
+            guard button.waitForExistence(timeout: 10) else {
+                XCTFail("No extensions button")
+                return false
+            }
+            if !menu.exists { button.click() }
+            let pin = app.descendants(matching: .any)["control.extensionPin.\(id)"].firstMatch
+            guard pin.waitForExistence(timeout: 10) else {
+                XCTFail("\(id) isn't in the extensions menu")
+                return false
+            }
+            pin.click()
+        }
+        // The next toolbar click must not just dismiss a still-open extensions menu.
+        if menu.exists { button.click() }
+        let closed = menu.waitForNonExistence(timeout: 5)
+        XCTAssertTrue(closed, "Extensions menu stayed open after pinning/unpinning \(id)")
+        return closed
+    }
+
+    private func assertToolbarPopup(_ id: String, from action: XCUIElement, in window: XCUIElement) {
+        let title = window.title
+        let before = app.popovers.count + app.windows.count
+        action.click()
+        // 1Password with no account signed in opens its welcome page in a tab instead of a popup (run 47452484501 saw
+        // chrome-extension://aeblf.../app/app.html#/page/welcome open), as it does in Chrome. The tab shows as the
+        // window title becoming "1Password", so for that extension a title change counts as it opening.
+        let opened = waitUntil(15) {
+            self.app.popovers.count + self.app.windows.count > before
+                || (id == "aeblfdkhhhdcdjpifhhbdiojplfjncoa" && window.title.contains("1Password"))
+        }
+        if opened { return }
+        let after = window.title
+        let detail = title == after ? "no window title change" : "window title changed from \(title) to \(after)"
+        XCTFail("\(id)'s popup didn't open (\(detail))")
     }
 
     private func required(_ name: String) throws -> String {
@@ -219,13 +258,10 @@ final class BoazAcceptanceUITests: XCTestCase {
         XCTAssertTrue(installed.waitForExistence(timeout: 60), "No post-install confirmation for \(id)")
         let window = app.windows.firstMatch
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).click()
-        setPinned(id, true)
+        guard setPinned(id, true) else { return }
         let action = app.buttons["control.extensionAction.\(id)"].firstMatch
         XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
-        let before = app.popovers.count + app.windows.count
-        action.click()
-        XCTAssertTrue(waitUntil(15) { self.app.popovers.count + self.app.windows.count > before },
-                      "\(id)'s popup didn't open")
+        assertToolbarPopup(id, from: action, in: window)
         app.typeKey(.escape, modifierFlags: [])
         record("installed \(id)")
     }

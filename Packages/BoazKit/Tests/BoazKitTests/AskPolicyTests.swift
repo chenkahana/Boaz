@@ -4,6 +4,13 @@ import Testing
 
 @Suite("AskPolicy")
 struct AskPolicyTests {
+    @Test func currentPageScopeOnlyExposesTheReadTool() {
+        #expect(AskToolRegistry.currentPage.names == [.readActivePage])
+        #expect(!AskToolRegistry.currentPage.allows(AskToolName.listTabs.rawValue))
+        #expect(!AskToolRegistry.currentPage.allows(AskToolName.searchBrowsingMemory.rawValue))
+        #expect(!AskToolRegistry.currentPage.allows(AskToolName.openTab.rawValue))
+    }
+
     @Test func standardHasExactlyFourTools() {
         #expect(AskToolRegistry.standard.names == AskToolName.allCases)
         #expect(AskToolRegistry.standard.names.count == 4)

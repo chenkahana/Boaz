@@ -113,7 +113,11 @@ struct PasswordsSettings: View {
     @State private var unlocked = false
     @State private var search = ""
     @State private var revealed: (id: SavedPassword.ID, password: String)?
+    @Environment(\.accessibilityReduceMotion) private var reduceImportMotion
     @State private var importing = false
+    @State private var importPhase: PasswordImportPhase = .idle
+    @State private var importFileName: String?
+    @State private var importTask: Task<Void, Never>?
     @State private var message: String?
     /// Kept after the alert closes, so its title doesn't change while it animates away.
     @State private var deleting: SavedPassword?
@@ -130,7 +134,9 @@ struct PasswordsSettings: View {
             #endif
             if unlocked {
                 Section {
-                    Button("Import Passwords from a CSV File…") { importing = true }
+                    PasswordImportPill(phase: importPhase, fileName: importFileName,
+                                       choose: { importing = true }, dropFile: { startImport($0) },
+                                       cancel: { importTask?.cancel() })
                     if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
                 } footer: {
                     Text("Export your passwords as a CSV file from Chrome, Edge, Brave, Arc, Firefox, Safari or the Passwords app, then choose it here. The file isn't encrypted: delete it once it's imported.")
@@ -176,11 +182,14 @@ struct PasswordsSettings: View {
             Text("It's removed from Boaz on all your devices.")
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
-            Task { await importFile(result) }
+            if case .success(let url) = result { _ = startImport(url) }
+            else if case .failure(let error as CocoaError) = result, error.code == .userCancelled { }
+            else if unlocked, importTask == nil { importPhase = .result(.unreadableFile) }
         }
         // Not under UI tests (`-BoazUITest YES`): a system authentication prompt would wait for whoever is at the Mac.
         .task { if !UserDefaults.standard.bool(forKey: "BoazUITest") { await unlock() } }
         .onDisappear {
+            importTask?.cancel()
             unlocked = false
             revealed = nil
         }
@@ -253,20 +262,52 @@ struct PasswordsSettings: View {
         }
     }
 
-    private func importFile(_ result: Result<URL, Error>) async {
-        do {
-            let url = try result.get()
+    @discardableResult
+    private func startImport(_ url: URL) -> Bool {
+        guard unlocked, importTask == nil, url.isFileURL else { return false }
+        guard ["csv", "txt"].contains(url.pathExtension.lowercased()) else {
+            importPhase = .result(.unreadableFile)
+            return false
+        }
+
+        // Filename and progress remain local UI state. No credential text, full path, or payload is logged.
+        importFileName = String(url.lastPathComponent.prefix(90))
+        importPhase = .reading
+        let (updates, stream) = AsyncStream<PasswordImportBatch.Progress>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let worker = Task.detached(priority: .userInitiated) { () -> PasswordImportBatch.Result in
+            defer { stream.finish() }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let items = try PasswordCSV.read(String(contentsOf: url, encoding: .utf8))
-            let (added, updated) = try await Task.detached { try SavedPasswords.save(items) }.value
-            autofill.reload()
-            let count = added + updated
-            message = items.isEmpty ? "The file has no website passwords."
-                : count == 0 ? "Boaz already has all \(items.count) of these passwords."
-                : String(inflecting: "Imported ^[\(count) password](inflect: true)") + (updated > 0 ? ", \(updated) of them updated." : ".")
-        } catch {
-            message = error.localizedDescription
+            // The picker and drop share the same CSV parser and keep the security scope only for this import.
+            do {
+                let data = try String(contentsOf: url, encoding: .utf8)
+                let items = try PasswordCSV.read(data)
+                return PasswordImportBatch.run(items, cancelled: { Task.isCancelled }, write: { item in
+                    switch try SavedPasswords.save(item.entry, password: item.password) {
+                    case .added: .added
+                    case .updated: .updated
+                    case .unchanged: .unchanged
+                    }
+                }, report: { stream.yield($0) })
+            } catch {
+                return .unreadableFile
+            }
         }
+        importTask = Task {
+            let result = await withTaskCancellationHandler {
+                for await progress in updates { importPhase = .saving(progress) }
+                // Even after the stream stops on cancellation, get the actual number of rows saved.
+                return await worker.value
+            } onCancel: { worker.cancel() }
+            if case .completed(let progress) = result, progress.changed > 0, !reduceImportMotion, !Task.isCancelled {
+                importPhase = .finishing
+                try? await Task.sleep(for: .milliseconds(140))
+            }
+            importFileName = nil
+            importPhase = .result(result)
+            importTask = nil
+            if result.progress?.changed ?? 0 > 0 { autofill.reload() }
+        }
+        return true
     }
 }

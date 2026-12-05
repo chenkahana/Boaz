@@ -63,6 +63,10 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.title = profile.identity.isPrivate ? "Boaz — Private" : "Boaz"
         window.delegate = self
+        // The Chromium host can order this NSWindow before the SwiftUI sidebar is attached. Give the
+        // real AppKit window an AX identity independent of the page title and of Chromium's child views.
+        window.setAccessibilityElement(true)
+        window.setAccessibilityIdentifier(profile.identity.isPrivate ? "window.privateBrowser" : "window.browser")
         window.contentView = contentContainer
         attach(front)
         browser.chromiumProfileIdentity = profile.identity

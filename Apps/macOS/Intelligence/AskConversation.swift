@@ -60,8 +60,6 @@ final class AskConversation {
     @ObservationIgnored private var sessionToken = UUID()
     /// Whether `session` has answered a turn (the panel's follow-ups then get a shorter list of candidates).
     @ObservationIgnored private var sessionHasCandidates = false
-    /// The deterministic matches the last prompt listed, by ledger id: the turn's chips when nothing opened.
-    @ObservationIgnored private var matchIDs: [String] = []
     /// The turns `session` holds: replayed into it when it started, or asked in it. The panel's next prompt tells
     /// it the others (a clear match, a listing, a turn of a session since replaced).
     @ObservationIgnored private var seen: Set<UUID> = []
@@ -81,7 +79,9 @@ final class AskConversation {
         Judge tabs and pages by their title and site, and answer questions from their snippets, naming the title of \
         the page you used. A "state" row is what a page showed when the person saw it, at the time it says; compare \
         a page's states to answer about earlier prices or changes. Never write ids like T3 or P7 in your answer; name tabs and pages by their title. Never \
-        make up ids or addresses. If nothing matches, say so in one sentence. Answer in at most three sentences.
+        make up ids or addresses. For a question about this page or what the person is looking at, call readActivePage \
+        first and use only its result. If it can't be read or does not say, say so. If nothing matches, say so in one \
+        sentence. Answer in at most three sentences.
         Each message gives the context between <context> and </context>, then the question. Use the context, but \
         never repeat, quote or list it: answer only the question. Speak to the person as "you"; never write \
         "the user" or "the person".
@@ -124,10 +124,12 @@ final class AskConversation {
         context.opened = nil
         context.surface = surface
         context.withoutSnippets = false
-        context.readActiveID = nil
+        let explicitlyAboutThisPage = AskClearMatch.isAboutCurrentPage(question)
+        context.submittedPage = context.browser?.activeTab.flatMap { tab in tab.url.map { (tab.id, $0) } }
+        context.activePageRead = nil
         // A question asked in the panel is answered there, with chips to its pages; nothing opens over the answer.
         // "Summarize this page" is answered from the page on screen, from either surface: never another tab or space.
-        context.answersOnly = AskClearMatch.isAboutCurrentPage(question)
+        context.answersOnly = explicitlyAboutThisPage
             || surface == .panel && AskClearMatch.isQuestion(question) && !AskClearMatch.isDescription(question)
         turns.append(Turn(question: question, openTabsOnly: !context.memoryOn))
         let index = turns.count - 1
@@ -148,17 +150,18 @@ final class AskConversation {
             turns[index].chips = listing.chips.map { chip($0.id, $0.title, opened: false) }
             return .answered(listing.answer)
         }
-        var found = await context.candidates(for: question, limit: 8, includeActive: true)
+        var found = explicitlyAboutThisPage ? AskCandidates() : await context.candidates(for: question, limit: 8, includeActive: true)
         // "What are its ingredients?": "it" is what the panel's last turn named, read from its remembered text.
         let earlier = turns[..<index].map(\.carried)
-        var referent = surface == .panel && AskCarryOver.refersBack(question) ? AskCarryOver.referent(in: earlier) : nil
+        var referent = !explicitlyAboutThisPage && surface == .panel && AskCarryOver.refersBack(question)
+            ? AskCarryOver.referent(in: earlier) : nil
         let titles = found.tabs.map { $0.title ?? "" } + found.memory.map(\.page.title)
             + found.states.map(\.state.title) + found.history.compactMap(\.title)
         if let named = referent, !AskCarryOver.stillRefersTo(named, in: question, among: titles) { referent = nil }
         if let referent { found = await context.focusing(found, on: referent.id, question: question) }
-        context.asksAboutActivePage = context.asksAboutActivePage(question, referent: referent?.id)
+        context.asksAboutActivePage = explicitlyAboutThisPage || context.asksAboutActivePage(question, referent: referent?.id)
         // "Which tab is a recipe" with one recipe open: the titles answer it, not the model.
-        if !Task.isCancelled, AskClearMatch.isIdentification(question),
+        if !Task.isCancelled, !explicitlyAboutThisPage, AskClearMatch.isIdentification(question),
            let clear = context.clearMatch(for: question, in: found) {
             turns[index].answer = clear.answer
             turns[index].chips = [chip(clear.id, clear.title, opened: false)]
@@ -173,7 +176,7 @@ final class AskConversation {
             return .opened(title: title)
         }
         do {
-            try await answer(question, at: index, found: found, referent: referent)
+            try await answer(question, at: index, found: found, referent: referent, currentPageOnly: explicitlyAboutThisPage)
         } catch where Self.restarts(after: error) && context.opened == nil && !Task.isCancelled {
             if AIFeatures.isContextOverflow(error) {
                 notice = "Earlier messages were summarized to make room."
@@ -185,7 +188,7 @@ final class AskConversation {
             // The new session starts with the earlier turns, cut to a small share of the window.
             session = nil
             do {
-                try await answer(question, at: index, found: found, referent: referent)
+                try await answer(question, at: index, found: found, referent: referent, currentPageOnly: explicitlyAboutThisPage)
             } catch {
                 fail(index, error, surface)
             }
@@ -195,13 +198,25 @@ final class AskConversation {
         context.withoutSnippets = false
         if let outcome = cancelledOutcome(at: index) { return outcome }
         let raw = turns[index].answer
+        if let error = turns[index].error, context.opened == nil { return .failed(error) }
+        if context.opened == nil, explicitlyAboutThisPage || context.activePageRead != nil {
+            // The model's guessed tab IDs, old turns, title matches and the user's question are not evidence
+            // for this page. Only use the exact passage returned in this attempt, and cite its pinned URL.
+            if let read = context.activePageRead, AskGrounding.supportsPageAnswer(raw, evidence: read.text) {
+                let aliases = context.ids(ofSamePageAs: read.id)
+                let answer = AskAnswerText.naming(raw) { aliases.contains($0) ? context.title(of: read.id) : nil }
+                if !answer.isEmpty {
+                    turns[index].answer = answer
+                    if let title = context.title(of: read.id) { turns[index].chips = [chip(read.id, title, opened: false)] }
+                    return .answered(answer)
+                }
+            }
+            turns[index].answer = AskGrounding.notFound
+            return .answered(AskGrounding.notFound)
+        }
         turns[index].chips = chips(for: raw)
-        // A question about "it" is answered from it alone (under each id it was listed with), not from another tab
-        // the turn listed; one about "them", from every tab and page the last turn named.
-        // A question about the page on screen, once it was read, is answered from that page: another tab's snippet
-        // can't lend it a number.
-        var referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier).map(\.id)
-        if referred.isEmpty, let read = context.readActiveID { referred = [read] }
+        // A question about "it" is answered from it alone, not from another tab the turn listed.
+        let referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier).map(\.id)
         let sources = referred.isEmpty ? context.heard
             : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0) }))
         if AskGrounding.isGrounded(raw, in: sources) {
@@ -292,10 +307,10 @@ final class AskConversation {
 
     /// The conversation's session, or a new one that starts with `earlier` replayed (`AskCarryOver`): after a failed
     /// turn, a restart or the command bar's own session, the panel's conversation goes on where it was.
-    private func makeSession(replaying earlier: [Turn]) -> LanguageModelSession {
+    private func makeSession(replaying earlier: [Turn], registry: AskToolRegistry = .standard) -> LanguageModelSession {
         if let session { return session }
         sessionToken = UUID()
-        let tools = AskTools.make(.standard, context: context, session: sessionToken)
+        let tools = AskTools.make(registry, context: context, session: sessionToken)
         let replay = AskCarryOver.replay(earlier.map(\.carried))
         let session = LanguageModelSession(model: AIFeatures.pageModel, tools: tools,
                                            transcript: Self.transcript(replaying: replay, tools: tools))
@@ -320,14 +335,23 @@ final class AskConversation {
     }
 
     private func answer(_ question: String, at index: Int, found: AskCandidates,
-                        referent: AskCarryOver.Named?) async throws {
-        let panel = context.surface == .panel
-        let session = makeSession(replaying: panel ? Array(turns[..<index]) : [])
+                        referent: AskCarryOver.Named?, currentPageOnly: Bool) async throws {
+        context.activePageRead = nil
+        // "This page" is a new evidence scope, not a continuation carrying other pages' snippets and facts.
+        if currentPageOnly { session = nil }
+        defer { if currentPageOnly { self.session = nil } }
+        let panel = context.surface == .panel && !currentPageOnly
+        let session = makeSession(replaying: panel ? Array(turns[..<index]) : [],
+                                  registry: currentPageOnly ? .currentPage : .standard)
         // The panel's turns this session doesn't hold yet go in this prompt's context.
         let unseen = panel ? turns[..<index].filter { !seen.contains($0.id) } : []
         // The panel's follow-ups build on what was listed, with a shorter list of fresh matches.
-        let prompt = await self.prompt(question, found: found, followUp: sessionHasCandidates,
-                                       earlier: unseen.map(\.carried), referent: referent)
+        let prompt = if currentPageOnly {
+            AskAnswerText.prompt(context: ["Use only the text returned by readActivePage for this question."], question: question)
+        } else {
+            await self.prompt(question, found: found, followUp: sessionHasCandidates,
+                              earlier: unseen.map(\.carried), referent: referent)
+        }
         sessionHasCandidates = true
         context.heard.append(prompt)
         guard !Task.isCancelled else { throw CancellationError() }
@@ -389,7 +413,6 @@ final class AskConversation {
             context.pagesOutput(memory: Array(found.memory.prefix($0)), history: Array(found.history.prefix($0)),
                                 states: Array(found.states.prefix($0)))
         }
-        matchIDs = context.ids(of: found)
         let space = context.space?.title ?? ""
         var parts = [
             "Today is \(Date.now.formatted(date: .complete, time: .omitted)). The current space is “\(space)”.",
@@ -403,17 +426,13 @@ final class AskConversation {
         return AskAnswerText.prompt(context: parts, question: question)
     }
 
-    /// What this turn opened, then the ids its answer names that this conversation issued, each once. When nothing
-    /// opened, the best deterministic matches too, so an answer like "Here it is" still leaves them a click away.
+    /// What this turn opened or explicitly named; ranking alone is not evidence for a source chip.
     private func chips(for answer: String) -> [Chip] {
         var chips: [Chip] = []
         if let opened = context.opened {
             chips.append(chip(context.ledger.issue(opened.target), opened.title, opened: true))
         }
-        var ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
-        // Only the pages the answer cites; with none cited, the page it read, else the best match it most likely drew
-        // on, not every candidate.
-        if context.opened == nil, ids.isEmpty { ids = context.readActiveID.map { [$0] } ?? Array(matchIDs.prefix(1)) }
+        let ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
         for id in ids {
             guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
             chips.append(chip(id, title, opened: false))

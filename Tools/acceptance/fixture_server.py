@@ -37,10 +37,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif page == '/functions':
             # What the extension cohort acts on: a known ad script, a light page, a text area.
             body = ('<title>Boaz fixture functions</title><style>body { background: #ffffff; color: #000000 }</style>'
-                    '<p>Extension checks.</p><textarea id="text" rows="4" cols="40">Their is a mistake here.</textarea>'
-                    '<script>window.adLoaded = null;</script>'
-                    '<script src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js" '
-                    'onload="window.adLoaded = true" onerror="window.adLoaded = false"></script>')
+                    '<p>Extension checks.</p><textarea id="text" rows="4" cols="40">Their is a mistake here.</textarea>')
+            cookies = []
+        elif page == '/drm':
+            # A page that only probes for DRM on load, as a news site's video player does. It must stay in Chromium.
+            body = ('<title>Boaz fixture drm probe</title><p>DRM probe.</p><script>'
+                    'navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{initDataTypes: ["cenc"], '
+                    'videoCapabilities: [{contentType: \'video/mp4; codecs="avc1.42E01E"\'}]}]).catch(function () {})'
+                    '</script>')
             cookies = []
         elif page == '/login':
             # Row 2's password probe: a plain sign-in form whose submit navigates, as a real one does.

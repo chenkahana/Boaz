@@ -102,8 +102,26 @@ trap 'kill $SERVER 2>/dev/null' EXIT
 
 echo "## Before: the previous version" >> "$RESULTS"
 install "$FROM_DMG" || { fail "could not install $FROM_DMG"; exit 1; }
-open -a "$APP"
-wait_for 60 test -f "$OLD_DB" && pass "first launch created the library" || { shot first-launch; fail "no library after first launch"; }
+# The old app holds its library back behind the welcome sheet until someone answers it (run 47352216664: no boaz.sqlite).
+# Its own UI tests start it with -onboardingCompleted YES, so do the same.
+open -a "$APP" --args -onboardingCompleted YES
+# v0.4.x is not sandboxed: on this Mac it has no container and keeps its library in Application Support (run
+# 47468278768). Only v0.2.x is sandboxed. Wait for either; the checks below follow where the old app wrote.
+UNSANDBOXED_DB="$HOME/Library/Application Support/Boaz/boaz.sqlite"
+SANDBOXED=1
+wait_for 60 bash -c "[ -f \"$OLD_DB\" ] || [ -f \"$UNSANDBOXED_DB\" ]"
+if [ ! -f "$OLD_DB" ] && [ -f "$UNSANDBOXED_DB" ]; then
+    SANDBOXED=0 OLD_DB="$UNSANDBOXED_DB" CONTAINER="$HOME" OLD_PREFS="$NEW_PREFS"
+    note "the previous version is not sandboxed: its library is $OLD_DB"
+fi
+wait_for 60 test -f "$OLD_DB" && pass "first launch created the library" || {
+    shot first-launch
+    # Where did the old app put its data? (Diagnostic for EDI-55.)
+    { echo "container exists: $([ -d "$CONTAINER" ] && echo yes || echo no)"
+      find "$HOME/Library" -maxdepth 7 \( -iname '*boaz*' -o -iname '*.sqlite' -o -iname '*.store' \) -not -path '*/Caches/*' 2>/dev/null | head -80
+    } > "$OUT/where-is-the-library.txt"
+    note "where the old app keeps data: $(tr '\n' ' ' < "$OUT/where-is-the-library.txt" | cut -c1-1500)"
+    fail "no library after first launch"; }
 sleep 5
 shot first-launch
 quit first-launch soft
@@ -120,20 +138,26 @@ python3 "$HERE/library.py" seed "$OLD_DB" && pass "seeded fixture folders, tabs,
 # WebKit's default store, which the sandbox keeps in the container's Library/Cookies (#188).
 visit cold-sign-in /cold && pass "previous version signed in from a link that started it"
 quit cold-sign-in
+if [ "$SANDBOXED" = 1 ]; then
 stores=$(grep -rl "$COLD" "$CONTAINER/Library" 2>/dev/null | sed "s|$CONTAINER/||" | tr '\n' ' ')
 note "the old version saved the link-launched sign-in in: ${stores:-nowhere}"
 [[ " $stores " == *" Library/Cookies/Cookies.binarycookies "* ]] && pass "that sign-in is in the default store's cookie file" \
     || fail "that sign-in is not in Library/Cookies/Cookies.binarycookies, so this run doesn't test #188"
+fi
 # Signs in from a running app, after its library has loaded, as a person would.
-open -a "$APP"
+# The old app holds its library back behind the welcome sheet until someone answers it (run 47352216664: no boaz.sqlite).
+# Its own UI tests start it with -onboardingCompleted YES, so do the same.
+open -a "$APP" --args -onboardingCompleted YES
 sleep 15
 visit sign-in /set && pass "previous version signed in to the fixture site"
 quit sign-in
+if [ "$SANDBOXED" = 1 ]; then
 stores=$(grep -rl "$SESSION" "$CONTAINER/Library" 2>/dev/null | sed "s|$CONTAINER/||" | tr '\n' ' ')
 [ -n "$stores" ] && note "the old version saved the sign-in cookie in: $stores" || fail "the old version saved no sign-in cookie"
+fi
 python3 "$HERE/library.py" snapshot "$OLD_DB" "$OUT/before.json"
 cp "$OLD_PREFS.plist" "$OUT/prefs-before.plist"
-find "$CONTAINER/Library/WebKit" -type f -exec shasum {} + 2>/dev/null | sort > "$OUT/webkit-before.txt"
+find "$([ "$SANDBOXED" = 1 ] && echo "$CONTAINER/Library/WebKit" || echo "$HOME/Library/WebKit/com.chenkahana.boaz")" -type f -exec shasum {} + 2>/dev/null | sort > "$OUT/webkit-before.txt"
 PROFILE=$(sqlite3 "$OLD_DB" "SELECT id FROM profile WHERE isDefault = 1 AND deletedAt IS NULL LIMIT 1")
 
 echo "## After: the upgrade" >> "$RESULTS"
@@ -150,15 +174,18 @@ python3 "$HERE/library.py" snapshot "$OLD_DB" "$OUT/after.json"
 python3 "$HERE/library.py" compare "$OUT/before.json" "$OUT/after.json" > "$OUT/library.txt"
 if [ $? -eq 0 ]; then pass "library: every space, tab, folder, archive item, history visit and profile survived"; else fail "library changed: $(grep -c FAIL "$OUT/library.txt") rows"; fi
 sed 's/^/  /' "$OUT/library.txt" >> "$RESULTS"
-[ ! -e "$HOME/Library/Application Support/Boaz/boaz.sqlite" ] && pass "no second library in Application Support" || fail "a second library appeared in Application Support"
-[ "$(prefs_value "$NEW_PREFS" BoazLibraryLocation)" = legacy ] && pass "kept the library in the old container" || fail "BoazLibraryLocation is not legacy"
+[ "$SANDBOXED" = 0 ] || { [ ! -e "$HOME/Library/Application Support/Boaz/boaz.sqlite" ] && pass "no second library in Application Support" || fail "a second library appeared in Application Support"; }
+[ "$SANDBOXED" = 0 ] || { [ "$(prefs_value "$NEW_PREFS" BoazLibraryLocation)" = legacy ] && pass "kept the library in the old container" || fail "BoazLibraryLocation is not legacy"; }
 for key in searchEngine archiveAfter sidebarTextSize BoazAcceptanceFixture onboardingCompleted; do
     old=$(prefs_value "$OLD_PREFS" "$key") new=$(prefs_value "$NEW_PREFS" "$key")
     [ "$old" = "$new" ] && pass "setting $key = $new" || fail "setting $key was '$old', now '$new'"
 done
+# Those markers record the copy out of the old sandbox container: only a sandboxed (v0.2.x) upgrade has one.
+if [ "$SANDBOXED" = 1 ]; then
 for marker in BoazChromiumLegacyPreferencesImportedV1 BoazChromiumLegacyWebKitDataImportedV1; do
     [ "$(prefs_value "$NEW_PREFS" "$marker")" = 1 ] && pass "$marker set" || fail "$marker not set"
 done
+fi
 cookie_state() {
     if fixed_in_050; then
         for key in "BoazChromiumLegacyCookiesImportV2.$PROFILE" BoazChromiumLegacyDefaultCookiesImportedV1; do
@@ -170,9 +197,13 @@ cookie_state() {
     fi
 }
 cookie_state
-find "$CONTAINER/Library/WebKit" -type f -exec shasum {} + 2>/dev/null | sort > "$OUT/webkit-after.txt"
+find "$([ "$SANDBOXED" = 1 ] && echo "$CONTAINER/Library/WebKit" || echo "$HOME/Library/WebKit/com.chenkahana.boaz")" -type f -exec shasum {} + 2>/dev/null | sort > "$OUT/webkit-after.txt"
 comm -23 "$OUT/webkit-before.txt" "$OUT/webkit-after.txt" > "$OUT/webkit-changed.txt"
+if [ "$SANDBOXED" = 1 ]; then
 [ ! -s "$OUT/webkit-changed.txt" ] && pass "old website data left untouched" || fail "old website data changed: $(wc -l < "$OUT/webkit-changed.txt") files"
+else
+    note "the previous version kept its website data where the new one uses it, so $(wc -l < "$OUT/webkit-changed.txt" | tr -d " ") files changed in use: not compared"
+fi
 security find-generic-password -s "Boaz Chromium Safe Storage" > /dev/null 2>&1 \
     && note "the Boaz Chromium Safe Storage Keychain item exists" || note "no Boaz Chromium Safe Storage Keychain item"
 for db in "$HOME/Library/Application Support/Boaz/Chromium"/Boaz-*/Cookies "$HOME/Library/Application Support/Boaz/Chromium"/Boaz-*/Network/Cookies; do
