@@ -11,6 +11,7 @@ struct TabBrowser: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.collapsesBar) private var collapsesBar
+    @Environment(\.posture) private var posture
     @Environment(\.paneIndex) private var pane
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
@@ -72,14 +73,14 @@ struct TabBrowser: View {
                     // Inset below the status bar (next line), the page has no top strip to cover: the band would
                     // land on the page itself. The backdrop colors the status bar instead. At the bottom the page
                     // runs on under the home indicator, as in Safari.
-                    .overlay { TopEdgeBand(edges: edges, height: statusAcrossTop ? 0 : outerInsets.top) }
+                    .overlay { TopEdgeBand(edges: edges, height: statusAcrossTop || posture.arrangement.isSplit ? 0 : outerInsets.top) }
                     // WebKit leaves the top safe area to the page while the web view touches the window's top edge,
                     // so the status cluster would sit on the page; one point of clearance makes it inset the page.
                     .padding(.top, statusAcrossTop ? 1 : 0)
                     // The page ends where the rail begins. A web view touching the rail's column runs on under it,
                     // and pages sized in `vw` (which counts that hidden strip) lose their right-hand side; one point
                     // of clearance keeps it out of the column too.
-                    .padding(.trailing, hasRail ? 1 : 0)
+                    .padding(.trailing, hasRail && !posture.arrangement.isSplit ? 1 : 0)
             } else {
                 // Shown for the moment another layout's browser still holds this page.
                 Color(.systemBackground)
