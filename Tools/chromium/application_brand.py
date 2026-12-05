@@ -8,8 +8,12 @@ volumes. Keep that CLI path and the Chromium framework/helper paths unchanged.
 import os
 from pathlib import Path
 import plistlib
+import shutil
 
 DISPLAY_NAME = 'Boaz'
+# Upstream Chromium's macOS managed-policy template: a directory named like a file, with its own Contents/Resources.
+# Boaz reads no managed policy through it, and Sparkle's DMG extraction of the update fails on it (EDI-67).
+POLICY_MANIFEST = 'Contents/Resources/org.chromium.Chromium.manifest'
 MAIN_EXECUTABLE = 'Boaz Browser'
 
 
@@ -24,8 +28,20 @@ def stage_brand(app: Path, metadata: dict) -> None:
     if target.exists() or target.is_symlink():
         raise RuntimeError('Boaz main executable conflicts with base application')
     source.rename(target)
+    remove_policy_manifest(app)
     metadata.update(CFBundleExecutable=MAIN_EXECUTABLE, CFBundleName=DISPLAY_NAME,
                     CFBundleDisplayName=DISPLAY_NAME)
+
+
+def remove_policy_manifest(app: Path) -> None:
+    """Drop the upstream managed-policy bundle from the unsigned staged copy so it never reaches the DMG."""
+    manifest = app / POLICY_MANIFEST
+    if manifest.is_symlink():
+        manifest.unlink()
+    elif manifest.is_dir():
+        shutil.rmtree(manifest)
+    elif manifest.exists():
+        manifest.unlink()
 
 
 def validate_brand(app: Path) -> None:
@@ -38,6 +54,8 @@ def validate_brand(app: Path) -> None:
         'CFBundleDisplayName': DISPLAY_NAME,
     }.items()):
         raise RuntimeError('Missing Boaz executable/display branding')
+    if (app / POLICY_MANIFEST).exists() or (app / POLICY_MANIFEST).is_symlink():
+        raise RuntimeError('The Chromium policy manifest must not ship: it breaks Sparkle extraction')
     for name in (MAIN_EXECUTABLE, 'boaz'):
         path = app / 'Contents/MacOS' / name
         if path.is_symlink() or not path.is_file() or not os.access(path, os.X_OK):
