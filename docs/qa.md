@@ -193,6 +193,15 @@ than by hoping the isolation holds.
   Boaz has no scripting dictionary or URL scheme for, so those two still drive System Events and are skipped by
   default (`perf.py all --include-accessibility-rows` to include them once granted; reported as
   "needs Accessibility grant (Chen)" otherwise).
+- **Main window AX regression (#193):** with a separate Chromium development app and fresh fixed HOME, poll
+  the app PID's `AXWindows` before opening any other window (`swift Tools/perf/window-wait.swift <pid> 15 --ax-main`).
+  Require an `AXWindow` with `AXIdentifier=window.browser`
+  and the sidebar beneath it. A WindowServer row, an AX query with an error, or a Quick Window alone is not a pass.
+  Repeat via the direct executable and a LaunchServices launch; after opening and closing one Quick Window, the
+  main-window entry must remain. Check that background windows do not appear as main browser windows.
+- **Tab routing:** `open -a <copy> <url>` tests external-link routing, not creating a Today tab in the existing
+  browser window. Without a matching route it opens a Quick Window by design. For an existing-window fixture,
+  use the gated development control socket's `Control.open(url, space=…)` and verify the tab in that space.
 - **What needs Chen first:** typing/archive need an Accessibility grant for whatever runs the harness, per above.
   `Tools/perf/perf.py guard-check` reports whether the isolation guards currently pass without launching anything.
   Real-device iPhone numbers wait until Chen picks a spare or disposable device; the table's simulator column is
