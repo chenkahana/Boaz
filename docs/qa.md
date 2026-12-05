@@ -249,13 +249,15 @@ run's `UITestResults` artifact (kept 7 days when the run fails, 3 when it passes
   whole test (`.mp4`); the recording usually shows a flake's cause. The expected skips, all on CI's WebKit build:
   `ChromiumExtensionsUITests` ×9 (no `BOAZ_UITEST_APP`), `ScreenTests.testAISheet` (no Apple Intelligence on the
   runner), `ScreenTests.testRemovePinnedTabConfirmation` (the runner isn't trusted for Accessibility, so it can't
-  middle-click) and `ScreenTests.testQRCodeSheet` (quarantined, #187). Any other skip is new and needs a look. A test
+  middle-click) and `ScreenTests.testQRCodeSheet` (requires Chromium’s page context menu, #187). Any other skip is new and needs a look. A test
   is quarantined only after a root-cause attempt fails: one issue per test titled `UI test quarantined: Suite.test`
   (run links, failure text, hypothesis), and `throw XCTSkip("Quarantined: #NNN …")` as the test's first line. Never
   `-skip-testing` or `continue-on-error`. Pushes to master and release branches each finish their own run (a later
   push doesn't cancel it), so every red run on them stays visible.
-- **Chromium build:** set `BOAZ_UITEST_APP=<path to the staged .app>` to run the same suite against it instead of the
-  WebKit app the scheme builds.
+- **Chromium build:** set `TEST_RUNNER_BOAZ_UITEST_APP=<path to a separately staged Chromium development .app>`
+  when invoking `xcodebuild test` (Xcode forwards the variable into the runner as `BOAZ_UITEST_APP`).
+  Do not point it at the installed Boaz app. For the QR test alone add
+  `-only-testing:BoazUITests/ScreenTests/testQRCodeSheet`. The fixture is loopback-only.
 - **Isolation:** the test build is ad hoc signed with its own bundle id, `com.chenkahana.boaz.uitest`, so its sandbox
   container, defaults and Keychain are never the installed Boaz's. `-BoazUITest YES` (`UITestMode`) gives each launch
   a fresh store in a temporary folder, seeded from `Tests/BoazUITests/Fixtures/*.json`, wipes the test build's
