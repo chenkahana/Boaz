@@ -36,6 +36,7 @@ jobs:
             if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
             hdiutil detach -quiet "$PWD/mount-old" 2>/dev/null || true
             hdiutil detach -quiet "$PWD/mount-new" 2>/dev/null || true
+            /usr/bin/log show --last 4m --style compact --predicate 'subsystem CONTAINS[c] "sparkle"' > "$out/sparkle-system.log" 2>&1 || true
             defaults delete com.chenkahana.boaz SUFeedURL 2>/dev/null || true
           }
           trap cleanup EXIT
@@ -83,9 +84,21 @@ jobs:
           enclosure.set('url', f'http://localhost:{sys.argv[1]}/Boaz.dmg')
           tree.write('feed/local.xml', encoding='utf-8', xml_declaration=True)
           PY
-          python3 -m http.server "$port" --bind 127.0.0.1 --directory feed > "$out/requests.log" 2>&1 &
+          python3 -u -m http.server "$port" --bind 127.0.0.1 --directory "$PWD/feed" >> "$out/requests.log" 2>&1 &
           server=$!
-          curl --noproxy '*' -4 --fail --silent --retry 5 --retry-delay 1 "http://localhost:$port/local.xml" -o /dev/null
+          ready=0
+          for attempt in $(seq 1 30); do
+            if curl --noproxy '*' --resolve "localhost:$port:127.0.0.1" --connect-timeout 1 --max-time 2 --fail --silent --show-error "http://localhost:$port/local.xml" -o /dev/null 2>>"$out/loopback-preflight.log"; then
+              ready=1
+              break
+            fi
+            kill -0 "$server" || break
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then
+            cat "$out/loopback-preflight.log" "$out/requests.log"
+            exit 7
+          fi
           echo '--- Before any Boaz request ---' >> "$out/requests.log"
           defaults write com.chenkahana.boaz SUFeedURL -string "http://localhost:$port/local.xml"
           defaults write com.chenkahana.boaz onboardingCompleted -bool YES
