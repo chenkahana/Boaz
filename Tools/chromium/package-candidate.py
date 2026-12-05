@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+
+from application_brand import validate_brand, validate_helper_brand
 import re
 import subprocess
 import stat
@@ -153,6 +155,8 @@ def package(args):
     build = str(info.get('CFBundleVersion', ''))
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', build):
         raise RuntimeError('Application has an invalid numeric build version')
+    validate_brand(app)
+    validate_helper_brand(app)
     executable = info.get('CFBundleExecutable', '')
     if not executable or Path(executable).name != executable:
         raise RuntimeError('Invalid application executable')
