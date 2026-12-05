@@ -1,0 +1,64 @@
+name: Boaz signed 0.5.0 cold launch under network conditioning
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/ci-cold-start-050]
+    paths:
+      - .github/workflows/codex-cold-start-050.yml
+      - Tools/acceptance/cold-start-hosted/**
+permissions:
+  actions: read
+  contents: read
+jobs:
+  measure:
+    if: github.ref == 'refs/heads/codex/ci-cold-start-050' && github.repository == 'chenkahana/Boaz'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, slow, offline]
+    env:
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare verified DMG and native UI test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -un)" = "$(stat -f '%Su' /dev/console)"
+          test ! -e "$HOME/Library/Application Support/Boaz"
+          test ! -e "$HOME/Library/Containers/com.chenkahana.boaz"
+          w="$RUNNER_TEMP/cold"; mkdir -p "$w"/{download,mount,evidence,ui}
+          gh api repos/chenkahana/Boaz/actions/runs/47543638259 --jq '[.head_branch,.head_sha,.conclusion] | @tsv' > "$w/evidence/provenance.txt"
+          grep -Eq '^release/0\.5\.0[[:space:]]+0b7084e1aa14373fab927023ef91456a586ecbab[[:space:]]+success$' "$w/evidence/provenance.txt"
+          gh run download 47543638259 --repo chenkahana/Boaz -n Boaz-0.5.0 -D "$w/download"
+          (cd "$w/download"; echo '0fd7a93cb801fbb2eb3b2e02f70709b417a9604dd6f5f946a3c498cdc9ce0c68  Boaz.dmg' | shasum -a 256 -c)
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$w/mount" "$w/download/Boaz.dmg"
+          trap 'hdiutil detach "$w/mount" || true' EXIT
+          ditto "$w/mount/Boaz.app" "$w/Boaz.app"
+          codesign --verify --deep --strict "$w/Boaz.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print BoazCommit' "$w/Boaz.app/Contents/Info.plist")" = 0b7084e
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$w/Boaz.app/Contents/Info.plist")" = 202612051652
+          ditto Tools/acceptance/cold-start-hosted "$w/ui"
+          cd "$w/ui"
+          curl -fsSL --max-time 45 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          ./xcodegen/bin/xcodegen generate
+          sudo automationmodetool enable-automationmode-without-authentication
+          xcodebuild -scheme ColdStartQA -destination 'platform=macOS' -derivedDataPath "$w/derived" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= build-for-testing > "$w/evidence/build.log" 2>&1
+      - name: Measure conditioned cold launch
+        shell: bash
+        run: bash Tools/acceptance/cold-start-hosted/run.sh
+      - name: Upload synthetic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boaz-cold-${{ matrix.mode }}
+          path: ${{ runner.temp }}/cold/evidence
+          if-no-files-found: warn
+          retention-days: 5

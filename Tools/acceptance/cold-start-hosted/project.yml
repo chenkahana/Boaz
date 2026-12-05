@@ -1,0 +1,20 @@
+name: ColdStartQA
+options:
+  deploymentTarget:
+    macOS: "26.0"
+targets:
+  ColdStartQATests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.boaz.ci.coldstart
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  ColdStartQA:
+    build:
+      targets:
+        ColdStartQATests: [test]
+    test:
+      targets: [ColdStartQATests]
