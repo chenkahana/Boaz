@@ -218,7 +218,7 @@ struct PageAssistantView: View {
                 }
                 if assistant.isSummarizing && assistant.summary?.gist == nil {
                     HStack(spacing: 8) {
-                        ProgressView()
+                        DelayedProgressView(isLoading: true)
                         Text("Reading the page…").foregroundStyle(.secondary)
                     }
                 }
@@ -251,7 +251,7 @@ struct PageAssistantView: View {
                                 if let error = turn.error {
                                     Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                                 } else if turn.answer.isEmpty {
-                                    ProgressView().controlSize(.small)
+                                    DelayedProgressView(isLoading: true).controlSize(.small)
                                 } else {
                                     Text(turn.answer).textSelection(.enabled)
                                 }

@@ -1,0 +1,44 @@
+name: Mac synthetic fixture preflight
+
+on:
+  push:
+    branches: ['codex/ci-launcher-keychain']
+  pull_request:
+    branches: ['accept/0.5.0-candidate-14']
+
+permissions:
+  contents: read
+
+jobs:
+  fixture-preflight:
+    name: Synthetic fixtures (browserless, no Boaz runtime)
+    runs-on: xcode-27
+    timeout-minutes: 5
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Require a GitHub-hosted macOS runner
+        env:
+          HOSTING: ${{ runner.environment }}
+          RUNNER_PLATFORM: ${{ runner.os }}
+        run: |
+          test "$HOSTING" = github-hosted
+          test "$RUNNER_PLATFORM" = macOS
+
+      # No profile inputs, secrets, app installations, artifact downloads/uploads or caches.
+      # The tests create local disposable fixtures; Boaz sockets and trace state are mocks.
+      - name: Check disposable launcher configuration
+        run: python3 -m unittest discover -v -s Tools/chromium -p test_fixture_launch.py
+
+      - name: Check loopback direct and redirect assertions
+        run: python3 -m unittest discover -v -s Tests/AutomationControlTests -p test_extension_lifecycle_fixture.py
+
+      # unittest discovery exits zero on 0 tests; require both modules above to exist.
+      - name: Verify both suites were present
+        run: |
+          test -f Tools/chromium/test_fixture_launch.py
+          test -f Tests/AutomationControlTests/test_extension_lifecycle_fixture.py

@@ -19,7 +19,7 @@ ADHOC    := CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YE
 XCB      := xcodebuild -project $(PROJECT) -derivedDataPath $(DERIVED) -quiet
 
 .DEFAULT_GOAL := help
-.PHONY: help bootstrap project kit kit-test ios mac mac-dmg mac-webkit-dmg build device archive dmg uitest clean
+.PHONY: help bootstrap project kit kit-test automation-control-test tab-snapshots-test ios mac mac-dmg mac-webkit-dmg build device archive dmg uitest acceptance-uitest clean
 
 help: ## List the available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -37,6 +37,18 @@ kit: ## Build the BoazKit package
 
 kit-test: ## Run the BoazKit unit tests
 	swift test --package-path Packages/BoazKit
+
+automation-control-test: ## Check the development-only tab control socket's gates and command parsing
+	@mkdir -p build
+	xcrun swiftc -swift-version 6 -D AUTOMATION_CONTROL_TESTS Apps/macOS/Engine/AutomationControl.swift \
+		Tests/AutomationControlTests/main.swift -o build/automation-control-tests
+	build/automation-control-tests
+
+tab-snapshots-test: ## Check that a tab's saved page shows once and a newer save survives
+	@mkdir -p build
+	xcrun swiftc -swift-version 6 -D TAB_SNAPSHOTS_TESTS Apps/macOS/Model/TabSnapshots.swift \
+		Tests/TabSnapshotsTests/main.swift -o build/tab-snapshots-tests
+	build/tab-snapshots-tests
 
 ios: project ## Build the iPhone app and extensions (unsigned)
 	$(XCB) -scheme Boaz-iOS -configuration Debug -destination 'generic/platform=iOS' $(UNSIGNED) build
@@ -60,11 +72,9 @@ device: project ## Install a signed Release build on a connected iPhone, syncing
 	$(XCB) -scheme Boaz-iOS -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates build
 	xcrun devicectl device install app --device $(DEVICE) $(DERIVED)/Build/Products/Release-iphoneos/Boaz.app
 
-archive: project ## Signed Release archives for App Store Connect, in build/archives
+archive: project ## Signed iPhone Release archive for App Store Connect, in build/archives (Mac is DMG only, no Mac archive)
 	xcodebuild archive -project $(PROJECT) -scheme Boaz-iOS -configuration Release \
 		-destination 'generic/platform=iOS' -archivePath $(ARCHIVES)/Boaz-iOS.xcarchive -allowProvisioningUpdates
-	xcodebuild archive -project $(PROJECT) -scheme Boaz-macOS -configuration Release \
-		-destination 'generic/platform=macOS' -archivePath $(ARCHIVES)/Boaz-macOS.xcarchive -allowProvisioningUpdates
 
 dmg: ## Prepare an unpublished Chromium DMG: VERSION and RELEASE_ARGS required (docs/release.md)
 	Tools/release-mac.sh $(VERSION) $(RELEASE_ARGS)
@@ -73,6 +83,20 @@ uitest: project ## Run the BoazUITests suite (set BOAZ_UITEST_APP=<path to .app>
 	rm -rf $(RESULTS)
 	$(XCB) -scheme Boaz-macOS -destination 'platform=macOS' -resultBundlePath $(RESULTS) $(ADHOC) \
 		-test-timeouts-enabled YES -default-test-execution-time-allowance 300 test
+
+acceptance-uitest: project ## One BoazAcceptanceUITests step (TEST=name) against BOAZ_ACCEPTANCE_APP (required; BUILD_ONLY=1 only builds)
+	@[ -n "$(TEST)" ] || { echo "TEST is required" >&2; exit 2; }
+	@[ -n "$(BUILD_ONLY)$(BOAZ_ACCEPTANCE_APP)" ] || { echo "BOAZ_ACCEPTANCE_APP is required" >&2; exit 2; }
+	@[ "$(CI)" = true ] || [ -n "$(BUILD_ONLY)" ] || [ "$$(cd "$(BOAZ_ACCEPTANCE_APP)" 2>/dev/null && pwd -P)" != /Applications/Boaz.app ] || \
+		{ echo "Refusing to drive /Applications/Boaz.app outside CI: it is your real Boaz." >&2; exit 2; }
+	rm -rf build/Acceptance-$(TEST).xcresult
+	TEST_RUNNER_CI=$(CI) TEST_RUNNER_BOAZ_ACCEPTANCE_EXTENSIONS=$(BOAZ_ACCEPTANCE_EXTENSIONS) \
+		TEST_RUNNER_BOAZ_ACCEPTANCE_URLS=$(BOAZ_ACCEPTANCE_URLS) TEST_RUNNER_BOAZ_ACCEPTANCE_SPACE="$(BOAZ_ACCEPTANCE_SPACE)" \
+		TEST_RUNNER_BOAZ_ACCEPTANCE_UNPACKED=$(BOAZ_ACCEPTANCE_UNPACKED) TEST_RUNNER_BOAZ_ACCEPTANCE_FIXTURE=$(BOAZ_ACCEPTANCE_FIXTURE) \
+		TEST_RUNNER_BOAZ_ACCEPTANCE_LOGIN=$(BOAZ_ACCEPTANCE_LOGIN) TEST_RUNNER_BOAZ_ACCEPTANCE_EXPECT_PROMPT=$(BOAZ_ACCEPTANCE_EXPECT_PROMPT) \
+		TEST_RUNNER_BOAZ_ACCEPTANCE_APP=$(if $(BUILD_ONLY),,$(BOAZ_ACCEPTANCE_APP)) $(XCB) -scheme Boaz-macOS -destination 'platform=macOS' \
+		-resultBundlePath build/Acceptance-$(TEST).xcresult $(ADHOC) \
+		-only-testing:BoazUITests/BoazAcceptanceUITests/$(TEST) test
 
 clean: ## Remove build output (keeps release archives)
 	rm -rf "$(DERIVED)" Packages/BoazKit/.build

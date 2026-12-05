@@ -26,6 +26,13 @@ struct BoazApp: App {
             RootView()
                 .environment(model)
                 .task { await model.start() }
+                // UI tests (`-BoazUITest YES -BoazUITestOpen <address>`): open an address once the app is up.
+                .task {
+                    guard UserDefaults.standard.bool(forKey: "BoazUITest"),
+                          let raw = UserDefaults.standard.string(forKey: "BoazUITestOpen"), let url = URL(string: raw) else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    DeepLink.handle(url, model: model)
+                }
                 .onOpenURL { url in DeepLink.handle(url, model: model) }
                 // A page handed off from the Mac opens as a new tab on top (web addresses only, as `boaz://open`).
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
@@ -56,6 +63,10 @@ struct BoazApp: App {
             } else {
                 BoazStore.resumeDatabases()
             }
+            #if AUTOFILL_EXTENSION
+            // Passwords that arrived through iCloud Keychain, for the suggestions above the keyboard in other apps.
+            if phase == .active { Task { await AutoFillIdentities.refresh() } }
+            #endif
         }
         .backgroundTask(.appRefresh(Self.syncTaskID)) {
             await Self.scheduleSyncRefresh()

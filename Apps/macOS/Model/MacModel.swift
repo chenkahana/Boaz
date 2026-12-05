@@ -33,13 +33,26 @@ final class MacModel {
         var id = UUID()
         var message: String
         var canUndo = false
+        /// A named button besides Undo ("Open in Personal").
+        var action: Action?
+
+        struct Action: Equatable {
+            let title: String
+            let perform: () -> Void
+            static func == (a: Action, b: Action) -> Bool { a.title == b.title }
+        }
     }
 
     var sidebar = Sidebar()
     var loadError: String?
     var toast: Toast?
-    /// Site rules: external links to these hosts open in their Space. Mac only, no sync.
-    var spaceHostRules: [SpaceHostRule] = MacModel.loadSpaceHostRules() { didSet { persistSpaceHostRules() } }
+    /// Site rules, in list order (`SpaceRoute`, synced). See `SpaceHostRules.swift`.
+    var spaceRoutes: [SpaceRoute] = []
+    /// Tabs the user placed in a space by hand, which rules leave alone (this Mac only).
+    @ObservationIgnored var tabSpaceOverrides: Set<String> = []
+    /// Links from other apps wait for the rules, so a launch from a link routes like any other.
+    @ObservationIgnored private var routesLoaded = false
+    static let routesLog = Logger(subsystem: "com.chenkahana.boaz", category: "routing")
     let keyBindings = KeyBindings()
     /// This Mac, in the device list: the sidebar's Today shows only the tabs opened here (see `SidebarItem.deviceID`).
     let deviceID = Device.localID(in: .standard)
@@ -104,6 +117,8 @@ final class MacModel {
             store = try BoazStore.onDisk(applicationSupportDirectory: UITestMode.storeDirectory ?? Self.debugStoreDirectory)
             #endif
             self.store = store
+            // Before the first sync: a server deletion of this Mac's own entry forgets the page here.
+            store.setLocalDeviceID(deviceID)
             if UITestMode.isActive {
                 // UI tests: a fresh, local-only store seeded from the fixture; no CloudKit sync, no background loops.
                 try await UITestFixtures.seedIfNeeded(store, deviceID: deviceID)
@@ -142,13 +157,24 @@ final class MacModel {
             // A broken fixture must fail the run loudly, not show an empty library that still "passes".
             if UITestMode.isActive { fatalError("UI test store setup failed: \(error)") }
             loadError = String(describing: error)
+            // No library, so no rules: links from other apps open in Quick Windows, as before.
+            routesLoaded = true
+            drainPendingExternalURLs()
             return
         }
+        migrateLegacySpaceHostRules(store)
+        spaceRoutes = (try? store.spaceRoutes()) ?? []
+        try? store.pruneTabSpaceOverrides()
+        tabSpaceOverrides = (try? store.tabSpaceOverrides()) ?? []
+        routesLoaded = true
+        Task { await observeSpaceRoutes(store) }
+        drainPendingExternalURLs()
         // Not tied to the window whose task started the app: closing that window would stop the sidebar following
         // the library, and a new space wouldn't show until relaunch.
         Task { await observeSidebar(store) }
         LiveFolderRefresher.shared.start(self)
         PinnedTabNamer.shared.start(self)
+        PageMemoryCapture.shared.start(self)
         #if BOAZ_CHROMIUM
         if !UITestMode.isActive { Task { await observeEngineRules(store) } }
         #endif
@@ -222,6 +248,33 @@ final class MacModel {
             archiveStaleTabs()
         }
     }
+
+    /// When Ask opens, in the background: what other devices changed since the last check (at most every 15 seconds), with
+    /// the iPhone's new page summaries copied into page memory, so a page just read on the iPhone is found. The
+    /// Mac app gets no iCloud pushes, so otherwise it waits for the next check below.
+    func startAskCatchUp() {
+        guard let sync, Date.now.timeIntervalSince(lastAskCatchUp) > 15 else { return }
+        lastAskCatchUp = .now
+        askCatchingUp = true
+        Task {
+            await sync.syncNow()
+            await PageMemoryCapture.shared.ingest()
+            askCatchingUp = false
+        }
+    }
+
+    /// The catch-up (`startAskCatchUp`), waited for at most `askCatchUpWait`: a slow or offline network never holds an
+    /// answer longer. Ask mode opening starts it, so by the time a question is asked it has usually finished.
+    func catchUpForAsk() async {
+        startAskCatchUp()
+        let deadline = ContinuousClock.now + Self.askCatchUpWait
+        while askCatchingUp, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+    static let askCatchUpWait = Duration.seconds(1)
+    @ObservationIgnored private var lastAskCatchUp = Date.distantPast
+    @ObservationIgnored private var askCatchingUp = false
 
     /// CloudKit pushes can go missing, and a Mac browser can stay frontmost for hours, so the app checks for
     /// changes from other devices every couple of minutes while it's in use, or every ten in Low Power Mode.
@@ -299,8 +352,9 @@ final class MacModel {
         Task { openExternal(pending) }
     }
 
-    /// Links from other apps open in a Quick Window. Chromium also opens local files, as Chrome does: HTML files Boaz
-    /// is the viewer for, and the sign-in pages VPN clients such as GlobalProtect write to disk.
+    /// Links from other apps open in a Quick Window, or, when a site rule matches, in the rule's space of the main
+    /// window (`openRouted`). Chromium also opens local files, as Chrome does: HTML files Boaz is the viewer for, and
+    /// the sign-in pages VPN clients such as GlobalProtect write to disk.
     func openExternal(_ urls: [URL]) {
         let urls = urls.filter { url in
             #if BOAZ_CHROMIUM
@@ -308,8 +362,13 @@ final class MacModel {
             #endif
             return ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host() != nil
         }
-        guard let openWindowAction else { pendingExternalURLs += urls; return }
-        for url in urls { openWindowAction("little", url) }
+        guard let openWindowAction, routesLoaded else { pendingExternalURLs += urls; return }
+        var routed: [(url: URL, space: Space)] = []
+        for url in urls {
+            if !url.isFileURL, let space = routedSpace(for: url) { routed.append((url, space)) }
+            else { openWindowAction("little", url) }
+        }
+        if !routed.isEmpty { openRouted(routed) }
     }
 
     /// Opens a URL as a Today tab in the most recent main window, creating one if needed. `spaceID` (a site
@@ -341,6 +400,12 @@ final class MacModel {
     }
 
     func openWindow(id: String) { openWindowAction?(id, nil) }
+
+    /// Help › Report a Problem…: the prefilled bug report, in a normal window even when Incognito is in front.
+    func reportProblem() {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        openInMainWindow(ProblemReport.current(dark: dark).url)
+    }
 
     // MARK: Window restoration
 
@@ -453,7 +518,7 @@ final class MacModel {
         return sidebar.favorites(profileID: profileID)
     }
 
-    /// Tabs in sidebar order: favorites, pinned (inside expanded folders), then Today.
+    /// Tabs in sidebar order: favorites, pinned (inside expanded folders), then Today (inside expanded groups).
     func visibleTabs(in space: Space) -> [SidebarItem] {
         func flatten(_ items: [SidebarItem]) -> [SidebarItem] {
             items.flatMap { item -> [SidebarItem] in
@@ -464,7 +529,8 @@ final class MacModel {
                 }
             }
         }
-        return favorites(profileID: space.profileID) + flatten(pinnedItems(in: space)) + todayTabs(in: space)
+        return favorites(profileID: space.profileID) + flatten(pinnedItems(in: space))
+            + flatten(sidebar.today(in: space.id, onDevice: deviceID))
     }
 
     /// Every tab under a space's pinned container, including collapsed folders.
@@ -643,16 +709,35 @@ final class MacModel {
 
     /// Archives every Today tab as one batch, so Undo brings them all back.
     func clearToday(in space: Space) {
-        // Tabs in Today's folders (from Tidy Tabs) go too, and the emptied folders with them; Undo restores both.
-        let folders = sidebar.container(.unpinned, in: space.id)
-            .map { sidebar.children(of: $0.id).filter { $0.kind == .folder } } ?? []
-        let tabs = todayTabs(in: space) + folders.flatMap { sidebar.children(of: $0.id).filter { $0.kind == .tab } }
-        guard !tabs.isEmpty, let store else { return }
+        // Tabs in this Mac's groups go too, and the emptied groups with them; Undo restores both. Another Mac's groups,
+        // hidden here, stay.
+        let (tabs, groups) = sidebar.clearable(in: space.id, onDevice: deviceID)
+        guard !tabs.isEmpty else { return }
+        archiveBatch(tabs, removing: groups, reason: "cleared",
+                     toast: String(inflecting: "Archived ^[\(tabs.count) tab](inflect: true)"))
+    }
+
+    /// Archive Group: every tab in a Today group goes to the Archive and the group with them, as one batch that Undo
+    /// and ⌘⇧T bring back whole. No confirmation, as for any Today tab.
+    func archiveGroup(_ group: SidebarItem) {
+        guard item(group.id) != nil else { return }
+        let inside = sidebar.descendants(of: group.id)
+        let tabs = inside.filter { $0.kind == .tab }
+        let folders = [group] + inside.filter { $0.kind == .folder }
+        for browser in openBrowsers { tabs.map(\.id).forEach(browser.unload) }
+        let name = group.title ?? Sidebar.newGroupTitle
+        archiveBatch(tabs, removing: folders, reason: "closed",
+                     toast: String(inflecting: "Archived \u{201C}\(name)\u{201D} (^[\(tabs.count) tab](inflect: true))"))
+    }
+
+    /// Archives `tabs` and removes `folders` in one write, as one undoable close.
+    private func archiveBatch(_ tabs: [SidebarItem], removing folders: [SidebarItem], reason: String, toast: String) {
+        guard let store else { return }
         let now = Date.now
         let emptied = folders.map { var folder = $0; folder.deletedAt = now; folder.modifiedAt = now; return folder }
         let archived: [ArchiveOutcome]
         do {
-            archived = try store.archive(tabs, reason: "cleared", saving: emptied, at: now)
+            archived = try store.archive(tabs, reason: reason, saving: emptied, at: now)
         } catch {
             showError("Couldn't archive these tabs. Try again.", error)
             return
@@ -665,8 +750,9 @@ final class MacModel {
             guard case .archived(let entry) = outcome else { return nil }
             return (tab, entry?.id)
         }
+        // Tabs first: the window shows the first restored item, a tab when the batch has one.
         closedTabs.append(entries + folders.map { (tab: $0, archiveID: nil) })
-        showToast(String(inflecting: "Archived ^[\(tabs.count) tab](inflect: true)"), canUndo: true)
+        showToast(toast, canUndo: true)
     }
 
     /// Restores the last close (all of a Clear's tabs) and returns the first restored tab.
@@ -815,8 +901,16 @@ final class MacModel {
     func move(_ id: String, into parentID: String, before beforeID: String?) {
         guard id != parentID, id != beforeID, var item = self.item(id), item.kind != .container,
               let parent = self.item(parentID) else { return }
+        var parentID = parentID, beforeID = beforeID
         let targetContainer = container(of: parent)
         if item.kind == .folder, targetContainer?.containerKind == .favorites || isDescendant(parentID, of: id) { return }
+        // Groups don't nest: a folder dropped on a group, or on a row in one, lands before that group.
+        if item.kind == .folder, targetContainer?.containerKind == .unpinned, parent.kind == .folder,
+           let group = topLevelGroup(containing: parent), let today = group.parentID {
+            guard group.id != id else { return }
+            parentID = today
+            beforeID = group.id
+        }
         let siblings = sidebar.children(of: parentID).filter { $0.id != id }
         if let beforeID, let index = siblings.firstIndex(where: { $0.id == beforeID }) {
             let next = siblings[index].position
@@ -824,25 +918,35 @@ final class MacModel {
         } else {
             item.position = (siblings.last?.position ?? -1) + 1
         }
-        // A tab moved into Today becomes this Mac's; pinned and favorite tabs are every device's.
-        if targetContainer?.containerKind != .unpinned {
-            item.deviceID = nil
-        } else if item.kind == .tab, container(of: item)?.containerKind != .unpinned {
-            item.deviceID = deviceID
-        }
+        // A tab or group moved into Today becomes this Mac's, with everything in it; pinned and favorite items are
+        // every device's.
+        let entersToday = targetContainer?.containerKind == .unpinned && container(of: item)?.containerKind != .unpinned
+        let leavesToday = targetContainer?.containerKind != .unpinned && container(of: item)?.containerKind == .unpinned
+        let device: String?? = entersToday ? .some(deviceID) : targetContainer?.containerKind != .unpinned ? .some(nil) : .none
+        if let device { item.deviceID = device }
         item.parentID = parentID
         let spaceID = targetContainer?.containerKind == .favorites ? nil : parent.spaceID
         var changed = [item]
-        if item.spaceID != spaceID {
-            changed[0].spaceID = spaceID
-            if item.kind == .folder { changed += descendants(of: id).map { var d = $0; d.spaceID = spaceID; return d } }
+        // Moved or dragged to another space by hand: site rules leave this tab alone from now on.
+        if item.spaceID != nil, spaceID != nil, item.spaceID != spaceID { setSpaceOverride(item) }
+        if item.kind == .folder, item.spaceID != spaceID || entersToday || leavesToday {
+            // A group is one level deep: a folder coming into Today takes its subfolders' tabs in and drops them.
+            let flattened = entersToday ? sidebar.flattened(item) : []
+            let inside = flattened.isEmpty ? descendants(of: id) : flattened
+            changed += inside.map { var d = $0; d.spaceID = spaceID; if let device { d.deviceID = device }; return d }
         }
+        changed[0].spaceID = spaceID
         commit(changed)
     }
 
-    private func descendants(of id: String) -> [SidebarItem] {
-        sidebar.children(of: id).flatMap { [$0] + descendants(of: $0.id) }
+    /// The group in Today that holds `item` (or is it).
+    private func topLevelGroup(containing item: SidebarItem) -> SidebarItem? {
+        var current = item
+        while let parent = self.item(current.parentID), parent.kind != .container { current = parent }
+        return current.kind == .folder ? current : nil
     }
+
+    private func descendants(of id: String) -> [SidebarItem] { sidebar.descendants(of: id) }
 
     private func isDescendant(_ id: String, of ancestor: String) -> Bool {
         var current = item(id)
@@ -862,6 +966,7 @@ final class MacModel {
     /// What deleting a space takes with it, for its confirmation.
     func deletionMessage(for space: Space) -> String {
         let tabs = "Its tabs move to the Archive, on all your devices."
+            + (routes(in: space).isEmpty ? "" : " Sites that open here stop being routed.")
         guard isLastSpaceOfProfile(space), let profile = sidebar.profiles.first(where: { $0.id == space.profileID })
         else { return tabs }
         return tabs + " It's the last space of the \(profile.name) profile, so the profile is removed too: its "
@@ -876,7 +981,10 @@ final class MacModel {
         let tabIDs = sidebar.items.filter { $0.spaceID == space.id && $0.kind == .tab }.map(\.id)
         for browser in windows { tabIDs.forEach(browser.unload) }
         for browser in windows where browser.spaceID == space.id { browser.switchSpace(to: other.id) }
-        do { try store?.deleteSpace(space.id) } catch { showError("Couldn't delete this space. Try again.", error) }
+        do {
+            try store?.deleteSpace(space.id)
+            PageMemoryCapture.shared.forget(spaceID: space.id)
+        } catch { showError("Couldn't delete this space. Try again.", error) }
     }
 
     /// WebKit won't delete a data store while a page uses it, so a deleted profile's pages close first: its tabs and
@@ -949,15 +1057,16 @@ final class MacModel {
         showToast(message)
     }
 
-    func showToast(_ message: String, canUndo: Bool = false) {
-        let toast = Toast(message: message, canUndo: canUndo)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { self.toast = toast }
+    func showToast(_ message: String, canUndo: Bool = false, action: Toast.Action? = nil) {
+        let toast = Toast(message: message, canUndo: canUndo, action: action)
+        let canUndo = canUndo || action != nil
+        withMotion(.standard) { self.toast = toast }
         // Toasts are visual only; VoiceOver hears them, and gets longer to reach Undo.
         AccessibilityNotification.Announcement(message).post()
         let voiceOver = NSWorkspace.shared.isVoiceOverEnabled
         Task {
             try? await Task.sleep(for: .seconds(UITestMode.toastSeconds ?? (canUndo ? (voiceOver ? 10 : 5) : 2.5)))
-            if self.toast == toast { withAnimation(.easeOut(duration: 0.25)) { self.toast = nil } }
+            if self.toast == toast { withMotion(.standard) { self.toast = nil } }
         }
     }
 }

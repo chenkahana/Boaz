@@ -10,6 +10,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from application_brand import helper_bundles, stage_brand, validate_brand, validate_helper_brand
+
 ROOT = Path('/Volumes/BoazBuild/cef/direct')
 HERE = Path(__file__).resolve().parent
 
@@ -63,33 +65,58 @@ def rebrand_localized_strings(app, distribution):
     said Chromium. Boaz's own usage descriptions win, the Chromium copyright stays in chrome://credits, and the rest
     names Boaz."""
     for path in (app / 'Contents/Resources').glob('*.lproj/InfoPlist.strings'):
-        dropped = {'CFBundleGetInfoString', 'NSHumanReadableCopyright', *distribution}
+        dropped = {'CFBundleGetInfoString', 'NSHumanReadableCopyright', 'CFBundleName',
+                   'CFBundleDisplayName', 'CFBundleExecutable', *distribution}
         localized = {key.replace('Chromium', 'Boaz'): value.replace('Chromium', 'Boaz')
                      for key, value in load_strings(path).items() if key not in dropped}
         with path.open('wb') as stream:
             plistlib.dump(localized, stream, fmt=plistlib.FMT_BINARY)
 
 
-def rebrand_notification_helpers(app, icon):
-    """The alerts helpers post Boaz's notifications; macOS shows their name and icon on each one and in Settings."""
-    helpers = sorted((app / 'Contents/Frameworks/Chromium Framework.framework/Helpers').glob('* (*Alerts).app'))
-    if not helpers:
-        raise RuntimeError('Expected the Chromium notification helpers')
-    for helper in helpers:
+GOOGLE_API_KEY_FORMAT = re.compile(r'[A-Za-z0-9_-]{30,60}')
+
+
+def launch_environment(environ):
+    """The Google API key Chromium reads at launch, for the production app's Info.plist (LSEnvironment).
+
+    Safe Browsing needs an API key and the base is not built with one. Chromium takes GOOGLE_API_KEY from its
+    environment, so the release build passes the key in BOAZ_GOOGLE_API_KEY (the repository secret GOOGLE_API_KEY) and
+    it lands in the signed app, not in git. It is a restricted key (Safe Browsing API only), which any shipped
+    browser exposes anyway. Nothing here prints it. Without the variable the app is unchanged. A value that does not
+    look like a key fails the build instead of shipping a broken one.
+    """
+    key = (environ.get('BOAZ_GOOGLE_API_KEY') or '').strip()
+    if not key:
+        return {}
+    if not GOOGLE_API_KEY_FORMAT.fullmatch(key):
+        raise RuntimeError('BOAZ_GOOGLE_API_KEY is not shaped like a Google API key; not shipping it')
+    return {'GOOGLE_API_KEY': key}
+
+
+def rebrand_helpers(app, icon):
+    """Set Finder/bundle names; keep the Mach-O basename, identities and lookup paths pinned."""
+    for helper, executable, name, display_name in helper_bundles(app):
         contents = helper / 'Contents'
         with (contents / 'Info.plist').open('rb') as stream:
             metadata = plistlib.load(stream)
-        metadata['CFBundleDisplayName'] = 'Boaz'
-        metadata['CFBundleIconFile'] = 'Boaz.icns'
-        metadata.pop('CFBundleIconName', None)
+        if metadata.get('CFBundleExecutable') != executable:
+            raise RuntimeError(f'Unexpected runtime executable: {helper.name}')
+        metadata.update(CFBundleName=name, CFBundleDisplayName=display_name)
+        is_alerts = executable.endswith('Alerts)')
+        if is_alerts:
+            metadata['CFBundleIconFile'] = 'Boaz.icns'
+            metadata.pop('CFBundleIconName', None)
+            shutil.copy2(icon, contents / 'Resources/Boaz.icns')
         with (contents / 'Info.plist').open('wb') as stream:
             plistlib.dump(metadata, stream)
         for path in (contents / 'Resources').glob('*.lproj/InfoPlist.strings'):
             localized = load_strings(path)
-            localized['CFBundleDisplayName'] = 'Boaz'
+            localized.update(CFBundleName=name, CFBundleDisplayName=display_name)
+            # The executable identity is intentionally read from the base Info.plist.
+            localized.pop('CFBundleExecutable', None)
             with path.open('wb') as stream:
                 plistlib.dump(localized, stream, fmt=plistlib.FMT_BINARY)
-        shutil.copy2(icon, contents / 'Resources/Boaz.icns')
+    validate_helper_brand(app)
 
 
 def assemble(base, receipt, output, native_launch=False, production_version=None, production_build=None):
@@ -152,19 +179,23 @@ def assemble(base, receipt, output, native_launch=False, production_version=None
         with info.open('rb') as stream:
             metadata = plistlib.load(stream)
         metadata.update({'CFBundleIdentifier': 'com.chenkahana.boaz.chromium.dev',
-                         'CFBundleName': 'Boaz Development', 'CFBundleDisplayName': 'Boaz Development',
                          'BoazNativeApplication': True, 'BoazDistributionChannel': 'development',
                          'CrProductDirName': 'Boaz Chromium Development'})
         metadata['CFBundleIconFile'] = 'Boaz.icns'
         metadata.pop('CFBundleIconName', None)
         if dock_tile is not None:
             metadata['NSDockTilePlugIn'] = dock_tile.name
+        # Receipts from before the UI build recorded its commit leave it out; Report a Problem says "unknown".
+        if isinstance(record.get('commit'), str) and re.fullmatch(r'[0-9a-f]{7,40}', record['commit']):
+            metadata['BoazCommit'] = record['commit']
         if production_version:
             metadata.update({key: value for key, value in distribution.items() if key.startswith('SU')})
-            metadata.update({'CFBundleIdentifier': 'com.chenkahana.boaz', 'CFBundleName': 'Boaz',
-                             'CFBundleDisplayName': 'Boaz', 'BoazDistributionChannel': 'production',
+            metadata.update({'CFBundleIdentifier': 'com.chenkahana.boaz', 'BoazDistributionChannel': 'production',
                              'CrProductDirName': 'Boaz/Chromium',
                              'CFBundleShortVersionString': production_version, 'CFBundleVersion': production_build})
+            environment = launch_environment(os.environ)
+            if environment:
+                metadata['LSEnvironment'] = {**metadata.get('LSEnvironment', {}), **environment}
         else:
             metadata['SUEnableAutomaticChecks'] = False
             metadata.pop('SUFeedURL', None)
@@ -186,14 +217,17 @@ def assemble(base, receipt, output, native_launch=False, production_version=None
         for declaration in metadata.get('UTExportedTypeDeclarations', []):
             if 'UTTypeDescription' in declaration:
                 declaration['UTTypeDescription'] = declaration['UTTypeDescription'].replace('Chromium', 'Boaz')
+        stage_brand(output, metadata)
         with info.open('wb') as stream:
             plistlib.dump(metadata, stream)
         rebrand_localized_strings(output, distribution)
-        rebrand_notification_helpers(output, next(item for item in resources if item.name == 'Boaz.icns'))
+        rebrand_helpers(output, next(item for item in resources if item.name == 'Boaz.icns'))
     cli_target = output / 'Contents/MacOS/boaz'
     if cli_target.exists() or cli_target.is_symlink():
         raise RuntimeError('CLI conflicts with base application')
     shutil.copy2(cli, cli_target)
+    if native_launch:
+        validate_brand(output)
     frameworks, destination = output / 'Contents/Frameworks', output / 'Contents/Resources'
     for item in [library, blocker, *resources]:
         if item.name == 'Assets.car':

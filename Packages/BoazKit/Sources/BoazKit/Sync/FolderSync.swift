@@ -77,18 +77,19 @@ extension BoazStore {
     }
 
     /// Turns the pending queue into one log file. `write` runs inside the transaction: if it throws, nothing is
-    /// dequeued. Returns the sequence number written, or nil when there was nothing to send.
+    /// dequeued. Returns the sequence number written, or nil when there was nothing to send. Types that don't travel
+    /// by folder (`SyncRecordType.travelsByFolder`) stay queued for iCloud.
     @discardableResult
     public func flushToFolderLog(device: String, write: (FolderLogFile) throws -> Void) throws -> Int? {
         try writer.write { db in
-            let pending = try SyncPendingChange.fetchAll(db)
+            let pending = try SyncPendingChange.fetchAll(db).filter(\.travelsByFolder)
             guard !pending.isEmpty else { return nil }
             var entries: [FolderEntry] = []
             for change in pending {
                 guard let type = SyncRecordType(rawValue: change.recordType) else { continue }
                 if let entry = try Self.flushEntry(type.recordType, id: change.recordID, in: db) { entries.append(entry) }
             }
-            try SyncPendingChange.deleteAll(db)
+            for change in pending { try change.delete(db) }
             guard !entries.isEmpty else { return nil }
             let seq = (Int(try syncValue("folderSeq", in: db) ?? "0") ?? 0) + 1
             try write(FolderLogFile(device: device, seq: seq, entries: entries))
@@ -121,7 +122,7 @@ extension BoazStore {
             try db.execute(sql: "INSERT OR REPLACE INTO syncSuppress(id) VALUES (1)")
             var parents = Set<String>(), profiles = Set<String>()
             for entry in entries {
-                guard let type = SyncRecordType(rawValue: entry.type) else { continue }
+                guard let type = SyncRecordType(rawValue: entry.type), type.travelsByFolder else { continue }
                 let touched = try Self.applyEntry(type.recordType, entry, in: db)
                 parents.formUnion(touched.parents)
                 profiles.formUnion(touched.profiles)
@@ -405,7 +406,7 @@ public final class BoazSync {
             let store = store
             tasks.append(Task { [weak self] in
                 do {
-                    for try await queue in store.pendingSyncChangeUpdates() where !queue.isEmpty {
+                    for try await queue in store.pendingSyncChangeUpdates() where queue.contains(where: \.travelsByFolder) {
                         self?.schedule(after: .seconds(2))
                     }
                 } catch {}

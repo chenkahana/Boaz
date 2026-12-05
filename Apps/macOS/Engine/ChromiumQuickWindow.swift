@@ -124,6 +124,16 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
     private func handleKey(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // The app menu's Copy URL only acts on browser windows, so the Quick Window handles the shortcut itself.
+        if model.keyBindings.shortcut(.copyURL)?.matches(event) == true {
+            queue { owner in
+                guard let url = owner.page?.state.url else { return }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                owner.model.showToast("Copied URL")
+            }
+            return true
+        }
         if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
             queue { owner in
                 do {
@@ -160,7 +170,7 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
     }
     private func promote() {
         guard let url = page?.state.url else { return }
-        model.openInMainWindow(url, title: page?.state.title, spaceID: model.ruleSpace(for: url)?.id)
+        model.openInMainWindow(url, title: page?.state.title, spaceID: model.routedSpace(for: url)?.id)
         window.performClose(nil)
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -220,7 +230,7 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
                                 }
                             }
                             .overlay(alignment: .top) {
-                                if adapter.state.isLoading { ProgressView().padding(8) }
+                                DelayedProgressView(isLoading: adapter.state.isLoading).padding(8)
                             }
                     } else {
                         Color(nsColor: .textBackgroundColor)
@@ -234,8 +244,11 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
                                        startPoint: .topLeading, endPoint: .bottomTrailing))
             .ignoresSafeArea()
             .frame(minWidth: 420, minHeight: 320)
-            .onChange(of: owner.page?.state.url) { _, url in
-                if owner.addressField.currentEditor() == nil { owner.address = url?.absoluteString ?? "" }
+            .onChange(of: owner.page?.state.url) { old, url in
+                // The field is focused from the moment the window opens; only text the user typed is kept.
+                if owner.addressField.currentEditor() == nil || owner.address == (old?.absoluteString ?? "") {
+                    owner.address = url?.absoluteString ?? ""
+                }
             }
             .onChange(of: model.sidebar.profiles.map(\.id)) { _, ids in
                 if !ids.contains(owner.profile.identity.id) { owner.window.performClose(nil) }

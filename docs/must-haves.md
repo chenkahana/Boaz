@@ -39,14 +39,21 @@ something else. Each one is Chen's call, with the date he made it.
 8. **No Spaces on iPhone.** Spaces are a Mac idea; the iPhone shows your tabs without them. *(2026-11-14)*
 9. **iPhone Duo in every posture.** Folded, open, book and laptop each have their own layout, and the page never
    reloads as the hinge moves.
-10. **WebKit, as App Store rules require.** The iPhone and Mac App Store apps use WebKit, while the Mac DMG is
-    Chromium.
+10. **WebKit, as App Store rules require.** The iPhone app uses WebKit. On Mac, Boaz is the Chromium DMG only;
+    there is no Mac App Store app. *(updated 2026-11-27)*
 11. **iPhone and Mac stay in sync.** Pins, folders, favorites and Today sync through the user's private iCloud
-    database, and the iPhone can open the Mac's tabs. History and Incognito tabs never leave the device.
+    database, and the iPhone can open the Mac's tabs. Incognito tabs never leave the device, and browsing history
+    stays on the device it was made on. The one exception: with Remember Pages I Read on, each device keeps a short
+    summary of every page it opens and syncs those summaries (its address, title, a 2–3 sentence summary, when it
+    was read and a fingerprint of that date and the page's content, encrypted) so Ask on every device knows the
+    pages from all of them, across spaces. Never the page's text, never Incognito pages, and every summary is
+    deleted everywhere after 90 days or when the user forgets it. *(updated 2026-11-30: Chen, "Sync summaries",
+    then WhatsApp 8:17 PM "Yes, I described what I want- do it" for summaries in both directions, across spaces,
+    all opened tabs up to the retention window)*
 
 ## Privacy and data
 
-12. **AI runs only on Apple's on-device model.** Nothing is sent to a server.
+12. **AI runs on Apple's on-device model by default.** For requests too big for the device, Boaz can use Apple's Private Cloud Compute, shown to the user as such. No subscription or API cost either way. *(updated 2026-11-29: Chen, WhatsApp 12:48 AM "We could use Apple cloud ai, I prefer local and we should default to that but the idea is free ai for the user", and 12:49:57 AM "Cool" to the proposed wording. Today's features are still on-device only; README and privacy copy stay accurate until an escalation path ships.)*
 13. **The user's library is never lost.** Spaces, tabs, folders, history, passwords and signed-in sites survive every
     update, migration and fix, on the Mac and the iPhone.
 

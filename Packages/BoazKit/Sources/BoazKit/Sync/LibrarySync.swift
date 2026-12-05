@@ -58,6 +58,14 @@ public final class LibrarySync {
         }
     }
 
+    /// Site rule uploads iCloud refused this session (the Production schema has no `SpaceRoute` until it is
+    /// deployed). Rules keep working on this device; the rest of the library syncs, and `status` doesn't turn red.
+    public var refusesSpaceRoutes: Bool { cloud.refusesSpaceRoutes }
+
+    /// Page summary uploads iCloud refused this session (no `PageSummary` in the schema yet). Summaries stay queued
+    /// on this device and go up once it is deployed.
+    public var refusesPageSummaries: Bool { cloud.refusesPageSummaries }
+
     /// The fallback folder in use, if any.
     public var folderURL: URL? { folder?.folderURL }
 

@@ -162,7 +162,7 @@ struct TabCarousel: View {
             withAnimation(motion) { presented = true }
         }
         .onChange(of: tabs.map(\.id)) { old, new in refocus(from: old, to: new) }
-        .sheet(item: $sheet, onDismiss: openMacTab) { sheet in
+        .sheet(item: $sheet, onDismiss: { openMacTab(); openAfterSettings() }) { sheet in
             switch sheet {
             case .macTabs: MacTabsSheet { macTab = $0 }
             case .settings: SettingsSheet()
@@ -198,7 +198,7 @@ struct TabCarousel: View {
 
     private func header(count: Int) -> some View {
         let title = Text("^[\(count) Tab](inflect: true)")
-            .font(.headline)
+            .font(.headline.monospacedDigit())
             .lineLimit(1)
             .contentTransition(.numericText(value: Double(count)))
             .accessibilityAddTraits(.isHeader)
@@ -397,6 +397,11 @@ struct TabCarousel: View {
         macTab = nil
         model.showsCoverFlow = false
         model.activate(tab)
+    }
+
+    /// Settings › Report a Problem asks for a tab once Settings is gone (`AppModel.openAfterSheet`).
+    private func openAfterSettings() {
+        if model.sheetDidDismiss() { model.showsCoverFlow = false }
     }
 }
 
@@ -697,7 +702,7 @@ private struct MacSpaceColumn: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                 }
-                ForEach(today) { MacItemRow(item: $0, depth: 0, tint: tint, open: open) }
+                ForEach(today) { MacItemRow(item: $0, depth: 0, tint: tint, open: open, shows: showsInToday) }
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 16)
@@ -705,16 +710,22 @@ private struct MacSpaceColumn: View {
         .scrollIndicators(.never)
     }
 
-    /// The space's Today tabs opened on a Mac, or from before devices were recorded, with the Mac's folders under
-    /// Today flattened.
+    /// The space's Today as the Macs show it: the tabs opened on a Mac, or from before devices were recorded, and
+    /// each Mac's groups as ordinary folders (any holding such a tab). Their open state here is the iPhone's own.
     private var macTodayTabs: [SidebarItem] {
+        guard let box = model.sidebar.container(.unpinned, in: space.id) else { return [] }
+        return model.sidebar.children(of: box.id).filter(showsInToday)
+    }
+
+    /// A Mac's tab, or a folder holding one at any depth.
+    private func showsInToday(_ item: SidebarItem) -> Bool {
+        item.kind == .folder ? model.sidebar.children(of: item.id).contains(where: showsInToday) : isMacTab(item)
+    }
+
+    /// A Today tab a Mac opened, or one from before devices were recorded.
+    private func isMacTab(_ item: SidebarItem) -> Bool {
         let macs = Set(model.sidebar.devices.filter { $0.platform == .macOS }.map(\.id))
-        func tabs(under parent: String) -> [SidebarItem] {
-            model.sidebar.children(of: parent)
-                .flatMap { $0.kind == .folder ? tabs(under: $0.id) : $0.kind == .tab ? [$0] : [] }
-        }
-        return model.sidebar.container(.unpinned, in: space.id).map { tabs(under: $0.id) }?
-            .filter { $0.url != nil && $0.deviceID.map(macs.contains) ?? true } ?? []
+        return item.kind == .tab && item.url != nil && item.deviceID.map(macs.contains) ?? true
     }
 
     /// Up to four a row, the rows as even as they can be, as on the Mac.
@@ -746,6 +757,8 @@ private struct MacItemRow: View {
     let depth: Int
     let tint: Color
     let open: (SidebarItem) -> Void
+    /// Which items inside a folder show (a Today group lists only the Macs' tabs).
+    var shows: (SidebarItem) -> Bool = { _ in true }
     @State private var expanded: Bool?
 
     var body: some View {
@@ -780,7 +793,9 @@ private struct MacItemRow: View {
             .disabled(!isFolder && item.url == nil)
             .accessibilityValue(isFolder ? (isExpanded ? "Expanded" : "Collapsed") : item.url?.host() ?? "")
             if isFolder && isExpanded {
-                ForEach(model.sidebar.children(of: item.id)) { MacItemRow(item: $0, depth: depth + 1, tint: tint, open: open) }
+                ForEach(model.sidebar.children(of: item.id).filter(shows)) {
+                    MacItemRow(item: $0, depth: depth + 1, tint: tint, open: open, shows: shows)
+                }
             }
         }
     }

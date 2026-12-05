@@ -138,6 +138,7 @@ struct State {
   std::unique_ptr<NativeProfiles> profiles;
   bool in_callback = false;
   bool exit_requested = false;
+  bool exit_forced = false;
   bool finished = false;
   bool cleanup_pending = false;
   std::optional<std::array<uint64_t, 8>> shutdown_diagnostic;
@@ -390,10 +391,12 @@ BoazHostResult CreateProfileWindow(BoazHostProfile profile,
 BoazHostResult ReleaseProfile(BoazHostProfile profile) {
   if (auto result = Check(); result != BOAZ_HOST_OK) return result;
   if (state->pending_profiles) return BOAZ_HOST_UNAVAILABLE;
-  Profile* resolved = state->profiles ? state->profiles->Resolve(profile) : nullptr;
-  if (!resolved) return BOAZ_HOST_INVALID_HANDLE;
-  for (const auto& [id, window] : state->windows)
-    if (window.browser && window.browser->GetProfile() == resolved) return BOAZ_HOST_UNAVAILABLE;
+  if (!state->profiles) return BOAZ_HOST_INVALID_HANDLE;
+  // Already-destroyed private OTR entries resolve to null; still forward to Release() so the handle is erased.
+  if (Profile* resolved = state->profiles->Resolve(profile)) {
+    for (const auto& [id, window] : state->windows)
+      if (window.browser && window.browser->GetProfile() == resolved) return BOAZ_HOST_UNAVAILABLE;
+  }
   return state->profiles->Release(profile);
 }
 BoazHostResult ClearCache(BoazHostProfile profile, uint64_t request,
@@ -462,12 +465,40 @@ BoazHostResult BringWindowForward(BoazHostWindow id) {
   if (it->second.global_errors) it->second.global_errors->ShowPending();
   return BOAZ_HOST_OK;
 }
+BoazHostResult ForceShutdown() {
+  LOG(INFO) << "Boaz shutdown forced";
+  if (auto r = Check(); r != BOAZ_HOST_OK) {
+    LOG(INFO) << "Boaz shutdown rejected: result=" << static_cast<int>(r);
+    return r;
+  }
+  if (state->exit_forced) {
+    FinishIfDrained();
+    return BOAZ_HOST_OK;
+  }
+  state->exit_forced = true;
+  state->exit_requested = true;
+  state->exit_started = true;
+  if (auto pending = std::exchange(state->blocking_preparation, std::nullopt))
+    Notify([&] { pending->completion(pending->context, BOAZ_HOST_CLOSING); });
+  CancelNativeOptionalPermissionPrompts();
+  CancelNativeExtensionPrompts();
+  CancelNativeExtensionStoreDialogs();
+  for (auto& entry : state->windows) {
+    entry.second.explicit_close = true;
+    if (entry.second.browser)
+      UnloadController::From(entry.second.browser.get())->set_force_skip_warning_user_on_close(true);
+  }
+  chrome::ExitIgnoreUnloadHandlers();
+  FinishIfDrained();
+  return BOAZ_HOST_OK;
+}
 BoazHostResult Shutdown() {
   LOG(INFO) << "Boaz shutdown requested";
   if (auto r = Check(); r != BOAZ_HOST_OK) {
     LOG(INFO) << "Boaz shutdown rejected: result=" << static_cast<int>(r);
     return r;
   }
+  if (state->exit_requested) return ForceShutdown();
   LOG(INFO) << "Boaz shutdown accepted";
   state->exit_requested = true;
   if (auto pending = std::exchange(state->blocking_preparation, std::nullopt))
@@ -933,6 +964,69 @@ BoazHostResult CapturePDF(BoazHostPage page, uint64_t request,
   if (result != BOAZ_HOST_OK) --state->pending_captures;
   return result;
 }
+BoazHostResult SetPageFrozen(BoazHostPage page, uint8_t frozen) {
+  if (auto result = Check(); result != BOAZ_HOST_OK) return result;
+  if (frozen > 1) return BOAZ_HOST_INVALID_ARGUMENT;
+  return state->tabs->SetPageFrozen(page, frozen != 0);
+}
+BoazHostResult SaveMHTML(BoazHostPage page, uint64_t request, const char* absolute_path,
+    BoazHostFileCompletion completion, void* context) {
+  if (auto result = Check(); result != BOAZ_HOST_OK) return result;
+  if (!completion || !absolute_path) return BOAZ_HOST_INVALID_ARGUMENT;
+  const auto path = base::FilePath::FromUTF8Unsafe(absolute_path);
+  if (path.AsUTF8Unsafe() != absolute_path) return BOAZ_HOST_INVALID_ARGUMENT;
+  CHECK_LT(state->pending_captures, std::numeric_limits<uint64_t>::max());
+  ++state->pending_captures;
+  auto result = state->tabs->SaveMHTML(page, request, path,
+      base::BindOnce([](BoazHostPage page, uint64_t request,
+                       BoazHostFileCompletion completion, void* context, PageMHTML::Outcome outcome) {
+        CHECK(state);
+        BoazHostCaptureStatus status;
+        switch (outcome.status) {
+          case PageMHTML::Status::kSuccess: status = BOAZ_CAPTURE_SUCCESS; break;
+          case PageMHTML::Status::kInvalid: status = BOAZ_CAPTURE_INVALID_TARGET; break;
+          case PageMHTML::Status::kNavigation: status = BOAZ_CAPTURE_NAVIGATION; break;
+          case PageMHTML::Status::kClosed: status = BOAZ_CAPTURE_CLOSED; break;
+          case PageMHTML::Status::kCrash: status = BOAZ_CAPTURE_RENDERER_FAILED; break;
+          case PageMHTML::Status::kTimeout: status = BOAZ_CAPTURE_TIMEOUT; break;
+          case PageMHTML::Status::kFailed: status = BOAZ_CAPTURE_FAILED; break;
+        }
+        Notify([&] { completion(context, page, request, status, outcome.size); });
+        CHECK_GT(state->pending_captures, 0u);
+        --state->pending_captures;
+        FinishIfDrained();
+      }, page, request, completion, context));
+  if (result != BOAZ_HOST_OK) --state->pending_captures;
+  return result;
+}
+BoazHostResult ReadScrollPosition(BoazHostPage page, uint64_t request,
+    BoazHostScrollCompletion completion, void* context) {
+  if (auto result = Check(); result != BOAZ_HOST_OK) return result;
+  if (!completion || !request) return BOAZ_HOST_INVALID_ARGUMENT;
+  CHECK_LT(state->pending_captures, std::numeric_limits<uint64_t>::max());
+  ++state->pending_captures;
+  auto result = state->tabs->ReadScrollPosition(page,
+      base::BindOnce([](BoazHostPage page, uint64_t request, BoazHostScrollCompletion completion,
+                       void* context, PageScroll::Result result, double x, double y) {
+        CHECK(state);
+        BoazHostCaptureStatus status;
+        switch (result) {
+          case PageScroll::Result::kSuccess: status = BOAZ_CAPTURE_SUCCESS; break;
+          case PageScroll::Result::kInvalid: status = BOAZ_CAPTURE_INVALID_TARGET; break;
+          case PageScroll::Result::kUnavailable: status = BOAZ_CAPTURE_BUSY; break;
+          case PageScroll::Result::kProtocolError: status = BOAZ_CAPTURE_FAILED; break;
+          case PageScroll::Result::kTimeout: status = BOAZ_CAPTURE_TIMEOUT; break;
+          case PageScroll::Result::kNavigation: status = BOAZ_CAPTURE_NAVIGATION; break;
+          case PageScroll::Result::kClosed: status = BOAZ_CAPTURE_CLOSED; break;
+        }
+        Notify([&] { completion(context, page, request, status, x, y); });
+        CHECK_GT(state->pending_captures, 0u);
+        --state->pending_captures;
+        FinishIfDrained();
+      }, page, request, completion, context));
+  if (result != BOAZ_HOST_OK) --state->pending_captures;
+  return result;
+}
 BoazHostResult CancelPDF(BoazHostPage page, uint64_t request) {
   if (auto result = Check(); result != BOAZ_HOST_OK) return result;
   return state->tabs->CancelPDF(page, request);
@@ -1183,7 +1277,7 @@ const BoazHostAPI kAPI = {sizeof(BoazHostAPI), BOAZ_HOST_ABI_VERSION,
   EnumerateExtensions, InvokeExtension, CaptureDocument, ReleaseDocument, ExecuteTrusted,
   WindowLayout, SetSplit, ClearSplit, PrepareProfile, CreateProfileWindow, ReleaseProfile, SetAudioMuted, GetZoomFactor, SetZoomFactor, FindText, StopFind, StopLoading, EnumerateHistory, GoToHistoryEntry, IsBusyForResidency, ShowDevTools, CaptureDocumentOrigin, CaptureVisible, CancelCapture, ApplyViewport, GetUserAgentDefaults, ApplyUserAgent, EnumerateDownloads, DownloadAction, Print, SetExternalTabCount, CapturePDF, CancelPDF, ApplyMedia, ClearCache, ReloadFromOrigin, ApplyNetwork, ApplyCPU, ApplySensors, SetJavaScriptDisabled, AutomationStatus, CaptureFullPage, CancelFullPage, CaptureFocusedDocumentOrigin, CloneDocument, SetDevToolsDockPreferences, ExtensionMetadata, TogglePictureInPicture, EnumerateSitePermissions, ResetSitePermission, SetAutomaticPictureInPictureEnabled, PrepareBlockingAssets, ConfigureProfileBlocking, ImportCookies, WidevineStatus, SetPageAssistantEnabled, SetMenuShortcuts, SetDefaultSearchProvider,
   SetExtensionPinned, ShowExtensionMenu, ExtensionAccessRequest, GrantExtensionAccessRequest, CloseExtensionSidePanel,
-  BringWindowForward};
+  BringWindowForward, SetPageFrozen, SaveMHTML, ReadScrollPosition, ForceShutdown};
 
 class MainParts final : public ChromeBrowserMainExtraParts {
  public:
@@ -1541,6 +1635,7 @@ CreateNativeHostBrowserWindow(BrowserWindowInterface* browser) {
       [](BrowserWindowInterface* browser, BrowserWindowInterface::ClosingStatus status) {
         if (status != BrowserWindowInterface::ClosingStatus::kDeniedByUser &&
             status != BrowserWindowInterface::ClosingStatus::kDeniedByPolicy) return;
+        if (state->exit_forced) return;
         state->exit_requested = false;
         state->exit_started = false;
         for (auto& [window_id, entry] : state->windows)

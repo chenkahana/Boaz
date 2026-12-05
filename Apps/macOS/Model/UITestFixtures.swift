@@ -35,8 +35,16 @@ enum UITestFixtures {
         var daysAgo: Double?
     }
 
+    /// A site rule (`SpaceRoute`), in list order.
+    private struct RouteFixture: Decodable {
+        var host: String
+        var path: String?
+        var space: String
+    }
+
     private struct Root: Decodable {
         var spaces: [SpaceFixture]?
+        var routes: [RouteFixture]?
         var favorites: [Tab]?
         var archived: [ArchivedFixture]?
         var history: [HistoryFixture]?
@@ -48,6 +56,8 @@ enum UITestFixtures {
     /// mode, or when no fixture was given (an empty library).
     static func seedIfNeeded(_ store: BoazStore, deviceID: String) async throws {
         guard UITestMode.isActive, let url = UITestMode.fixturesURL else { return }
+        // A relaunch onto the test's own library keeps what the last run left.
+        if UITestMode.reusesStore, try !store.isEmpty() { return }
         let root = try JSONDecoder().decode(Root.self, from: Data(contentsOf: url))
         let now = Date.now
 
@@ -78,6 +88,9 @@ enum UITestFixtures {
         }
         try store.save(spaces)
         try store.save(items)
+        for route in root.routes ?? [] {
+            try store.addSpaceRoute(host: route.host, pathPrefix: route.path, spaceID: route.space, profileID: profileID)
+        }
 
         let archivedFixtures: [ArchivedFixture] = root.archived ?? []
         let archived = archivedFixtures.compactMap { entry -> ArchiveItem? in

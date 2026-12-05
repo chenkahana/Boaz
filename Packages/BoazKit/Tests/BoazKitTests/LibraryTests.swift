@@ -125,6 +125,56 @@ struct LibraryTests {
         #expect(try await store.history().isEmpty)
     }
 
+    @Test func historyCandidatesReadOnlyTheProfileBestMatchFirst() async throws {
+        let store = try BoazStore.inMemory()
+        store.recordVisit(profileID: "p1", url: URL(string: "https://www.google.com/travel/flights?q=Milan")!,
+                          title: "Flights to Milan", at: t0)
+        store.recordVisit(profileID: "p1", url: URL(string: "https://example.com/milan")!, title: "Weekend plans", at: t1)
+        store.recordVisit(profileID: "p1", url: URL(string: "https://news.example")!, title: "News", at: t1)
+        store.recordVisit(profileID: "p2", url: URL(string: "https://work.example/flights-milan")!,
+                          title: "Flights to Milan for work", at: t1)
+        await store.waitForQueuedWrites()
+        let terms = PageMemoryRetrieval.terms(from: "the tab I used to search flights to Milan")
+
+        let personal = try await store.historyCandidates(profileID: "p1", terms: terms)
+        #expect(personal.map(\.title) == ["Flights to Milan", "Weekend plans"])
+        #expect(personal.allSatisfy { $0.profileID == "p1" })
+
+        let work = try await store.historyCandidates(profileID: "p2", terms: terms)
+        #expect(work.map(\.title) == ["Flights to Milan for work"])
+        #expect(try await store.historyCandidates(profileID: "p3", terms: terms).isEmpty)
+    }
+
+    @Test func recentHistoryIsOneRowPerAddressNewestFirstPerProfile() async throws {
+        let store = try BoazStore.inMemory()
+        let news = URL(string: "https://news.example")!
+        let weather = URL(string: "https://weather.example")!
+        // Two visits to the same address, far enough apart (>10 min) that they stay separate rows.
+        store.recordVisit(profileID: "p1", url: news, title: "News", at: t0)
+        store.recordVisit(profileID: "p1", url: weather, title: "Weather", at: t0.addingTimeInterval(50))
+        store.recordVisit(profileID: "p1", url: news, title: "News", at: t0.addingTimeInterval(2_000))
+        store.recordVisit(profileID: "p2", url: URL(string: "https://other.example")!, title: "Other",
+                          at: t0.addingTimeInterval(50))
+        await store.waitForQueuedWrites()
+
+        let recent = try await store.recentHistory(profileID: "p1")
+        // One row per address (its most recent visit), most recently visited first, never another profile's.
+        #expect(recent.map(\.title) == ["News", "Weather"])
+        #expect(recent.allSatisfy { $0.profileID == "p1" })
+        #expect(try await store.recentHistory(profileID: "p2").map(\.title) == ["Other"])
+
+        // A date range keeps only visits inside it; `until` is exclusive.
+        let sinceSecondNews = try await store.recentHistory(profileID: "p1", since: t0.addingTimeInterval(1_000))
+        #expect(sinceSecondNews.map(\.title) == ["News"])
+        let beforeSecondNews = try await store.recentHistory(profileID: "p1", until: t0.addingTimeInterval(1_000))
+        #expect(beforeSecondNews.map(\.title) == ["Weather", "News"])
+        let onlyFirstNews = try await store.recentHistory(profileID: "p1", since: t0.addingTimeInterval(-10),
+                                                           until: t0.addingTimeInterval(40))
+        #expect(onlyFirstNews.map(\.title) == ["News"])
+
+        #expect(try await store.recentHistory(profileID: "p1", limit: 1).count == 1)
+    }
+
     @Test func deleteSpaceArchivesItsTabs() throws {
         let (store, space) = try makeLibrary()
         let other = try store.createSpace(title: "Home", icon: nil, palette: .defaultPalette, profileID: "p1", at: t0)

@@ -197,16 +197,24 @@ private struct WeakButton { weak var button: NSButton? }
 /// then the extensions button whose popover lists every extension, pins it and opens its popup.
 struct ChromiumExtensionActionsBar: View {
     let model: ChromiumExtensionActionsModel
+    let availableWidth: CGFloat
     @Environment(BrowserState.self) private var browser
     @State private var listing = false
     @State private var opening: String?
+
+    private var visiblePinned: ArraySlice<ChromiumExtensionActionsModel.Action> {
+        let accessWidth: CGFloat = model.accessRequest.map { CGFloat(min($0.ids.count, 3)) * 16 + 46 } ?? 0
+        // Reserve 26 pt for the trailing extensions menu button so it stays inside the sidebar.
+        let maxVisible = max(0, Int((availableWidth - 26 - accessWidth) / 26))
+        return model.pinned.prefix(maxVisible)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             if let request = model.accessRequest {
                 ExtensionAccessButton(model: model, request: request)
             }
-            ForEach(model.pinned) { action in
+            ForEach(visiblePinned) { action in
                 NativeExtensionActionButton(model: model, action: action).frame(width: 26, height: 26)
             }
             ExtensionsMenuButton(model: model, failed: model.failure != nil) { listing.toggle() }

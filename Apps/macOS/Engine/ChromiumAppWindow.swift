@@ -1,5 +1,6 @@
 #if BOAZ_CHROMIUM
 import AppKit
+import OSLog
 import SwiftUI
 
 @MainActor
@@ -62,6 +63,10 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.title = profile.identity.isPrivate ? "Boaz — Private" : "Boaz"
         window.delegate = self
+        // The Chromium host can order this NSWindow before the SwiftUI sidebar is attached. Give the
+        // real AppKit window an AX identity independent of the page title and of Chromium's child views.
+        window.setAccessibilityElement(true)
+        window.setAccessibilityIdentifier(profile.identity.isPrivate ? "window.privateBrowser" : "window.browser")
         window.contentView = contentContainer
         attach(front)
         browser.chromiumProfileIdentity = profile.identity
@@ -76,10 +81,12 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         }
         browser.updateChromiumExternalTabCount = { [weak self] count in
             guard let self, !finished, let update = runtime.api.set_external_tab_count else { return false }
-            // Another profile's live pages keep a profile's browser open, as the window's WebKit pages do.
+            // Another profile's live pages keep a profile's browser open, as the window's WebKit pages do. So does
+            // the window itself: Chromium closes a browser left with no tab, and the one in front would take the
+            // window with it when ⌘W, Ask or the page budget unloads its last page. Only Close Window closes them.
             return hosts.filter { host in
                 let others = UInt32(browser.chromiumPageCount(outside: host.profile.identity))
-                return host.handle == 0 || update(host.handle, count + others) != BOAZ_HOST_OK
+                return host.handle == 0 || update(host.handle, max(1, count + others)) != BOAZ_HOST_OK
             }.isEmpty
         }
         browser.chromiumLayoutChanged = { [weak self] in self?.queueLayout() }
@@ -97,6 +104,15 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         browser.createChromiumPeekPage = { [weak self] url in
             guard let self, !finished, handle != 0 else { throw EnginePageError.closed }
             return try runtime.createPage(window: handle, url: url, profile: self.profile.identity)
+        }
+        browser.createChromiumSnapshotPage = { [weak self] tab, url in
+            guard let self, !finished, handle != 0 else { throw EnginePageError.closed }
+            guard !profile.identity.isPrivate,
+                  let host = hosts.first(where: { $0.profile.identity.id == tab.profileID }), host.handle != 0 else {
+                throw EnginePageError.invalidRequest
+            }
+            return try runtime.createPage(window: host.handle, url: url, profile: host.profile.identity,
+                                          javaScriptDisabled: true)
         }
         if preparedForNativeCreation { return }
         var options = makeOptions()
@@ -155,8 +171,25 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         sidePanel.isHidden = true
         sidePanel.autoresizingMask = [.minXMargin, .height]
         sidePanel.close = { [weak self] in
-            guard let self, !finished, handle != 0, let close = runtime.api.close_extension_side_panel else { return }
-            _ = close(handle)
+            guard let self, !finished, let close = runtime.api.close_extension_side_panel else { return }
+            // With two profiles in the window the panel can belong to a browser that is not in front (a shortcut opens
+            // it in the browser that got the key). Close it in every browser of the window, the front one first.
+            let log = Logger(subsystem: "com.chenkahana.boaz", category: "app")
+            var handles = hosts.map(\.handle)
+            if !handles.contains(front.handle) { handles.append(front.handle) }
+            for handle in handles where handle != 0 {
+                log.notice("Extension side panel: close returned \(close(handle).rawValue) for a browser, front \(handle == self.front.handle)")
+            }
+            // The browser tells the window through the presenter. If it did not (no panel found there), drop the
+            // panel here, so the button always does what it says.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let self, !finished, !sidePanel.isHidden else { return }
+                log.notice("Extension side panel: still showing after close, hiding it here")
+                for host in hosts { host.sidePanel = nil }
+                sidePanel.show(nil, title: "")
+                layoutSidePanel()
+            }
         }
         sidePanel.resized = { [weak self] in self?.layoutSidePanel() }
         contentContainer.addSubview(sidePanel)
@@ -306,10 +339,12 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
     }
 
     private func showSidePanel(_ view: NSView?, title: String, of host: Host) {
+        Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: presenter called, view \(view == nil ? "nil" : "set"), front \(host === self.front)")
         host.sidePanel = view.map { ($0, title) }
         guard host === front else { return }
         sidePanel.show(view, title: title)
         layoutSidePanel()
+        Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: hidden=\(self.sidePanel.isHidden)")
         if let view { window.makeFirstResponder(view) }
     }
 
@@ -484,6 +519,7 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
         browser.chromiumExtensions = nil
         sidePanel.show(nil, title: "")
         browser.createChromiumPeekPage = nil
+        browser.createChromiumSnapshotPage = nil
         browser.createChromiumPage = nil
         browser.openChromiumProfile = nil
         browser.chromiumSpaceChanged = nil
@@ -560,6 +596,9 @@ final class ChromiumExtensionSidePanel: NSView {
             if let view { addSubview(view) }
             content = view
         }
+        // The header stays above the extension's page: Chromium's view must never cover the close button (#218).
+        addSubview(titleLabel, positioned: .above, relativeTo: nil)
+        addSubview(closeButton, positioned: .above, relativeTo: nil)
         titleLabel.stringValue = title
         setAccessibilityLabel(title)
         isHidden = view == nil
@@ -587,6 +626,9 @@ final class ChromiumExtensionSidePanel: NSView {
     }
     override func mouseUp(with event: NSEvent) { dragStart = nil }
 
-    @objc private func closeClicked() { close?() }
+    @objc private func closeClicked() {
+        Logger(subsystem: "com.chenkahana.boaz", category: "app").notice("Extension side panel: close clicked")
+        close?()
+    }
 }
 #endif

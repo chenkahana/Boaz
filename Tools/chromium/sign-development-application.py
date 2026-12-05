@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 
+from application_brand import validate_brand, validate_helper_brand
+
 ROOT = Path('/Volumes/BoazBuild/cef/direct')
 HERE = Path(__file__).resolve().parent
 
@@ -34,6 +36,8 @@ def main():
     assembly = source / 'Chromium.assembly.json'
     if not assembly.is_file() or not app.is_dir():
         raise RuntimeError('Input must be a completed application assembly')
+    validate_brand(app)
+    validate_helper_brand(app)
     output.mkdir()
     packaging = source / 'Chromium Packaging'
     if packaging.exists():
@@ -66,6 +70,8 @@ def main():
                         '--output', str(output), '--disable-packaging', '--notarize', 'none',
                         '--no-embed-development-provisioning-profile'],
                        stdout=log, stderr=subprocess.STDOUT, check=True)
+    validate_brand(output / 'stable/Chromium.app')
+    validate_helper_brand(output / 'stable/Chromium.app')
     with (output / 'development-signing.json').open('x') as stream:
         json.dump({'assembly': str(assembly), 'identity': args.identity,
                    'application': str(output / 'stable/Chromium.app'),

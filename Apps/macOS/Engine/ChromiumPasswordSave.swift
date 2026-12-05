@@ -13,6 +13,9 @@ final class ChromiumPasswordSave {
     private var alert: NSAlert?
     private weak var window: NSWindow?
 
+    /// The "Save the password?" sheet while it's shown.
+    var sheet: NSWindow? { alert?.window }
+
     func offer(on page: ChromiumEnginePageAdapter, target: ChromiumCapturedDocument,
                sourceOrigin: URL, username: String, password: String, window: NSWindow) {
         dismiss()
@@ -31,8 +34,8 @@ final class ChromiumPasswordSave {
         self.window = window
         let current = generation
         let prompt = NSAlert()
-        prompt.messageText = "Save Password?"
-        prompt.informativeText = "Save this sign-in for \(entry.site) in your passwords?"
+        prompt.messageText = "Save the password for \(entry.site)?"
+        prompt.informativeText = "Boaz keeps it in your iCloud Keychain and offers it when you sign in again."
         prompt.addButton(withTitle: "Save Password")
         prompt.addButton(withTitle: "Not Now")
         alert = prompt

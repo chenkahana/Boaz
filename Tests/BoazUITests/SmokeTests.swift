@@ -3,6 +3,13 @@ import XCTest
 /// Minimal check that the UI test contract actually works: the app launches in test mode, seeds the standard
 /// fixture, and shows an intact main window. `ScreenTests.swift` covers the rest of the app.
 final class SmokeTests: BoazUITestCase {
+    func testQuitFromApplicationMenu() {
+        launch()
+        XCTAssertTrue(mainWindow.isHittable)
+        menu("Boaz", "Quit Boaz")
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+    }
+
     func testMainWindowIntact() {
         launch(fixture: "standard")
         // The fixture must reach the sidebar: an empty library would otherwise pass as an "intact" window.

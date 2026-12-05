@@ -107,31 +107,41 @@ struct SavePasswordPrompt: View {
 
 /// Settings › Passwords: the saved sign-ins, shown once the user authenticates, with import from another browser.
 struct PasswordsSettings: View {
+    /// Signed out of iCloud on this device, so new passwords can't sync (`LibrarySync.Status.signedOut`).
+    var signedOutOfICloud = false
+
     @State private var unlocked = false
     @State private var search = ""
     @State private var revealed: (id: SavedPassword.ID, password: String)?
+    @Environment(\.accessibilityReduceMotion) private var reduceImportMotion
     @State private var importing = false
+    @State private var importPhase: PasswordImportPhase = .idle
+    @State private var importFileName: String?
+    @State private var importTask: Task<Void, Never>?
     @State private var message: String?
+    /// Kept after the alert closes, so its title doesn't change while it animates away.
+    @State private var deleting: SavedPassword?
+    @State private var confirmingDelete = false
 
     private var autofill: PasswordAutofill { .shared }
 
-    private var shown: [SavedPassword] {
-        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return autofill.saved
-            .filter { query.isEmpty || $0.site.contains(query) || $0.username.lowercased().contains(query) }
-            .sorted { ($0.host, $0.username) < ($1.host, $1.username) }
-    }
+    private var shown: [SavedPassword] { autofill.saved.matching(search) }
 
     var body: some View {
         Form {
+            #if AUTOFILL_EXTENSION
+            AutoFillSection()
+            #endif
             if unlocked {
                 Section {
-                    Button("Import Passwords from a CSV File…") { importing = true }
+                    PasswordImportPill(phase: importPhase, fileName: importFileName,
+                                       choose: { importing = true }, dropFile: { startImport($0) },
+                                       cancel: { importTask?.cancel() })
                     if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
                 } footer: {
                     Text("Export your passwords as a CSV file from Chrome, Edge, Brave, Arc, Firefox, Safari or the Passwords app, then choose it here. The file isn't encrypted: delete it once it's imported.")
                 }
-                Section("Saved Passwords") {
+                Section {
                     #if os(macOS)
                     TextField("Search", text: $search)
                     #endif
@@ -139,14 +149,22 @@ struct PasswordsSettings: View {
                         Text(search.isEmpty ? "No saved passwords" : "No matches").foregroundStyle(.secondary)
                     }
                     ForEach(shown) { entry in row(entry) }
-                        .onDelete { offsets in offsets.map { shown[$0] }.forEach(delete) }
+                        .onDelete { offsets in if let first = offsets.first { confirmDelete(shown[first]) } }
+                } header: {
+                    Text("Saved Passwords")
+                } footer: {
+                    syncFooter
                 }
             } else {
                 Section {
                     Label("Passwords are locked", systemImage: "lock.fill")
                     Button("Unlock…") { Task { await unlock() } }
                 } footer: {
-                    Text("Boaz offers saved passwords on the sites they belong to. On iPhone, the key above the keyboard also opens the passwords in Apple's Passwords.")
+                    #if AUTOFILL_EXTENSION
+                    Text("Boaz offers saved passwords on the sites they belong to. To use them in other apps, turn on Use Boaz Passwords in Other Apps.")
+                    #else
+                    Text("Boaz offers saved passwords on the sites they belong to.")
+                    #endif
                 }
             }
         }
@@ -155,15 +173,43 @@ struct PasswordsSettings: View {
         .searchable(text: $search)
         .navigationTitle("Passwords")
         #endif
+        // Deleting reaches every device through iCloud Keychain, and can't be undone: ask once.
+        .alert("Delete the password for \(deleting?.site ?? "")?", isPresented: $confirmingDelete,
+               presenting: deleting) { entry in
+            Button("Delete", role: .destructive) { delete(entry) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("It's removed from Boaz on all your devices.")
+        }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
-            Task { await importFile(result) }
+            if case .success(let url) = result { _ = startImport(url) }
+            else if case .failure(let error as CocoaError) = result, error.code == .userCancelled { }
+            else if unlocked, importTask == nil { importPhase = .result(.unreadableFile) }
         }
         // Not under UI tests (`-BoazUITest YES`): a system authentication prompt would wait for whoever is at the Mac.
         .task { if !UserDefaults.standard.bool(forKey: "BoazUITest") { await unlock() } }
         .onDisappear {
+            importTask?.cancel()
             unlocked = false
             revealed = nil
         }
+    }
+
+    /// Boaz can't see whether iCloud Keychain is on, so it states the rule instead of a status.
+    @ViewBuilder private var syncFooter: some View {
+        #if os(iOS)
+        if signedOutOfICloud {
+            Text("Boaz keeps your passwords in your iCloud Keychain. With iCloud Keychain on, they reach Boaz on your other devices; with it off, they stay on this iPhone.\n\nYou're signed out of iCloud, so new passwords stay on this iPhone.")
+        } else {
+            Text("Boaz keeps your passwords in your iCloud Keychain. With iCloud Keychain on, they reach Boaz on your other devices; with it off, they stay on this iPhone.")
+        }
+        #else
+        if signedOutOfICloud {
+            Text("Boaz keeps your passwords in your iCloud Keychain. With iCloud Keychain on, they reach Boaz on your other devices; with it off, they stay on this Mac.\n\nYou're signed out of iCloud, so new passwords stay on this Mac.")
+        } else {
+            Text("Boaz keeps your passwords in your iCloud Keychain. With iCloud Keychain on, they reach Boaz on your other devices; with it off, they stay on this Mac.")
+        }
+        #endif
     }
 
     private func row(_ entry: SavedPassword) -> some View {
@@ -189,7 +235,7 @@ struct PasswordsSettings: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(revealed?.id == entry.id ? "Hide Password" : "Show Password")
             #if os(macOS)
-            Button(role: .destructive) { delete(entry) } label: { Image(systemName: "trash") }
+            Button(role: .destructive) { confirmDelete(entry) } label: { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Delete")
             #endif
@@ -202,6 +248,11 @@ struct PasswordsSettings: View {
         if unlocked { autofill.reload() }
     }
 
+    private func confirmDelete(_ entry: SavedPassword) {
+        deleting = entry
+        confirmingDelete = true
+    }
+
     private func delete(_ entry: SavedPassword) {
         do {
             try autofill.delete(entry)
@@ -211,20 +262,52 @@ struct PasswordsSettings: View {
         }
     }
 
-    private func importFile(_ result: Result<URL, Error>) async {
-        do {
-            let url = try result.get()
+    @discardableResult
+    private func startImport(_ url: URL) -> Bool {
+        guard unlocked, importTask == nil, url.isFileURL else { return false }
+        guard ["csv", "txt"].contains(url.pathExtension.lowercased()) else {
+            importPhase = .result(.unreadableFile)
+            return false
+        }
+
+        // Filename and progress remain local UI state. No credential text, full path, or payload is logged.
+        importFileName = String(url.lastPathComponent.prefix(90))
+        importPhase = .reading
+        let (updates, stream) = AsyncStream<PasswordImportBatch.Progress>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let worker = Task.detached(priority: .userInitiated) { () -> PasswordImportBatch.Result in
+            defer { stream.finish() }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let items = try PasswordCSV.read(String(contentsOf: url, encoding: .utf8))
-            let (added, updated) = try await Task.detached { try SavedPasswords.save(items) }.value
-            autofill.reload()
-            let count = added + updated
-            message = items.isEmpty ? "The file has no website passwords."
-                : count == 0 ? "Boaz already has all \(items.count) of these passwords."
-                : String(inflecting: "Imported ^[\(count) password](inflect: true)") + (updated > 0 ? ", \(updated) of them updated." : ".")
-        } catch {
-            message = error.localizedDescription
+            // The picker and drop share the same CSV parser and keep the security scope only for this import.
+            do {
+                let data = try String(contentsOf: url, encoding: .utf8)
+                let items = try PasswordCSV.read(data)
+                return PasswordImportBatch.run(items, cancelled: { Task.isCancelled }, write: { item in
+                    switch try SavedPasswords.save(item.entry, password: item.password) {
+                    case .added: .added
+                    case .updated: .updated
+                    case .unchanged: .unchanged
+                    }
+                }, report: { stream.yield($0) })
+            } catch {
+                return .unreadableFile
+            }
         }
+        importTask = Task {
+            let result = await withTaskCancellationHandler {
+                for await progress in updates { importPhase = .saving(progress) }
+                // Even after the stream stops on cancellation, get the actual number of rows saved.
+                return await worker.value
+            } onCancel: { worker.cancel() }
+            if case .completed(let progress) = result, progress.changed > 0, !reduceImportMotion, !Task.isCancelled {
+                importPhase = .finishing
+                try? await Task.sleep(for: .milliseconds(140))
+            }
+            importFileName = nil
+            importPhase = .result(result)
+            importTask = nil
+            if result.progress?.changed ?? 0 > 0 { autofill.reload() }
+        }
+        return true
     }
 }

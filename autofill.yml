@@ -1,0 +1,53 @@
+# Boaz passwords in AutoFill on iPhone: the AutoFill Credential Provider extension, which lists and fills Boaz's saved
+# passwords in Safari and other apps, and Settings › Passwords' "Use Boaz Passwords in Other Apps" (AUTOFILL_EXTENSION).
+# Its App ID (com.chenkahana.boaz.autofill, AutoFill Credential Provider capability) was registered 2026-11-28 and
+# project.yml now includes this file always; signing is Automatic, so Xcode creates the profiles.
+# The extension reads the app's own Keychain items through keychain-access-groups, listing the app's identifier, which
+# is the group those items are in today. The app itself must not get a keychain-access-groups entitlement: its first
+# entry would become the group new saves go to. App Store Connect also requires the AutoFill Credential Provider
+# entitlement on the app that contains the extension (upload rejected without it, 2026-12-02), so both App IDs have
+# the capability.
+targets:
+  Boaz-iOS:
+    dependencies:
+      - target: AutoFill
+        embed: true
+    entitlements:
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+    settings:
+      base:
+        OTHER_SWIFT_FLAGS: $(inherited) -DAUTOFILL_EXTENSION
+  AutoFill:
+    type: app-extension
+    platform: iOS
+    sources: [Apps/Extensions/AutoFill]
+    dependencies:
+      - package: BoazKit
+      - sdk: AuthenticationServices.framework
+    entitlements:
+      path: Apps/Extensions/AutoFill/AutoFill.entitlements
+      properties:
+        com.apple.developer.authentication-services.autofill-credential-provider: true
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)com.chenkahana.boaz
+    info:
+      path: Apps/Extensions/AutoFill/Info.plist
+      properties:
+        CFBundleDisplayName: Boaz
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: Boaz asks for Face ID before it fills a saved password or shows your passwords.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).CredentialProviderViewController
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+              ShowsConfigurationUI: true
+    settings:
+      base:
+        PRODUCT_NAME: AutoFill
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz.autofill
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES

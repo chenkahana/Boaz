@@ -97,4 +97,23 @@ struct SiteEngineRuleTests {
         try store.setTabEngine(nil, tabID: "tab1", profileID: "p1")
         #expect(try store.tabEngine(tabID: "tab1", profileID: "p1") == nil)
     }
+
+    @Test func onlyKnownStreamingServicesAreProtectedServices() throws {
+        #expect(SiteEngineRule.isKnownProtectedService(try #require(URL(string: "https://www.netflix.com/browse"))))
+        #expect(SiteEngineRule.isKnownProtectedService(try #require(URL(string: "https://www.amazon.com/gp/video/detail/x"))))
+        #expect(!SiteEngineRule.isKnownProtectedService(try #require(URL(string: "https://www.amazon.com/dp/B000"))))
+        #expect(!SiteEngineRule.isKnownProtectedService(try #require(URL(string: "https://edition.cnn.com/world"))))
+        #expect(!SiteEngineRule.isKnownProtectedService(try #require(URL(string: "https://notnetflix.com/"))))
+    }
+
+    @Test func staleProbeRuleDoesNotKeepANewsSiteInWebKit() throws {
+        let url = try #require(URL(string: "https://edition.cnn.com/world"))
+        let stale = try rule(host: "cnn.com", reason: .protectedMedia)
+        let chosen = try rule(host: "cnn.com", reason: .user)
+        #expect(SiteEngineRule.matchingRule(for: url, profileID: "p1", rules: SiteEngineRule.effectiveRules([stale], for: url)) == nil)
+        #expect(SiteEngineRule.matchingRule(for: url, profileID: "p1", rules: SiteEngineRule.effectiveRules([stale, chosen], for: url))?.reason == .user)
+        let nf = try #require(URL(string: "https://www.netflix.com/title/1"))
+        let seed = try rule(host: "netflix.com", reason: .protectedMedia)
+        #expect(SiteEngineRule.matchingRule(for: nf, profileID: "p1", rules: SiteEngineRule.effectiveRules([seed], for: nf)) != nil)
+    }
 }
