@@ -1,6 +1,23 @@
 name: Hosted Sparkle 0.4.48 to Boaz 0.5.0
 on:
   workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Release dry-run artifact run ID
+        required: true
+        type: string
+      candidate_sha256:
+        description: Expected SHA-256 of Boaz.dmg
+        required: true
+        type: string
+      candidate_commit:
+        description: Full candidate commit SHA
+        required: true
+        type: string
+      candidate_build:
+        description: Expected candidate CFBundleVersion
+        required: true
+        type: string
   push:
     branches: [codex/ci-sparkle-050]
     paths: [.github/workflows/codex-sparkle-050.yml]
@@ -14,6 +31,11 @@ jobs:
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ github.token }}
+      # Preserve the existing branch-push smoke run with the approved candidate.
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id || '47578319827' }}
+      CANDIDATE_SHA256: ${{ inputs.candidate_sha256 || '6a4fea199f05ef1877f3b24137d230f75129779f1ee2a07e805682cade202840' }}
+      CANDIDATE_COMMIT: ${{ inputs.candidate_commit || 'c23babf3b0da36755633d45a0dd317992d2c0f03' }}
+      CANDIDATE_BUILD: ${{ inputs.candidate_build || '202612052247' }}
     steps:
       - name: Verify and exercise the isolated update
         shell: bash
@@ -40,12 +62,18 @@ jobs:
             defaults delete com.chenkahana.boaz SUFeedURL 2>/dev/null || true
           }
           trap cleanup EXIT
-          gh api repos/chenkahana/Boaz/actions/runs/47543638259 --jq '[.head_branch,.head_sha,.conclusion] | @tsv' | tee "$out/provenance.txt"
-          grep -Eq '^release/0\.5\.0[[:space:]]+0b7084e1aa14373fab927023ef91456a586ecbab[[:space:]]+success$' "$out/provenance.txt"
+          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ && "$CANDIDATE_BUILD" =~ ^[0-9]+$ ]]
+          [[ "$CANDIDATE_SHA256" =~ ^[0-9a-f]{64}$ && "$CANDIDATE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/chenkahana/Boaz/actions/runs/$CANDIDATE_RUN_ID" --jq '[.head_branch,.head_sha,.conclusion] | @tsv' | tee "$out/provenance.txt"
+          read -r candidate_branch candidate_head candidate_conclusion < "$out/provenance.txt"
+          test "$candidate_head" = "$CANDIDATE_COMMIT"
+          test "$candidate_conclusion" = success
+          printf 'Artifact run: %s\nExpected SHA-256: %s\nExpected build: %s\n' \
+            "$CANDIDATE_RUN_ID" "$CANDIDATE_SHA256" "$CANDIDATE_BUILD" | tee -a "$out/provenance.txt"
           gh release download v0.4.48 -R chenkahana/Boaz -p Boaz.dmg -p Boaz.dmg.sha256 -p appcast.xml -D old
-          gh run download 47543638259 -R chenkahana/Boaz -n Boaz-0.5.0 -D feed
+          gh run download "$CANDIDATE_RUN_ID" -R chenkahana/Boaz -n Boaz-0.5.0 -D feed
           (cd old && shasum -a 256 -c Boaz.dmg.sha256)
-          (cd feed && shasum -a 256 -c Boaz.dmg.sha256 && echo '0fd7a93cb801fbb2eb3b2e02f70709b417a9604dd6f5f946a3c498cdc9ce0c68  Boaz.dmg' | shasum -a 256 -c)
+          (cd feed && shasum -a 256 -c Boaz.dmg.sha256 && printf '%s  Boaz.dmg\n' "$CANDIDATE_SHA256" | shasum -a 256 -c)
           hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$PWD/mount-old" old/Boaz.dmg
           hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$PWD/mount-new" feed/Boaz.dmg
           ditto mount-old/Boaz.app "$app"
@@ -55,15 +83,16 @@ jobs:
           test "$(key "$app" CFBundleShortVersionString)" = 0.4.48
           test "$(key "$app" CFBundleIdentifier)" = com.chenkahana.boaz
           test "$(key "$new" CFBundleIdentifier)" = com.chenkahana.boaz
-          test "$(key "$new" BoazCommit)" = 0b7084e
-          test "$(key "$new" CFBundleVersion)" = 202612051652
+          bundle_commit="$(key "$new" BoazCommit)"
+          [[ "$bundle_commit" =~ ^[0-9a-f]{7,40}$ && "$CANDIDATE_COMMIT" == "$bundle_commit"* ]]
+          test "$(key "$new" CFBundleVersion)" = "$CANDIDATE_BUILD"
           test "$(key "$app" SUPublicEDKey)" = "$(key "$new" SUPublicEDKey)"
           test "$(key "$app" SUVerifyUpdateBeforeExtraction)" = true
           test "$(key "$app" SURequireSignedFeed 2>/dev/null || echo false)" = false
           echo "Old=$(key "$app" CFBundleVersion); Target=$(key "$new" CFBundleVersion); pre-extraction check enabled; same EdDSA public key" | tee -a "$out/provenance.txt"
           hdiutil detach -quiet "$PWD/mount-old"
           hdiutil detach -quiet "$PWD/mount-new"
-          python3 - "$port" <<'PY'
+          python3 - "$port" "$CANDIDATE_BUILD" <<'PY'
           import base64, pathlib, sys, xml.etree.ElementTree as ET
           ns = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
           ET.register_namespace('sparkle', ns)
@@ -74,7 +103,7 @@ jobs:
           tree = ET.parse(source)
           assert len(tree.findall('channel/item')) == 1
           item = tree.find('channel/item')
-          assert item.findtext(n('version')) == '202612051652'
+          assert item.findtext(n('version')) == sys.argv[2]
           assert item.findtext(n('shortVersionString')) == '0.5.0'
           enclosure = item.find('enclosure')
           assert len(base64.b64decode(enclosure.attrib[n('edSignature')],validate=True)) == 64
@@ -136,6 +165,7 @@ jobs:
               func testSignedInAppReplacementAndRelaunch() throws {
                   continueAfterFailure = false
                   let env = ProcessInfo.processInfo.environment
+                  let expectedBuild = try XCTUnwrap(env["BOAZ_TEST_CANDIDATE_BUILD"])
                   let url = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_APP"]))
                   let out = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_EVIDENCE"]))
                   let app = XCUIApplication(url: url)
@@ -167,13 +197,13 @@ jobs:
                           try shot("03-install-ready")
                           relaunch.click()
                       }
-                      if let dict = NSDictionary(contentsOf: p), dict["CFBundleVersion"] as? String == "202612051652",
+                      if let dict = NSDictionary(contentsOf: p), dict["CFBundleVersion"] as? String == expectedBuild,
                           NSRunningApplication.runningApplications(withBundleIdentifier: "com.chenkahana.boaz").contains(where: {
                               $0.executableURL?.lastPathComponent == "Boaz Browser"
                           }) {
                           sleep(2)
                           try shot("04-relaunched")
-                          print("SPARKLE_REPLACED_AND_RELAUNCHED build=202612051652")
+                          print("SPARKLE_REPLACED_AND_RELAUNCHED build=\(expectedBuild)")
                           return
                       }
                       sleep(1)
@@ -185,14 +215,15 @@ jobs:
           }
           SWIFT
           ./xcodegen/bin/xcodegen generate --quiet
+          export TEST_RUNNER_BOAZ_TEST_CANDIDATE_BUILD="$CANDIDATE_BUILD"
           export TEST_RUNNER_BOAZ_TEST_APP="$app" TEST_RUNNER_BOAZ_TEST_EVIDENCE="$out"
           xcodebuild -scheme SparkleHosted -project SparkleHosted.xcodeproj -destination "platform=macOS" \
             -parallel-testing-enabled NO -derivedDataPath "$PWD/derived" -resultBundlePath "$out/Sparkle.xcresult" \
             CODE_SIGNING_ALLOWED=NO test
           awk 'seen && /GET \/local.xml HTTP.* 200/ {found=1; print} /Before any Boaz request/ {seen=1} END {exit !found}' "$out/requests.log"
           grep -E 'GET /Boaz.dmg HTTP.* 20[06]' "$out/requests.log"
-          test "$(key "$app" BoazCommit)" = 0b7084e
-          test "$(key "$app" CFBundleVersion)" = 202612051652
+          test "$(key "$app" BoazCommit)" = "$bundle_commit"
+          test "$(key "$app" CFBundleVersion)" = "$CANDIDATE_BUILD"
           codesign --verify --deep --strict "$app"
           echo 'Verified in-app Sparkle update, replacement and relaunch; unchanged signed DMG on loopback only.' | tee "$out/result.txt"
       - name: Preserve synthetic screenshots and log
