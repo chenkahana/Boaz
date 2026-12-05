@@ -34,7 +34,10 @@ struct RootView: View {
         .statusBarHidden(isPortrait || isLandscape)
         .ignoresSafeArea(.container, edges: isLandscape ? [.top, .leading, .trailing] : isPortrait ? .top : [])
         .overlay(alignment: .topTrailing) {
-            if isLandscape {
+            // Give the switcher exclusive ownership of this corner while its Done button is present.
+            // Removing the pill also removes its hit area and accessibility element, not just its pixels.
+            if DuoLandscapeOverlay.showsStatusPill(isUnfoldedLandscape: isLandscape,
+                                                   tabSwitcherOpen: model.showsCoverFlow) {
                 LandscapeStatusPill(collapsed: $landscapeStatusCollapsed, site: focusedSite)
                     .padding(.top, 20)
                     .padding(.trailing, 16)
