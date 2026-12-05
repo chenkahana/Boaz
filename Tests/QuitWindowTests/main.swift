@@ -3,18 +3,18 @@ import AppKit
 
 @MainActor
 private final class TestWindow: NSWindow {
-    var visible = true
-    var minimized = false
+    var fixtureVisible = true
+    var fixtureMinimized = false
     var activeSpace = false
     var actions: [String] = []
     var behaviorAtFront: CollectionBehavior?
 
-    override var isVisible: Bool { visible }
-    override var isMiniaturized: Bool { minimized }
+    override var isVisible: Bool { fixtureVisible }
+    override var isMiniaturized: Bool { fixtureMinimized }
     override var isOnActiveSpace: Bool { activeSpace }
     override func deminiaturize(_ sender: Any?) {
-        minimized = false
-        visible = true
+        fixtureMinimized = false
+        fixtureVisible = true
         actions.append("restore")
     }
     override func orderOut(_ sender: Any?) { actions.append("out") }
@@ -29,8 +29,8 @@ private func check(_ policy: NSWindow.CollectionBehavior, visible: Bool = true,
                    minimized: Bool = false, active: Bool = false, actions: [String]) {
     let window = TestWindow(contentRect: .zero, styleMask: [.titled, .miniaturizable],
                             backing: .buffered, defer: true)
-    window.visible = visible
-    window.minimized = minimized
+    window.fixtureVisible = visible
+    window.fixtureMinimized = minimized
     window.activeSpace = active
     let original = policy.union(.managed)
     window.collectionBehavior = original
@@ -43,11 +43,13 @@ private func check(_ policy: NSWindow.CollectionBehavior, visible: Bool = true,
     precondition(window.collectionBehavior == original)
 }
 
-_ = NSApplication.shared
-check([], active: true, actions: [])
-check([], visible: false, actions: [])
-check([], actions: ["out", "front"])
-check(.moveToActiveSpace, actions: ["out", "front"])
-check(.canJoinAllSpaces, visible: false, minimized: true, actions: ["restore", "out", "front"])
-check([], visible: false, minimized: true, active: true, actions: ["restore"])
-print("6 quit window cases passed")
+MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    check([], active: true, actions: [])
+    check([], visible: false, actions: [])
+    check([], actions: ["out", "front"])
+    check(.moveToActiveSpace, actions: ["out", "front"])
+    check(.canJoinAllSpaces, visible: false, minimized: true, actions: ["restore", "out", "front"])
+    check([], visible: false, minimized: true, active: true, actions: ["restore"])
+    print("6 quit window cases passed")
+}
