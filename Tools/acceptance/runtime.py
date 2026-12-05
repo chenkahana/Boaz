@@ -517,6 +517,11 @@ def unpacked(run):
               'pin, popup and unpin for all 9; the fixture\'s shortcut and side panel (XCUITest)'
               + ''.join(f'; {m}' for m in failures(run, 'testExtensionControls')))
 
+    native(run, 'testOpenTabs', BOAZ_ACCEPTANCE_URLS=f'{SITE.replace("127.0.0.1", "localhost")}/drm')
+    run.check(native(run, 'testDRMProbeKeepsExtensionsOn', BOAZ_ACCEPTANCE_EXTENSIONS=fixture_id),
+              'a page that only probes for DRM keeps its tab in Chromium and the extension button enabled (XCUITest)'
+              + ''.join(f'; {m}' for m in failures(run, 'testDRMProbeKeepsExtensionsOn')))
+
     native(run, 'testOpenTabs', BOAZ_ACCEPTANCE_URLS=f'{SITE}/functions,https://example.com/')
     time.sleep(8)
     if port_token:
