@@ -102,6 +102,11 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 - [ ] **Settings**: General (the About links are visible without scrolling), Privacy, Sync (Sync Now is disabled when
       sync can't run), Shortcuts (rebind one key, then reset it). ⌘W closes the window.
 - [ ] **Incognito window** and its command bar.
+- [ ] **Mac iCloud push (#210):** use a signed Chromium candidate, with the Mac already active and the same
+  iCloud account on a test iPhone. Verify the `cloud-push` log reports a registration request and result, then
+  a received CloudKit push when changing a synced tab. Check that the change arrives before the 120-second
+  poll with neither Sync Now nor refocusing the app. Repeat after a cold launch and confirm polling still
+  catches a deliberately missed push. The device token and push payload must never appear in the log.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari

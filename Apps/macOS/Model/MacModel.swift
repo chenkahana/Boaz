@@ -60,6 +60,8 @@ final class MacModel {
     @ObservationIgnored private(set) var store: BoazStore?
     /// iCloud sync with the user's other devices (a picked folder only when iCloud isn't available).
     @ObservationIgnored private(set) var sync: LibrarySync?
+    @ObservationIgnored private var pushSyncPending = false
+    @ObservationIgnored private var pushSyncTask: Task<Void, Never>?
     @ObservationIgnored weak var lastActiveBrowser: BrowserState?
     @ObservationIgnored private var nativeOpenTab: ((String) -> Void)?
     @ObservationIgnored private var openWindowAction: ((String, URL?) -> Void)?
@@ -137,6 +139,7 @@ final class MacModel {
                 try StarterLibrary.seedIfEmpty(store)
                 if !askedEarly { needsOnboarding = Onboarding.shouldShow(store) }
                 Task { await sync.start() }
+                drainPushSync()
                 registerDevice()
                 Task { await archiveLoop() }
                 Task { await fetchLoop(sync) }
@@ -251,7 +254,7 @@ final class MacModel {
 
     /// When Ask opens, in the background: what other devices changed since the last check (at most every 15 seconds), with
     /// the iPhone's new page summaries copied into page memory, so a page just read on the iPhone is found. The
-    /// Mac app gets no iCloud pushes, so otherwise it waits for the next check below.
+    /// sync can also catch up on a push or the polling fallback below.
     func startAskCatchUp() {
         guard let sync, Date.now.timeIntervalSince(lastAskCatchUp) > 15 else { return }
         lastAskCatchUp = .now
@@ -275,6 +278,25 @@ final class MacModel {
     static let askCatchUpWait = Duration.seconds(1)
     @ObservationIgnored private var lastAskCatchUp = Date.distantPast
     @ObservationIgnored private var askCatchingUp = false
+
+    /// Coalesce push bursts and keep one pending if AppKit delivers a push before the library is open.
+    func requestPushSync() {
+        guard !UITestMode.isActive, !isQuitting else { return }
+        pushSyncPending = true
+        drainPushSync()
+    }
+
+    private func drainPushSync() {
+        guard pushSyncPending, pushSyncTask == nil, let sync else { return }
+        pushSyncTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { pushSyncTask = nil }
+            while pushSyncPending, !isQuitting, !Task.isCancelled {
+                pushSyncPending = false
+                await sync.syncNow()
+            }
+        }
+    }
 
     /// CloudKit pushes can go missing, and a Mac browser can stay frontmost for hours, so the app checks for
     /// changes from other devices every couple of minutes while it's in use, or every ten in Low Power Mode.
