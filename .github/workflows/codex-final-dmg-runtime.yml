@@ -1,0 +1,141 @@
+name: Hosted signed Boaz 0.5.0 DMG evidence
+
+on:
+  workflow_dispatch:
+  # Bootstrap on this branch only: GitHub cannot dispatch new workflows
+  # before they are registered. No default-branch change is required.
+  push:
+    branches: [codex/ci-final-dmg-runtime]
+    paths: [.github/workflows/codex-final-dmg-runtime.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/codex/ci-final-dmg-runtime' && github.repository == 'chenkahana/Boaz'
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - name: Fetch and verify the exact release artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dmg-input" "$RUNNER_TEMP/dmg-evidence"
+          gh api repos/chenkahana/Boaz/actions/runs/47520050755 --jq '[.head_branch,.head_sha,.conclusion] | @tsv' > "$RUNNER_TEMP/dmg-evidence/provenance.txt"
+          grep -Eq '^release/0\.5\.0[[:space:]]+539feb6fd91b7c7e3e0af00618fd083acc002ec6[[:space:]]+success$' "$RUNNER_TEMP/dmg-evidence/provenance.txt"
+          gh run download 47520050755 --repo chenkahana/Boaz --name Boaz-0.5.0 --dir "$RUNNER_TEMP/dmg-input"
+          cd "$RUNNER_TEMP/dmg-input"
+          echo '0904070d765c122548d1a2cdd01eb5c9497de2db8ec0281a366cedcf23712b87  Boaz.dmg' | shasum -a 256 -c | tee -a "$RUNNER_TEMP/dmg-evidence/provenance.txt"
+
+      - name: Observe plain launch and CNN in the disposable login
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          out="$RUNNER_TEMP/dmg-evidence"
+          test "$(id -un)" = "$(stat -f '%Su' /dev/console)" || { echo 'No runner-owned GUI login' | tee "$out/runtime.txt"; exit 1; }
+          tmp=$(mktemp -d "$RUNNER_TEMP/boaz-runtime.XXXXXX")
+          mount="$tmp/mount"
+          app="$tmp/Boaz.app"
+          mkdir "$mount"
+          exe="$app/Contents/MacOS/Boaz Browser"
+          snapshot() {
+            local phase="$1"
+            ps -axo pid=,ppid=,comm= | grep -F "$app/" > "$out/$phase-processes.txt" || true
+            screencapture -x "$out/$phase.png" >> "$out/runtime.txt" 2>&1 || echo "Screenshot failed: $phase" >> "$out/runtime.txt"
+          }
+          cleanup() {
+            local p
+            for p in $(ps -axo pid=,comm= | awk -v e="$exe" '{p=$1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", $0); if ($0 == e) print p}'); do kill -TERM "$p" || true; done
+            hdiutil detach "$mount" >> "$out/runtime.txt" 2>&1 || true
+          }
+          trap cleanup EXIT
+          exec > >(tee -a "$out/runtime.txt") 2>&1
+          sw_vers
+          uname -m
+          if [ -e "$HOME/Library/Application Support/Boaz" ] || [ -e "$HOME/Library/Containers/com.chenkahana.boaz" ]; then
+            echo "Boaz profile already exists; refusing launch"
+            exit 1
+          fi
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$RUNNER_TEMP/dmg-input/Boaz.dmg"
+          ditto "$mount/Boaz.app" "$app"
+          codesign --verify --deep --strict "$app"
+          plist="$app/Contents/Info.plist"
+          for key in CFBundleIdentifier CFBundleName CFBundleDisplayName CFBundleExecutable CFBundleVersion BoazCommit; do
+            printf '%s=' "$key"
+            /usr/libexec/PlistBuddy -c "Print $key" "$plist"
+          done
+          test "$(/usr/libexec/PlistBuddy -c 'Print BoazCommit' "$plist")" = 539feb6
+          test -x "$exe"
+          touch "$tmp/launch-time"
+          echo 'Plain launch: no profile flags, mocks, or keychain changes'
+          open -a "$app"
+          sleep 10
+          snapshot launch
+          if [ -s "$out/launch-processes.txt" ]; then
+            echo 'Sending CNN URL to this app copy'
+            open -a "$app" 'https://cnn.com/' || echo 'URL open failed'
+            sleep 20
+            snapshot cnn
+          else
+            echo 'Boaz copy not in process list after launch; CNN not attempted'
+          fi
+          echo 'Recent Boaz/Chromium crash-report files (if any):'
+          if [ -d "$HOME/Library/Logs/DiagnosticReports" ]; then
+            find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -newer "$tmp/launch-time" \( -iname 'boaz*' -o -iname 'chromium*' \) -print | while IFS= read -r crash; do
+              basename "$crash"
+            done
+          fi
+          cat > "$tmp/ui.swift" <<'SWIFT'
+          import AppKit
+          import ApplicationServices
+          let expected = CommandLine.arguments[1]
+          guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == expected }) else {
+              print("Boaz process not found by bundle path")
+              exit(0)
+          }
+          print("AppKit localizedName:", app.localizedName ?? "<none>")
+          print("Bundle identifier:", app.bundleIdentifier ?? "<none>")
+          guard AXIsProcessTrusted() else { print("AX not trusted; no permission changes made"); exit(0) }
+          let root = AXUIElementCreateApplication(app.processIdentifier)
+          func read(_ x: AXUIElement, _ key: String) -> CFTypeRef? {
+              var result: CFTypeRef?
+              return AXUIElementCopyAttributeValue(x, key as CFString, &result) == .success ? result : nil
+          }
+          var n = 0
+          func inspect(_ x: AXUIElement, _ depth: Int) {
+              guard depth < 10 && n < 220 else { return }
+              n += 1
+              let role = read(x, kAXRoleAttribute) as? String ?? ""
+              let title = read(x, kAXTitleAttribute) as? String ?? ""
+              let desc = read(x, kAXDescriptionAttribute) as? String ?? ""
+              let label = "\(title) \(desc)"
+              let value = read(x, kAXValueAttribute) as? String ?? ""
+              if ["AXWindow", "AXMenuBarItem"].contains(role) || label.lowercased().contains("extension") || ["AXTextField", "AXComboBox"].contains(role) {
+                  print(role, String(label.prefix(200)), String(value.prefix(160)), "enabled:", (read(x, kAXEnabledAttribute) as? Bool).map { String($0) } ?? "<not exposed>")
+              }
+              if role != "AXWebArea" { for c in (read(x, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(40) { inspect(c, depth + 1) } }
+          }
+          if let menu = read(root, kAXMenuBarAttribute) { inspect(menu as! AXUIElement, 0) }
+          if let windows = read(root, kAXWindowsAttribute) as? [AXUIElement] { for w in windows { inspect(w, 0) } }
+          SWIFT
+          python3 - "$tmp/ui.swift" "$app" <<'PY' > "$out/ui.txt" 2>&1 || true
+          import subprocess, sys
+          try:
+              subprocess.run(["/usr/bin/swift", sys.argv[1], sys.argv[2]], timeout=60, check=True)
+          except (subprocess.SubprocessError, OSError) as e:
+              print(e)
+          PY
+
+      - name: Upload runner-only evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boaz-050-hosted-dmg-evidence
+          path: ${{ runner.temp }}/dmg-evidence
+          if-no-files-found: warn
+          retention-days: 3
