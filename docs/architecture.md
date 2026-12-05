@@ -13,8 +13,8 @@ document explains how the pieces fit together and the rules each layer follows.
 | Widgets | iOS | `Apps/Extensions/Widgets`, `Apps/Shared` | `com.chenkahana.boaz.widgets` |
 | BoazKit | iOS 17+, macOS 14+ (Swift package) | `Packages/BoazKit` | — |
 
-The iPhone and Mac apps share one bundle ID, so they are one App Store record (universal purchase) and one iCloud
-App ID. The iOS app and its extensions share the app group `group.com.chenkahana.boaz`, where the library database
+The iPhone app is Boaz's only App Store product; the Mac browser is the Chromium DMG distributed on GitHub (the Mac
+App Store app was retired 2026-11-27). The iOS app and its extensions share the app group `group.com.chenkahana.boaz`, where the library database
 lives. Targets, entitlements and Info.plist keys are defined in [`project.yml`](../project.yml); the Xcode project is
 generated from it.
 
@@ -40,6 +40,12 @@ All records are GRDB value types in `Model/Records.swift`:
   but the Mac, which lists tabs by their containers, never shows them, and space edits on the Mac never touch them.
 - **ArchiveItem**: a closed or auto-archived tab.
 - **HistoryVisit**: local only. History is never synced.
+- **PageMemory**, **PageMemoryState**: local only. **PageSummary**: the one synced summary database. Each device
+  writes one entry per page state it keeps (address, title, a short summary, when it was last seen), named by a
+  fingerprint of the profile, device, address, capture day and content hash, at most one per page per day; every other
+  device copies the others' entries into its page memory for Ask, across spaces. Deleted everywhere after 90 days
+  or when forgotten; a forget that reaches the device that read the page also drops its states. iCloud only, never
+  the sync folder.
 
 `BoazStore` is the single source of truth on each device. It opens a `DatabasePool` (WAL mode) in the app group,
 runs versioned migrations (`v1`, `v2-history`, `v3-sync`, …) and exposes reads such as `loadSidebar()` and writes
@@ -80,7 +86,8 @@ sequenceDiagram
   from Arc doesn't bring back what was removed in Boaz.
 - **What syncs:** profiles, spaces, sidebar items, the archive and the device list (`SyncRecordType`). Each Today
   tab records the device it was opened on; each device lists and archives only its own, the iPhone its mobile stack.
-  History, Incognito tabs, page snapshots and cookies never leave the device.
+  History, Incognito tabs, page snapshots, page memory and cookies never leave the device. Page summaries
+  (`PageSummary`, both directions) are the one exception, for Ask on every device.
 
 ## Browsing
 
@@ -105,7 +112,7 @@ played first, then sound, then size). Floating calls into that frame through the
 sites' frames float too. Each app floats a playing video when its tab leaves view or the app or window does, and
 brings back what it floated when the user returns. On the Mac, WebKit floats video only with the preference
 `_allowsPictureInPictureMediaPlayback`, which has no public setter: only the DMG build (`DIRECT_DISTRIBUTION`) sets it,
-so the App Store build has no Picture in Picture and no menu item or setting for it. If a WebKit update renames that
+so a build without that condition has no Picture in Picture and no menu item or setting for it. If a WebKit update renames that
 preference or the `WKWebView` property, Picture in Picture stops and nothing else does. The iPhone app declares the
 `audio` background mode, which iOS needs for a video to keep playing, or float, once the app is left.
 
@@ -152,8 +159,8 @@ When the SDK changes, check, on both apps:
 - `backingWebView(of:)` still finds the view, and the tab's `uiDelegate` is still a `WebKit.`-prefixed class. If
   either fails, new windows keep their old placement and the app logs `No pop-up host` once (subsystem
   `com.chenkahana.boaz`, category `popups`); Mac extensions lose per-tab scripting the same way.
-- Settings ▸ About shows a "WebKit internals" line: "No problems seen", or "Degraded: pop-ups" once a fallback
-  has happened this launch (`WebKitInternals`). `ScreenTests.testWebKitInternalsStillWorkAfterAScriptWindow` fails when
+- Settings ▸ About in the WebKit build (iPhone) shows a "WebKit internals" line: "No problems seen",
+  or "Degraded: pop-ups" once a fallback has happened this launch (`WebKitInternals`). `ScreenTests.testWebKitInternalsStillWorkAfterAScriptWindow` fails when
   it reads Degraded after a script window; CI runs it on every change, so an SDK bump that breaks it is caught there.
 - JavaScript alert, confirm and prompt, file inputs, camera and microphone prompts and fullscreen still work on a
   page that has opened a pop-up: those go through the forwarded delegate.

@@ -11,6 +11,10 @@ struct ChromiumAddressField: NSViewRepresentable {
     let moveDown: () -> Void
     let submit: () -> Void
     let cancel: () -> Void
+    /// Tab; returns whether it was handled (otherwise the key moves focus as usual).
+    var tab: (() -> Bool)? = nil
+    /// Delete in an empty field; returns whether it was handled.
+    var deleteBackwardOnEmpty: (() -> Bool)? = nil
     var fontSize: CGFloat = 19
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -88,6 +92,10 @@ struct ChromiumAddressField: NSViewRepresentable {
         func control(_ control: NSControl, textView: NSTextView,
                      doCommandBy commandSelector: Selector) -> Bool {
             guard !textView.hasMarkedText() else { return false }
+            if commandSelector == #selector(NSResponder.insertTab(_:)) { return parent.tab?() ?? false }
+            if commandSelector == #selector(NSResponder.deleteBackward(_:)) {
+                return textView.string.isEmpty && parent.deleteBackwardOnEmpty?() == true
+            }
             switch commandSelector {
             case #selector(NSResponder.moveUp(_:)): parent.moveUp()
             case #selector(NSResponder.moveDown(_:)): parent.moveDown()

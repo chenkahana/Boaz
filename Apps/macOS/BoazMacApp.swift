@@ -191,6 +191,8 @@ struct BoazCommands: Commands {
                 if let browser, let id = browser.spaceID { browser.spaceEditor = .init(spaceID: id) }
             }
             .disabled(browser == nil || browser?.isIncognito == true)
+            Button("Edit Site Style…") { SiteStyleEditorPresenter.present(in: browser) }
+                .disabled(!SiteStyleEditorPresenter.canEdit(in: browser))
             Button("Archive") { openWindow(id: "archive") }.keyboardShortcut(key(.showArchive))
             Divider()
             PageAICommands(browser: browser)
@@ -203,12 +205,20 @@ struct BoazCommands: Commands {
         CommandMenu("History") {
             Button("Show All History") { openWindow(id: "history") }.keyboardShortcut("y")
         }
+        CommandGroup(replacing: .help) {
+            Button("Report a Problem…") { model.reportProblem() }
+        }
 
         CommandMenu("Tabs") {
             Button(browser?.activeTab.map { model.isPinned($0) } == true ? "Unpin Tab" : "Pin Tab") { browser?.togglePinActive() }
                 .keyboardShortcut(key(.pinTab)).disabled(browser?.activeTab == nil)
             Button("Next Tab") { browser?.cycleTab(by: 1) }.keyboardShortcut(key(.nextTab)).disabled(browser == nil)
             Button("Previous Tab") { browser?.cycleTab(by: -1) }.keyboardShortcut(key(.previousTab)).disabled(browser == nil)
+            Divider()
+            Button("Add Tab to New Group") { browser?.addActiveTabToNewGroup() }
+                .keyboardShortcut(key(.addTabToNewGroup)).disabled(browser?.canGroupActiveTab != true)
+            Button(browser?.activeGroup?.isExpanded == false ? "Expand Group" : "Collapse Group") { browser?.toggleActiveGroup() }
+                .disabled(browser?.activeGroup == nil)
             Divider()
             let favoriteCount = browser.map { model.favorites(profileID: $0.currentSpace?.profileID).count } ?? 0
             ForEach(1...9, id: \.self) { number in

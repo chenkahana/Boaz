@@ -118,6 +118,10 @@ final class BrowserState {
     #endif
     /// Summarize/Ask or a tidy preview (`MacAISheet`).
     var ai: AIRequest?
+    /// Each space's Ask conversation in this window, in memory only; dropped with the window or when AI is off.
+    @ObservationIgnored private var askConversations: [String: AskConversation] = [:]
+    /// The Ask Boaz chat panel beside the page (View › Ask Boaz); it shows the current space's conversation.
+    var askPanelVisible = false
     var showImport = false
     var onboarding: OnboardingView.Step?
     /// The Library popover (Media, Downloads, Spaces, Archive), opened from the sidebar's bottom-left
@@ -158,8 +162,12 @@ final class BrowserState {
         chromiumPreviews[tabID] = ChromiumPreview(url: url, navigation: navigation,
                                                 image: image, capturedAt: Date())
         if let tab = tab(tabID), !isPrivate(tab) { TabSnapshots.save(data, tabID: tabID, url: url, profileID: tab.profileID) }
-        if chromiumPreviews.count > 20,
-           let oldest = chromiumPreviews.min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key {
+        // Full-size looks are large: keep at most 20, and at most about 100 MP drawn (~400 MB), oldest out first.
+        func pixels(_ image: NSImage) -> Int { image.representations.first.map { $0.pixelsWide * $0.pixelsHigh } ?? 0 }
+        while chromiumPreviews.count > 20 || chromiumPreviews.values.reduce(0, { $0 + pixels($1.image) }) > 100_000_000,
+              chromiumPreviews.count > 1,
+              let oldest = chromiumPreviews.filter({ $0.key != tabID })
+                .min(by: { $0.value.capturedAt < $1.value.capturedAt })?.key {
             chromiumPreviews[oldest] = nil
         }
         return true
@@ -172,6 +180,8 @@ final class BrowserState {
         chromiumPreviews[tabID] = ChromiumPreview(url: url, navigation: 0, image: image, capturedAt: .distantPast)
     }
     @ObservationIgnored var createChromiumPeekPage: ((URL) throws -> EnginePage)?
+    /// A page for a tab's saved page (`showChromiumSnapshot`), in the tab's profile, with scripts off.
+    @ObservationIgnored var createChromiumSnapshotPage: ((SidebarItem, URL) throws -> EnginePage)?
     @ObservationIgnored private var chromiumPeekTask: Task<Void, Never>?
     @ObservationIgnored private var queuedChromiumPeek: (url: URL, profileID: String?)?
     private(set) var chromiumPeekClosing = false
@@ -201,6 +211,9 @@ final class BrowserState {
               !pendingChromiumUnloads.contains(entry.key), pendingEngineSwitches[entry.key] == nil,
               let item = tab(entry.key), let url = page.state.url,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host() else { return }
+        // A DRM key-system request is also a capability probe (news sites do it on load). Only a known streaming
+        // service moves to WebKit by itself; anything else stays in Chromium with its extensions.
+        guard SiteEngineRule.isKnownProtectedService(url) else { return }
         do {
             if !isIncognito {
                 guard let store = model.store else { throw EnginePageError.unavailable }
@@ -218,7 +231,8 @@ final class BrowserState {
     }
 
     func engineKind(for tab: SidebarItem) -> BrowserEngineKind {
-        guard createChromiumPage != nil else { return .webKit }
+        // Boaz is Chromium: a window without its Chromium browser never sends a tab to WebKit, and caches nothing.
+        guard createChromiumPage != nil else { return enginePages[tab.id]?.kind ?? .chromium }
         if engineRulesRevision != ChromiumEnginePreferences.revision {
             engineRulesRevision = ChromiumEnginePreferences.revision
             cachedEngineRules.removeAll()
@@ -236,8 +250,10 @@ final class BrowserState {
                 try store.seedProtectedMediaRules(profileID: tab.profileID)
                 cachedEngineRules[tab.profileID] = try store.siteEngineRules(profileID: tab.profileID)
             }
-            let rule = tab.url.flatMap { SiteEngineRule.matchingRule(for: $0, profileID: tab.profileID,
-                rules: cachedEngineRules[tab.profileID] ?? []) }
+            let rule = tab.url.flatMap { url in
+                SiteEngineRule.matchingRule(for: url, profileID: tab.profileID,
+                    rules: SiteEngineRule.effectiveRules(cachedEngineRules[tab.profileID] ?? [], for: url))
+            }
             // Boaz is Chromium. Only protected video Chromium can't play opens in WebKit, without asking.
             let choice: BrowserEngineKind = rule?.engine == .webkit && rule?.reason == .protectedMedia ? .webKit : .chromium
             engineChoices[tab.id] = choice
@@ -360,6 +376,7 @@ final class BrowserState {
         }
         // A page Chromium opened (a middle-click, ⌘-click or target=_blank link) goes right below the tab it came from.
         let item: SidebarItem
+        var routedFrom: String?
         let title = page.state.title.isEmpty ? page.state.url?.host() : page.state.title
         if isIncognito {
             let slot = incognitoSlot(below: activeTab)
@@ -367,7 +384,10 @@ final class BrowserState {
                 kind: .tab, title: title, url: page.state.url, position: slot.position, lastActiveAt: .now)
             incognitoTabs.insert(item, at: slot.index)
         } else {
-            guard let space = model.sidebar.spaces.first(where: {
+            // A site rule can send it to another space of the same profile (the page, its session and opener stay).
+            // Pop-up windows (sign-ins) never get here: Chromium gives them their own window.
+            let routed = page.state.url.flatMap { routedSpace(for: $0, from: activeTab, inProfile: page.profile.id) }
+            guard let space = routed ?? model.sidebar.spaces.first(where: {
                 $0.id == spaceID && $0.profileID == page.profile.id
             }) ?? model.sidebar.spaces.first(where: { $0.profileID == page.profile.id }),
                   let box = model.sidebar.container(.unpinned, in: space.id) else {
@@ -375,15 +395,17 @@ final class BrowserState {
             }
             item = SidebarItem(id: UUID().uuidString, spaceID: space.id, profileID: space.profileID,
                 parentID: box.id, kind: .tab, title: title, url: page.state.url,
-                position: model.newTabPosition(in: box.id, below: activeTab),
+                position: model.newTabPosition(in: box.id, below: routed == nil ? activeTab : nil),
                 lastActiveAt: .now, deviceID: model.deviceID)
             model.commit(item)
+            if routed != nil { routedFrom = spaceID }
         }
         enginePages[item.id] = page
         reportExternalTabs()
         recency.removeAll { $0 == item.id }
         recency.append(item.id)
         if active { activate(item) }
+        if let routedFrom { showRoutedToast(item, from: routedFrom, select: active) }
         closeIdlePages()
     }
     @ObservationIgnored private var chromiumScrollDocuments: [String: UInt64] = [:]
@@ -393,6 +415,21 @@ final class BrowserState {
     @ObservationIgnored private var chromiumScrollTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingChromiumCloses: [String: SidebarItem] = [:]
     @ObservationIgnored private var pendingChromiumUnloads: Set<String> = []
+    /// Pages past `maxLivePages`, frozen rather than closed; they close past `maxResidentPages` or when memory runs low.
+    @ObservationIgnored private var frozenChromiumPages: Set<String> = []
+    @ObservationIgnored private var memoryPressure: DispatchSourceMemoryPressure?
+    @ObservationIgnored private var memoryPressureCloses: Task<Void, Never>?
+    /// A saved page shown over its tab's page while it reloads (`showChromiumSnapshot`): the address it shows, and its
+    /// file, taken for this showing only (`TabSnapshots.claimArchive`).
+    struct ChromiumSnapshot {
+        let page: ChromiumEnginePageAdapter
+        let url: URL
+        let file: URL
+    }
+    private(set) var chromiumSnapshots: [String: ChromiumSnapshot] = [:]
+    /// The page just created for each tab, whose first load is the saved page's one chance to show, and whether that
+    /// load has started.
+    @ObservationIgnored private var chromiumSnapshotPages: [String: (page: BoazHostPage, loading: Bool)] = [:]
     #endif
     @ObservationIgnored private var recency: [String] = []
     @ObservationIgnored private var isClosingIdlePages = false
@@ -419,6 +456,10 @@ final class BrowserState {
     /// States waiting for their tab's page to finish loading (`pageDidFinishLoading`).
     @ObservationIgnored private var pendingRestores: [String: PageState] = [:]
     private let maxLivePages = 10
+    #if BOAZ_CHROMIUM
+    /// A frozen page keeps its memory: 30 Wikipedia articles measured 3.6 GB across Boaz's processes (~110 MB each).
+    private let maxResidentPages = 20
+    #endif
 
     init(incognito: Bool) {
         isIncognito = incognito
@@ -432,6 +473,9 @@ final class BrowserState {
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
         if let typeAheadMonitor { NSEvent.removeMonitor(typeAheadMonitor) }
         if let sidebarKeyMonitor { NSEvent.removeMonitor(sidebarKeyMonitor) }
+        #if BOAZ_CHROMIUM
+        memoryPressure?.cancel()
+        #endif
     }
 
     // MARK: Window
@@ -547,6 +591,41 @@ final class BrowserState {
 
     var activeTab: SidebarItem? { tab(activeTabID) }
 
+    /// Whether Ask runs here: Apple Intelligence is ready, "Show AI features" is on, and the window isn't Incognito.
+    var canAsk: Bool {
+        let shown = UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true
+        return !isIncognito && !UITestMode.isActive && shown && AIFeatures.status == .available
+    }
+
+    /// The current space's Ask conversation; nil wherever Ask doesn't run (`canAsk`).
+    func askConversation() -> AskConversation? {
+        guard canAsk else {
+            dropAskConversations()
+            return nil
+        }
+        guard let spaceID else { return nil }
+        if let conversation = askConversations[spaceID] { return conversation }
+        let conversation = AskConversation(spaceID: spaceID, browser: self)
+        askConversations[spaceID] = conversation
+        return conversation
+    }
+
+    /// "Show AI features" turned off: every transcript in this window is forgotten, and a turn still running opens
+    /// nothing.
+    func dropAskConversations() {
+        for conversation in askConversations.values { conversation.cancel() }
+        askConversations.removeAll()
+    }
+
+    /// Whether a switch to another profile's space is waiting for that profile's Chromium browser to open.
+    var awaitsProfileSwitch: Bool {
+        #if BOAZ_CHROMIUM
+        awaitedChromiumProfile != nil
+        #else
+        false
+        #endif
+    }
+
     @ObservationIgnored private var handoff: NSUserActivity?
     /// Handoff: this window's page shows on the user's iPhone (in Boaz there, or its default browser). A normal tab's
     /// web page only; never Incognito, never history (must-have 11).
@@ -568,12 +647,12 @@ final class BrowserState {
     }
     var activePage: WebPage? {
         #if BOAZ_CHROMIUM
-        if createChromiumPage != nil {
-            guard activeEnginePage?.kind == .webKit, let activeTabID else { return nil }
-            return pages[activeTabID]
-        }
-        #endif
+        // Only a page already open in WebKit (protected video); reading this never opens one.
+        guard activeEnginePage?.kind == .webKit, let activeTabID else { return nil }
+        return pages[activeTabID]
+        #else
         return activeTab.map(page(for:))
+        #endif
     }
     /// The address that failed while the tab shows why; otherwise the page's address, or the tab's while the page has
     /// none of its own.
@@ -628,12 +707,19 @@ final class BrowserState {
                 defer { isClosingIdlePages = false }
                 for id in recency {
                     let live = enginePages.values.filter { $0.state.lifecycle != .closed }.count
-                    guard live - pendingChromiumUnloads.count > maxLivePages else { break }
+                    let resident = live - pendingChromiumUnloads.count
+                    guard resident - frozenChromiumPages.count > maxLivePages || resident > maxResidentPages else { break }
                     guard !pagesInView.contains(id), !pendingChromiumUnloads.contains(id),
                           pendingEngineSwitches[id] == nil, let engine = enginePages[id] else { continue }
                     if let page = engine.adapter as? ChromiumEnginePageAdapter {
                         guard !page.isBusyForResidency else { continue }
-                        requestChromiumClose(id, engine: engine, automatic: true)
+                        // Past the budget a page freezes instead of closing: coming back to it is instant and exact.
+                        if frozenChromiumPages.contains(id) {
+                            if resident > maxResidentPages { requestChromiumClose(id, engine: engine, automatic: true) }
+                        } else if !page.state.isLoading, (try? page.setFrozen(true)) != nil {
+                            frozenChromiumPages.insert(id)
+                            watchMemoryPressure()
+                        }
                     } else if let page = pages[id] {
                         guard !(await PageResidency.isBusy(page)), !pagesInView.contains(id),
                               enginePages[id] === engine, pages[id] === page else { continue }
@@ -663,7 +749,44 @@ final class BrowserState {
         }
     }
 
+    #if BOAZ_CHROMIUM
+    /// When memory runs low, frozen pages close, oldest first. On a warning half of them close one at a time, each
+    /// leaving its saved page behind (`saveChromiumArchive`); on a critical warning all close at once, unsaved, since
+    /// saving a page takes memory.
+    private func watchMemoryPressure() {
+        guard memoryPressure == nil else { return }
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.closeFrozenPages() }
+        }
+        source.resume()
+        memoryPressure = source
+    }
+
+    private func closeFrozenPages() {
+        guard let event = memoryPressure?.data else { return }
+        let frozen = recency.filter { frozenChromiumPages.contains($0) }
+        if event.contains(.critical) {
+            for id in frozen where !pagesInView.contains(id) {
+                if let engine = enginePages[id] { requestChromiumClose(id, engine: engine, automatic: true, archive: false) }
+            }
+            return
+        }
+        guard memoryPressureCloses == nil else { return }
+        memoryPressureCloses = Task {
+            defer { memoryPressureCloses = nil }
+            for id in frozen.prefix((frozen.count + 1) / 2) {
+                guard frozenChromiumPages.contains(id), !pagesInView.contains(id), let engine = enginePages[id],
+                      let close = requestChromiumClose(id, engine: engine, automatic: true) else { continue }
+                await close.value
+            }
+        }
+    }
+    #endif
+
     private var pagesInView: Set<String> { Self.pagesInView(activeTabID, split) }
+    /// Whether the window, visible on screen, shows this tab's page: the active tab, or either side of a split.
+    func isInView(_ tabID: String) -> Bool { windowIsVisible && pagesInView.contains(tabID) }
     private static func pagesInView(_ active: String?, _ split: Split?) -> Set<String> {
         Set([split?.leading, split?.trailing, active].compactMap(\.self))
     }
@@ -677,13 +800,21 @@ final class BrowserState {
         let now = pagesInView
         #if BOAZ_CHROMIUM
         for id in previous.subtracting(now) {
+            closeChromiumSnapshot(id)
             Task { await rememberChromiumPageState(id) }
         }
+        // Showing a frozen page thaws it.
+        frozenChromiumPages.subtract(now)
         for id in now.subtracting(previous) {
             if let page = cachedChromiumPage(for: id) {
                 recency.removeAll { $0 == id }
                 recency.append(id)
                 Task { try? await PageState.returnToPlace(page) }
+                // A page that settled out of view wasn't read; coming into view starts its dwell.
+                let state = page.state
+                if state.lifecycle == .active, !state.isLoading, state.loadFailure == nil, !page.profile.isPrivate {
+                    PageMemoryCapture.shared.pageSettled(tabID: id, page: page, in: self)
+                }
             }
         }
         #endif
@@ -753,9 +884,14 @@ final class BrowserState {
             return engine
         }
         #if BOAZ_CHROMIUM
-        if engineKind(for: tab) == .chromium, let createChromiumPage {
+        if engineKind(for: tab) == .chromium {
+            // A window whose Chromium browser is gone (or not there yet) opens nothing: never a WebKit page instead.
+            guard let createChromiumPage else { throw EnginePageError.unavailable }
             let engine = try createChromiumPage(tab)
             enginePages[tab.id] = engine
+            if !isPrivate(tab), let page = engine.adapter as? ChromiumEnginePageAdapter {
+                chromiumSnapshotPages[tab.id] = (page.handle, false)
+            }
             reportExternalTabs()
             recency.removeAll { $0 == tab.id }
             recency.append(tab.id)
@@ -765,12 +901,10 @@ final class BrowserState {
             closeIdlePages()
             return engine
         }
-        if createChromiumPage != nil {
-            reservedWebKitTabs.insert(tab.id)
-            guard reportExternalTabs() else {
-                reservedWebKitTabs.remove(tab.id)
-                throw EnginePageError.unavailable
-            }
+        reservedWebKitTabs.insert(tab.id)
+        guard reportExternalTabs() else {
+            reservedWebKitTabs.remove(tab.id)
+            throw EnginePageError.unavailable
         }
         #endif
         let page = page(for: tab)
@@ -808,6 +942,7 @@ final class BrowserState {
         let page = WebPage(configuration: configuration, navigationDecider: router, dialogPresenter: MacDialogs())
         if case .peek = context { peekRouter = (ObjectIdentifier(page), router.target) }
         pictureInPicture.attach(page)
+        SiteStyles.shared.attach(page, controller: configuration.userContentController, profileID: profileID)
         if case .tab(let id) = context {
             pictureInPicture.onRestore = { [weak self] in self?.showTabReturningFromPictureInPicture(id) }
         }
@@ -858,6 +993,9 @@ final class BrowserState {
         chromiumFaviconDocuments[tabID] = nil
         chromiumVisitDocuments[tabID] = nil
         pendingRestores[tabID] = nil
+        frozenChromiumPages.remove(tabID)
+        chromiumSnapshotPages[tabID] = nil
+        closeChromiumSnapshot(tabID)
         chromiumLayoutChanged?()
         #endif
         loadFailures[tabID] = nil
@@ -917,14 +1055,15 @@ final class BrowserState {
     }
     #endif
 
-    func activate(_ tab: SidebarItem) {
+    /// `space`: where a tab in no space (a favorite) shows; nil keeps the current one.
+    func activate(_ tab: SidebarItem, in space: String? = nil) {
         guard tab.kind == .tab else { return }
         #if BOAZ_CHROMIUM
-        if !isPrivate(tab), awaitsChromiumProfile(tab.profileID, { [weak self] in self?.activate(tab) }) { return }
+        if !isPrivate(tab), awaitsChromiumProfile(tab.profileID, { [weak self] in self?.activate(tab, in: space) }) { return }
         #endif
         commandMode = nil
         if let split, !split.contains(tab.id) { self.split = nil }
-        if let space = tab.spaceID, space != spaceID { switchSpace(to: space, restoringTab: false) }
+        if let space = tab.spaceID ?? space, space != spaceID { switchSpace(to: space, restoringTab: false) }
         if !isPrivate(tab) { model.markActive(tab) }
         let previous = activeTabID
         activeTabID = tab.id
@@ -934,18 +1073,30 @@ final class BrowserState {
         #endif
     }
 
-    /// A new Today tab, at the top or right below `source`. One opened in the background starts loading without
-    /// taking the window.
-    func openTab(_ url: URL, title: String? = nil, below source: SidebarItem? = nil, inBackground: Bool = false, engine: BrowserEngineKind? = nil) {
+    /// Which new tabs a site rule may send to another space: one opened from the command bar, or a link a page
+    /// opened (same profile only, and not from a tab the user placed by hand).
+    enum Routing { case none, commandBar, link }
+
+    /// A new Today tab, at the top or right below `source` (or at the top of a site rule's space, see `routing`).
+    /// One opened in the background starts loading without taking the window.
+    func openTab(_ url: URL, title: String? = nil, below source: SidebarItem? = nil, inBackground: Bool = false,
+                 engine: BrowserEngineKind? = nil, routing: Routing = .none) {
         let tab: SidebarItem
+        var routedFrom: String?
         if isIncognito {
             let slot = incognitoSlot(below: source)
             tab = SidebarItem(id: UUID().uuidString, spaceID: nil, profileID: "incognito", parentID: nil,
                               kind: .tab, title: title ?? url.host(), url: url, position: slot.position, lastActiveAt: .now)
             withMotion(.standard) { incognitoTabs.insert(tab, at: slot.index) }
         } else {
+            let routed = switch routing {
+            case .none: nil as Space?
+            case .commandBar: routedSpace(for: url, from: nil)
+            case .link: routedSpace(for: url, from: source, inProfile: model.space(spaceID)?.profileID)
+            }
+            if routed != nil { routedFrom = spaceID }
             guard let new = withMotion(.standard, {
-                model.newTab(url, title: title, in: spaceID, below: source)
+                model.newTab(url, title: title, in: routed?.id ?? spaceID, below: routed == nil ? source : nil)
             }) else { return }
             tab = new
         }
@@ -963,6 +1114,7 @@ final class BrowserState {
             do { _ = try enginePage(for: tab) }
             catch { model.showToast(error.localizedDescription) }
         } else { activate(tab) }
+        if let routedFrom { showRoutedToast(tab, from: routedFrom, select: !inBackground) }
     }
 
     /// Where a new private tab goes: right below `source` when it's one, otherwise at the top.
@@ -1087,8 +1239,10 @@ final class BrowserState {
         for id in pagesInView { Task { await rememberPageState(id) } }
     }
 
-    /// ⌘W: archives a Today tab; a pinned or favorite tab just unloads (it stays in the sidebar).
+    /// ⌘W: archives a Today tab; a pinned or favorite tab just unloads (it stays in the sidebar). With the command
+    /// bar open, it only closes the bar.
     func closeActive() {
+        if commandMode != nil { commandMode = nil; return }
         guard let tab = activeTab else { window?.performClose(nil); return }
         close(tab)
     }
@@ -1170,7 +1324,10 @@ final class BrowserState {
         let state = page.state
         guard state.lifecycle == .active, !state.isLoading, state.loadFailure == nil else { return }
         // Recorded first, so the title below names the new visit. Incognito pages leave none.
-        if !page.profile.isPrivate { recordChromiumVisit(id, page: page) }
+        if !page.profile.isPrivate {
+            recordChromiumVisit(id, page: page)
+            PageMemoryCapture.shared.pageSettled(tabID: id, page: page, in: self)
+        }
         didNavigate(id, url: state.url, title: state.title)
         guard !page.profile.isPrivate, let url = state.url else { return }
         let document = "\(state.navigationID):\(url.absoluteString)"
@@ -1215,10 +1372,16 @@ final class BrowserState {
         }
     }
 
-    private func requestChromiumClose(_ tabID: String, engine: EnginePage, automatic: Bool = false) {
-        guard !pendingChromiumUnloads.contains(tabID) else { return }
+    /// `archive` false closes without saving the page (`saveChromiumArchive`); its last-look image stays.
+    @discardableResult
+    private func requestChromiumClose(_ tabID: String, engine: EnginePage, automatic: Bool = false,
+                                      archive: Bool = true) -> Task<Void, Never>? {
+        guard !pendingChromiumUnloads.contains(tabID) else { return nil }
         pendingChromiumUnloads.insert(tabID)
-        Task {
+        if frozenChromiumPages.remove(tabID) != nil {
+            try? (engine.adapter as? ChromiumEnginePageAdapter)?.setFrozen(false)
+        }
+        return Task {
             await rememberChromiumPageState(tabID)
             guard enginePages[tabID] === engine else { return }
             if automatic {
@@ -1228,6 +1391,13 @@ final class BrowserState {
                     pendingChromiumUnloads.remove(tabID)
                     return
                 }
+            }
+            if archive { await saveChromiumArchive(tabID, engine: engine) }
+            guard enginePages[tabID] === engine else { return }
+            // Saving takes a moment; a page shown again meanwhile stays.
+            if automatic, pagesInView.contains(tabID) {
+                pendingChromiumUnloads.remove(tabID)
+                return
             }
             do {
                 try engine.close()
@@ -1243,10 +1413,111 @@ final class BrowserState {
         }
     }
 
+    /// A page that has to close while its tab stays leaves itself behind as MHTML, marked where it was scrolled, so
+    /// its tab comes back to it at once (`showChromiumSnapshot`). Never for Incognito or a page that didn't load.
+    private func saveChromiumArchive(_ tabID: String, engine: EnginePage) async {
+        guard pendingEngineSwitches[tabID] == nil, let tab = tab(tabID), !isPrivate(tab),
+              pendingChromiumCloses[tabID] == nil || model.isPinned(tab),
+              let page = engine.adapter as? ChromiumEnginePageAdapter, page.state.lifecycle == .active,
+              !page.state.isLoading, page.state.loadFailure == nil, let url = page.state.url,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              let file = await TabSnapshots.archiveFile(tabID: tabID, profileID: tab.profileID) else { return }
+        // Where it was scrolled, as an element the saved page's address can point at: scripts don't run there.
+        _ = try? await page.executeTrusted(function: """
+            () => {
+                document.getElementById('boaz-last-look')?.remove();
+                const mark = document.createElement('div');
+                mark.id = 'boaz-last-look';
+                mark.style.cssText = `position:absolute;top:${scrollY}px;left:${scrollX}px;width:1px;height:1px;` +
+                    'visibility:hidden;pointer-events:none';
+                document.documentElement.appendChild(mark);
+                return null;
+            }
+            """, arguments: [:])
+        let size = (try? await page.saveMHTML(to: file)) ?? 0
+        TabSnapshots.archived(tabID: tabID, url: page.state.url == url ? url : nil, size: size, profileID: tab.profileID)
+    }
+
+    /// A tab whose page had to close shows its saved page while the live one reloads underneath: sharp, where it was
+    /// scrolled, and readable at once (scroll, select, copy). It's read-only: the saved page's scripts and network are
+    /// off, and a link clicked there opens in the live page (`chromiumPageEvent`).
+    func showChromiumSnapshot(for tab: SidebarItem, live: ChromiumEnginePageAdapter) async {
+        // Once, on the first load of a page just created for the tab: never over a reload later.
+        guard chromiumSnapshotPages[tab.id]?.page == live.handle else { return }
+        chromiumSnapshotPages[tab.id] = nil
+        guard chromiumSnapshots[tab.id] == nil, !isPrivate(tab), live.state.isLoading,
+              let url = live.state.url ?? tab.url, let factory = createChromiumSnapshotPage else {
+            TabSnapshots.dropArchive(tabID: tab.id, profileID: tab.profileID)
+            return
+        }
+        guard let file = await TabSnapshots.claimArchive(tabID: tab.id, url: url, profileID: tab.profileID) else { return }
+        // Reading it takes a moment: the tab may have been left, or its page loaded or closed, meanwhile.
+        guard !Task.isCancelled, pagesInView.contains(tab.id), cachedChromiumPage(for: tab.id) === live,
+              live.state.isLoading, chromiumSnapshots[tab.id] == nil,
+              var address = URLComponents(url: file, resolvingAgainstBaseURL: false) else {
+            TabSnapshots.dropClaimed(file)
+            return
+        }
+        address.fragment = "boaz-last-look"
+        guard let address = address.url, let snapshot = try? factory(tab, address).adapter as? ChromiumEnginePageAdapter
+        else {
+            TabSnapshots.dropClaimed(file)
+            return
+        }
+        chromiumSnapshots[tab.id] = ChromiumSnapshot(page: snapshot, url: url, file: file)
+        // Chromium makes a new page its active one; the window's active tab's page stays it.
+        if !applyingChromiumActivation, let active = activeTabID, let engine = enginePages[active] {
+            activateChromiumPage?(engine)
+        }
+        // A load that never finishes doesn't keep the saved page up.
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, chromiumSnapshots[tab.id]?.page === snapshot else { return }
+            closeChromiumSnapshot(tab.id)
+        }
+    }
+
+    /// The live page is ready: it takes over where the user has scrolled the saved page to, then the saved page fades
+    /// out and closes (an instant swap with Reduce Motion).
+    func handOverChromiumSnapshot(_ tabID: String, to live: ChromiumEnginePageAdapter) async {
+        guard let entry = chromiumSnapshots[tabID] else { return }
+        let (snapshot, url) = (entry.page, entry.url)
+        // The live page's own return to its place (`prepareChromiumScroll`) goes first.
+        for _ in 0..<20 where chromiumScrollTasks[tabID] != nil {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if var place = pageStates[tabID]?.place, place.url == url, live.state.url == url,
+           let point = try? await snapshot.scrollPosition(), chromiumSnapshots[tabID]?.page === snapshot,
+           cachedChromiumPage(for: tabID) === live, live.state.url == url,
+           abs(point.x - place.window.left) > 2 || abs(point.y - place.window.top) > 2 {
+            place.window = .init(path: nil, top: point.y, left: point.x, atBottom: false)
+            try? await PageState(place: place, savedAt: .now).beginRestore(on: live)
+        }
+        closeChromiumSnapshot(tabID)
+    }
+
+    /// The saved page fades out and closes (instant with Reduce Motion), and its file goes (the one taken for this
+    /// showing, never a newer save).
+    func closeChromiumSnapshot(_ tabID: String) {
+        guard let entry = chromiumSnapshots[tabID] else { return }
+        let instant = Motion.reduceMotion
+        if instant {
+            chromiumSnapshots[tabID] = nil
+        } else {
+            withMotion(.standard) { chromiumSnapshots[tabID] = nil }
+        }
+        Task {
+            if !instant { try? await Task.sleep(for: .milliseconds(400)) }
+            try? entry.page.close()
+            TabSnapshots.dropClaimed(entry.file)
+        }
+    }
+
     /// Whether this window shows the Chromium page, as a tab or its peek.
     func showsChromiumPage(_ handle: BoazHostPage) -> Bool {
         (peek?.nativePage?.adapter as? ChromiumEnginePageAdapter)?.handle == handle
             || enginePages.values.contains { ($0.adapter as? ChromiumEnginePageAdapter)?.handle == handle }
+            || chromiumSnapshots.values.contains { $0.page.handle == handle }
     }
 
     /// The page's context menu chose Open Link in Split View. A peek closes first, so the link opens beside its tab.
@@ -1270,6 +1541,20 @@ final class BrowserState {
     }
 
     func chromiumPageEvent(_ handle: BoazHostPage, event: BoazHostPageEvent) {
+        if let tabID = chromiumSnapshots.first(where: { $0.value.page.handle == handle })?.key,
+           let snapshot = chromiumSnapshots[tabID] {
+            // A link clicked in a saved page opens in the live one.
+            if event == BOAZ_HOST_PAGE_CLOSED {
+                chromiumSnapshots[tabID] = nil
+                TabSnapshots.dropClaimed(snapshot.file)
+            } else if event == BOAZ_HOST_PAGE_RENDERER_FAILED {
+                closeChromiumSnapshot(tabID)
+            } else if let url = snapshot.page.state.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                closeChromiumSnapshot(tabID)
+                try? cachedChromiumPage(for: tabID)?.navigate(to: url)
+            }
+            return
+        }
         if let native = peek?.nativePage,
            (native.adapter as? ChromiumEnginePageAdapter)?.handle == handle {
             if event == BOAZ_HOST_PAGE_CLOSED {
@@ -1291,6 +1576,17 @@ final class BrowserState {
         }) else { return }
         let id = entry.key
         if let page = entry.value.adapter as? ChromiumEnginePageAdapter {
+            // A first load that ended without its saved page showing leaves it unshown for good.
+            if let first = chromiumSnapshotPages[id], first.page == page.handle {
+                if page.state.isLoading {
+                    chromiumSnapshotPages[id]?.loading = true
+                } else if first.loading || page.state.loadFailure != nil || page.state.lifecycle == .crashed {
+                    chromiumSnapshotPages[id] = nil
+                    TabSnapshots.dropArchive(tabID: id, profileID: tab(id)?.profileID)
+                }
+            }
+            // A live page that fails or crashes shows that, not the saved page over it.
+            if page.state.loadFailure != nil || page.state.lifecycle == .crashed { closeChromiumSnapshot(id) }
             if page.state.lifecycle == .crashed {
                 pendingRestores[id] = pageStates[id]
                 chromiumScrollTasks.removeValue(forKey: id)?.cancel()
@@ -1298,6 +1594,7 @@ final class BrowserState {
             } else {
                 prepareChromiumScroll(id, page: page)
                 followChromiumPage(id, page: page)
+                SiteStyles.shared.pageChanged(page)
             }
         }
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
@@ -1660,9 +1957,10 @@ final class BrowserState {
             }
             return
         }
-        #endif
+        #else
         let page = makePage(profileID: profileID, context: .peek, loading: url)
         withMotion(.emphasized) { peek = Peek(page: page, profileID: profileID) }
+        #endif
     }
 
     func closePeek() {

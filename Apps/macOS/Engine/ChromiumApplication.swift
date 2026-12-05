@@ -187,12 +187,16 @@ private final class ChromiumApplication: NSObject {
                 ChromiumPasswordSuggestions.shared.dismiss(page: handle)
             }
             self?.windows.forEach { $0.browser.chromiumPageEvent(handle, event: event) }
-            if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED { self?.model.isQuitting = false }
+            if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED, self?.forcingQuit != true {
+                self?.model.isQuitting = false
+                self?.quitWaiting = false
+            }
         }
         runtime.shutdownReady = { [self] in
             ChromiumPasswordSuggestions.shared.dismiss()
             ChromiumPasswordSave.shared.dismiss()
             ChromiumAutomation.shared.stop()
+            AutomationControl.shared.stop()
             finished = true
             if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
             defaultsObserver = nil
@@ -237,6 +241,8 @@ private final class ChromiumApplication: NSObject {
                 MainActor.assumeIsolated { self?.defaultsChanged() }
             }
         ChromiumAutomation.shared.start()
+        AutomationControl.shared.start(browsers: { [weak self] in self?.windows.map(\.browser) ?? [] }, quit: { [weak self] in self?.quit() },
+                                       openPrivate: { [weak self] url in await self?.openScene("incognito", url: url) })
         // Chromium retains its AppController delegate and termination machinery.
         NotificationCenter.default.addObserver(self, selector: #selector(willTerminate),
             name: NSApplication.willTerminateNotification, object: nil)
@@ -429,20 +435,25 @@ private final class ChromiumApplication: NSObject {
             settings = controller
             controller.showWindow(nil)
         case "history": present(HistoryWindow().environment(model), title: "History")
-        case "passwords": present(PasswordsSettings().environment(model), title: "Passwords")
+        case "passwords": present(PasswordsSettings(signedOutOfICloud: model.sync?.status == .signedOut).environment(model), title: "Passwords")
         case "archive": present(ArchiveWindow().environment(model), title: "Archive")
         case "little":
-            let ruleProfileID = url.flatMap(model.ruleSpace(for:))?.profileID
+            let ruleProfileID = url.flatMap(model.routedSpace(for:))?.profileID
             let profileID = ruleProfileID
                 ?? (model.sidebar.profiles.first(where: \.isDefault) ?? model.sidebar.profiles.first)?.id ?? "default"
             do {
                 try await runtime.prepareBlockingAssets()
                 guard !finished else { return }
                 let profile = try await runtime.prepareProfile(.init(id: profileID, isPrivate: false))
-                await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, store: model.dataStore(for: profileID))
-                guard !finished else { return }
-                let window = try ChromiumQuickWindow(runtime: runtime, profile: profile, url: url, model: model)
-                quickWindows.append(window)
+                await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
+                guard !finished else { releaseProfileIfUnused(profile); return }
+                do {
+                    let window = try ChromiumQuickWindow(runtime: runtime, profile: profile, url: url, model: model)
+                    quickWindows.append(window)
+                } catch {
+                    releaseProfileIfUnused(profile)
+                    throw error
+                }
             } catch { showError(error.localizedDescription) }
         default:
             let isPrivate = id == "incognito"
@@ -470,25 +481,42 @@ private final class ChromiumApplication: NSObject {
             do {
                 try await runtime.prepareBlockingAssets()
                 guard !finished else { return }
-                if isPrivate { _ = try await runtime.prepareProfile(.init(id: profileID, isPrivate: false)) }
-                let profile = try await runtime.prepareProfile(identity)
-                if !isPrivate, model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) {
-                    await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, store: model.dataStore(for: profile.identity.id))
+                let parentProfile = isPrivate ? try await runtime.prepareProfile(.init(id: profileID, isPrivate: false)) : nil
+                let profile: ChromiumProfile
+                do {
+                    profile = try await runtime.prepareProfile(identity)
+                } catch {
+                    if let parentProfile { releaseProfileIfUnused(parentProfile) }
+                    throw error
                 }
-                guard !finished else { return }
+                if !isPrivate, model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) {
+                    await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
+                }
+                guard !finished else {
+                    releaseProfileIfUnused(profile)
+                    if let parentProfile { releaseProfileIfUnused(parentProfile) }
+                    return
+                }
                 if let tabID {
                     guard let tab = model.item(tabID), tab.kind == .tab, (tab.profileID ?? "default") == profile.identity.id,
                           model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) else {
+                        releaseProfileIfUnused(profile)
                         showError("This tab or its profile is no longer available.")
                         return
                     }
                 }
-                let window = try ChromiumAppWindow(runtime: runtime, profile: profile, model: model,
-                                                    restoration: restoration, initialTabID: tabID)
-                windows.append(window)
-                adopt(window)
-                created = true
-                if let url { window.browser.openTab(url) }
+                do {
+                    let window = try ChromiumAppWindow(runtime: runtime, profile: profile, model: model,
+                                                        restoration: restoration, initialTabID: tabID)
+                    windows.append(window)
+                    adopt(window)
+                    created = true
+                    if let url { window.browser.openTab(url) }
+                } catch {
+                    releaseProfileIfUnused(profile)
+                    if let parentProfile { releaseProfileIfUnused(parentProfile) }
+                    throw error
+                }
             } catch { showError(error.localizedDescription) }
         }
     }
@@ -508,8 +536,7 @@ private final class ChromiumApplication: NSObject {
         do {
             try await runtime.prepareBlockingAssets()
             let profile = try await runtime.prepareProfile(.init(id: profileID, isPrivate: false))
-            await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile,
-                                                         store: model.dataStore(for: profileID))
+            await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
             guard !finished, !model.isQuitting, !window.finished else {
                 releaseProfileIfUnused(profile)
                 return
@@ -536,6 +563,11 @@ private final class ChromiumApplication: NSObject {
     }
 
     private func showError(_ message: String) {
+        guard !finished, !model.isQuitting else { return }
+        if windows.contains(where: { $0.window.isVisible }) {
+            model.showToast(message)
+            return
+        }
         let alert = NSAlert()
         alert.messageText = "Boaz could not open this window"
         alert.informativeText = message
@@ -548,7 +580,7 @@ private final class ChromiumApplication: NSObject {
             self?.windows.first(where: { $0.window.isKeyWindow })?.browser
         }, openScene: { [weak self] id in
             Task { @MainActor in await self?.openScene(id, url: nil) }
-        }, quit: { [weak self] in self?.quit() })
+        }, quit: { [weak self] sessionEnding in self?.quit(sessionEnding: sessionEnding) })
         applicationMenu = menu
         menu.install()
     }
@@ -626,6 +658,7 @@ private final class ChromiumApplication: NSObject {
         guard !finished else { return }
         applyPageAssistantPreference()
         applyMenuShortcuts()
+        applicationMenu?.refreshHidden()
         applySearchEngine()
         do { try applyAutomaticPiPPreference() }
         catch { model.showToast("The automatic Picture in Picture preference could not be applied.") }
@@ -637,17 +670,61 @@ private final class ChromiumApplication: NSObject {
         legacyDelegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
     }
     private var confirmingQuit = false
-    @objc private func quit() {
-        guard !confirmingQuit else { return }
+    private var forcingQuit = false
+    private var quitWaiting = false
+    private func quit(sessionEnding: Bool = false) {
+        // Abort any app-modal loop (e.g. NSAlert.runModal) so Quit cannot deadlock inside it.
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        if sessionEnding || confirmingQuit || model.isQuitting {
+            forceQuit()
+            return
+        }
+        revealWindowsForQuit()
+        // A dialog on a window that stayed off this desktop cannot be answered.
+        if NSApp.windows.contains(where: { ($0.isVisible || $0.isMiniaturized) && !$0.isOnActiveSpace }) {
+            forceQuit()
+            return
+        }
+        // Quitting answers the save-password offer "Not Now", as Chrome drops its bubble; other sheets wait.
+        let offer = ChromiumPasswordSave.shared.sheet
+        ChromiumPasswordSave.shared.dismiss()
+        if NSApp.windows.contains(where: { $0.attachedSheet != nil && $0.attachedSheet !== offer }) {
+            if quitWaiting { forceQuit() } else { quitWaiting = true }
+            return
+        }
+        quitWaiting = false
         confirmingQuit = true
         Task {
             defer { confirmingQuit = false }
             for window in windows {
+                guard !forcingQuit else { return }
                 guard await window.confirmWebKitClose() else { return }
             }
+            guard !forcingQuit else { return }
             model.isQuitting = true
             do { try runtime.requestShutdown() }
             catch { model.isQuitting = false; showError(error.localizedDescription) }
+        }
+    }
+    private func revealWindowsForQuit() {
+        NSApp.activate()
+        for window in NSApp.windows {
+            revealWindowForQuit(window)
+        }
+    }
+    private func forceQuit() {
+        forcingQuit = true
+        quitWaiting = false
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        for window in NSApp.windows {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+        }
+        model.isQuitting = true
+        do { try runtime.forceShutdown() }
+        catch {
+            forcingQuit = false
+            model.isQuitting = false
+            showError(error.localizedDescription)
         }
     }
 

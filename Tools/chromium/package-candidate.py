@@ -7,6 +7,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+
+from application_brand import validate_brand, validate_helper_brand
 import re
 import subprocess
 import stat
@@ -20,7 +22,8 @@ HERE = Path(__file__).resolve().parent
 def run(*command):
     result = subprocess.run(command, capture_output=True, check=False)
     if result.returncode:
-        raise RuntimeError(f'{Path(command[0]).name} verification or packaging failed')
+        detail = (result.stderr or result.stdout).decode(errors='replace').strip()
+        raise RuntimeError(f'{Path(command[0]).name} {command[1]} failed: {detail}')
     return result.stdout, result.stderr
 
 
@@ -152,6 +155,8 @@ def package(args):
     build = str(info.get('CFBundleVersion', ''))
     if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', build):
         raise RuntimeError('Application has an invalid numeric build version')
+    validate_brand(app)
+    validate_helper_brand(app)
     executable = info.get('CFBundleExecutable', '')
     if not executable or Path(executable).name != executable:
         raise RuntimeError('Invalid application executable')

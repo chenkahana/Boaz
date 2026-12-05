@@ -71,7 +71,7 @@ final class ChromiumRuntime {
               table.create_page != nil, table.navigate != nil,
               table.go_back != nil, table.go_forward != nil, table.reload != nil,
               table.get_native_view != nil, table.close_page != nil,
-              table.close_window != nil, table.request_shutdown != nil,
+              table.close_window != nil, table.request_shutdown != nil, table.force_shutdown != nil,
               table.enumerate_downloads != nil, table.download_action != nil else {
             throw EnginePageError.incompatibleBridge
         }
@@ -761,7 +761,11 @@ final class ChromiumRuntime {
         try requireRunning()
         guard preparedProfiles[profile.handle] == profile else { throw EnginePageError.invalidRequest }
         guard !windowProfiles.values.contains(profile) else { throw EnginePageError.unavailable }
-        try check(api.release_profile!(profile.handle))
+        let result = api.release_profile!(profile.handle)
+        // Chromium ends a private OTR profile when its last window closes; drop any stale handle.
+        if result != BOAZ_HOST_OK && !(profile.identity.isPrivate && result == BOAZ_HOST_INVALID_HANDLE) {
+            try check(result)
+        }
         preparedProfiles.removeValue(forKey: profile.handle)
         blockingConfigurations.removeValue(forKey: profile.handle)
         downloads.removeValue(forKey: profile.handle)?.dispose()
@@ -838,6 +842,12 @@ final class ChromiumRuntime {
         try check(api.request_shutdown!())
         blockingShutdownRequested = true
     }
+    func forceShutdown() throws {
+        try requireRunning()
+        guard let force = api.force_shutdown else { throw EnginePageError.unavailable }
+        try check(force())
+        blockingShutdownRequested = true
+    }
 
     private func requireRunning() throws {
         guard started, !stopped, !inCallback else { throw EnginePageError.unavailable }
@@ -880,7 +890,9 @@ private struct CopiedPageState {
             findMatchCount: Int(value.find_match_count), findActiveMatch: Int(value.find_active_match),
             findFinal: value.find_final != 0,
             loadFailure: value.load_error == 0 ? nil : EngineLoadFailure(code: Int(value.load_error),
-                url: value.failed_url.flatMap { URL(string: String(cString: $0)) }))
+                url: value.failed_url.flatMap { URL(string: String(cString: $0)) }),
+            awaitingPaint: value.awaiting_paint != 0,
+            pendingHost: value.pending_host.map { String(cString: $0) }.flatMap { $0.isEmpty ? nil : $0 })
     }
 }
 #endif

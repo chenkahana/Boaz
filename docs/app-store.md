@@ -1,18 +1,21 @@
 # Boaz on the App Store
 
-Everything needed to submit Boaz for iPhone and Mac. Facts here match the code as of version 1.0 (build 1).
+Everything needed to submit Boaz for iPhone. New Mac builds no longer go to the App Store: the Mac browser is the
+Chromium DMG from GitHub. The Mac 1.0 listing stays on the Store, frozen, because App Store Connect holds one
+universal record (iPhone and Mac) and pulling the Mac listing would pull iPhone too. Facts here match the code as of
+version 1.5.0 (build 10), the iPhone half of the 0.5.0 release.
 
 ## App record
 
 | Field | Value |
 |---|---|
 | Name | Boaz Browser ("Boaz" is taken) |
-| Bundle ID | `com.chenkahana.boaz` (iPhone and Mac share it: one record, universal purchase) |
-| Platforms | iOS (iPhone; runs on iPad in compatibility mode) and macOS |
+| Bundle ID | `com.chenkahana.boaz` |
+| Platforms | iOS (iPhone; runs on iPad in compatibility mode) |
 | SKU | `boaz` |
 | Primary / secondary category | Productivity / Utilities |
-| Minimum OS | iOS 27.1, macOS 26.0 |
-| Version / build | 1.0.1 / 6 (iPhone 1.0 is approved; Mac 1.0 (4) is uploaded) (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `project.yml`) |
+| Minimum OS | iOS 27.1 |
+| Version / build | 1.5.0 / 10 (Mac 1.0 stays on the Store, frozen; no new Mac builds; the DMG takes its version from CHANGELOG, not from these) (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION` in `project.yml`) |
 | Price | Free |
 | Support URL | https://github.com/chenkahana/Boaz/issues |
 | Privacy Policy URL | https://github.com/chenkahana/Boaz/blob/master/docs/privacy.md |
@@ -126,22 +129,37 @@ iPad screenshots aren't needed for an iPhone-only app.
    Development only knows the fields a Debug build has saved with a value, and Production rejects records with
    fields it doesn't know, so first check that each record type has every field its `write(to:)` in
    `Packages/BoazKit/Sources/BoazKit/Sync/SyncMapping.swift` sets (add missing ones in Development).
-2. **App Store Connect** › Apps › New App: iOS and macOS, name Boaz Browser, bundle ID `com.chenkahana.boaz`, SKU `boaz`.
-3. **Upload builds**: double-click `build/archives/Boaz-iOS.xcarchive` and `Boaz-macOS.xcarchive` (opens them in
-   Xcode's Organizer) › Distribute App › App Store Connect › Upload. To rebuild them first, run `make archive`.
+   Deployed to Production on 2026-11-30 for 0.5.0 / iPhone 1.5.0, in one deploy with nothing else in the diff:
+   - Record type `SpaceRoute` (site rules): `profileID`, `spaceID`, `position`, `modifiedAt`, `deletedAt`, plus
+     encrypted `host` and `pathPrefix`, from `Sync/SpaceRouteRecord.swift`.
+   - Record type `PageSummary` (iPhone page summaries for Ask on the Mac): plain `profileID`, `deviceID` (String);
+     encrypted `url`, `title`, `summary` (String) and `visitedAt`, `modifiedAt` (Encrypted Timestamp), from
+     `Sync/PageSummaryRecord.swift`. It has no `deletedAt`.
+
+   Production now has 9 record types. Builds that ran before the deploy keep a refused type queued until their next
+   launch, then upload it.
+2. **App Store Connect** › Apps › New App: iOS, name Boaz Browser, bundle ID `com.chenkahana.boaz`, SKU `boaz`.
+3. **Upload builds**: double-click `build/archives/Boaz-iOS.xcarchive` (opens it in
+   Xcode's Organizer) › Distribute App › App Store Connect › Upload. To rebuild it first, run `make archive`.
    Raise `CURRENT_PROJECT_VERSION` in `project.yml` for every new upload, and add the release to `CHANGELOG.md`.
 4. Fill the listing from this file, upload the screenshots, answer App Privacy and Age Rating as above.
-5. Add both builds to version 1.0 and **Submit for Review**.
+5. Add the build to the version and **Submit for Review**.
 
 ## Xcode Cloud
 
-`ci_scripts/` makes the repo buildable on Xcode Cloud, which only sees what's checked in:
+Not used: builds go from `make archive` straight to App Store review, with no TestFlight or beta step (Chen,
+2026-11-30). The `Boaz-iOS` Xcode Cloud workflow stays off. `ci_scripts/` is left in the repo unused.
 
-- `ci_post_clone.sh` installs the pinned XcodeGen (same release and SHA-256 as GitHub CI), sets
-  `CURRENT_PROJECT_VERSION` to Xcode Cloud's build number, generates `Boaz.xcodeproj`, and copies
-  `Packages/BoazKit/Package.resolved` into it (Xcode Cloud never resolves packages on its own).
-- `ci_post_xcodebuild.sh` fills TestFlight's "What to Test" with the last five commit subjects after an App Store archive.
+## Crash review
 
-The `Boaz-iOS` and `Boaz-macOS` schemes are shared (`scheme: {}` in `project.yml`), which Xcode Cloud requires.
-Create the workflows once in Xcode (Product › Xcode Cloud › Create Workflow): Archive `Boaz-iOS` and `Boaz-macOS`
-on pushes to `master`, with TestFlight (Internal Testing) as the post-action, on the newest Xcode 27 environment.
+Every release has a crash review step, and the release ships only if it finds no new crash cluster
+([release.md](release.md#automatic-releases-on-github) defines the gate). For the App Store builds, Apple collects
+the crashes. It only gets them from users who share analytics with app developers.
+
+1. **App Store Connect** › Apps › Boaz Browser › App Analytics › Crashes for the counts from App Store builds.
+   Check the iPhone version that is out now.
+2. **Xcode** › Window › Organizer › Crashes, signed in with the team account. It groups the same reports by signature
+   and shows them symbolicated, because `make archive` uploads include the dSYMs (keep "Upload
+   your app's symbols" checked when you upload by hand).
+3. A report that only shows addresses came from a build whose symbols weren't uploaded. Find its archive in
+   Organizer › Archives, and run `Tools/symbolicate REPORT.ips path/to/Boaz-iOS.xcarchive/dSYMs`.

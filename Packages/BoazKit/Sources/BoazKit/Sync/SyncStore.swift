@@ -17,6 +17,9 @@ public struct SyncPendingChange: Codable, Hashable, Sendable, FetchableRecord, P
         SyncRecordType(rawValue: recordType).map { SyncMapping.recordID($0, recordID) }
     }
 
+    /// Whether the folder transport sends this change (unknown types count: they are skipped on flush anyway).
+    var travelsByFolder: Bool { SyncRecordType(rawValue: recordType)?.travelsByFolder ?? true }
+
     public var engineChange: CKSyncEngine.PendingRecordZoneChange? {
         cloudRecordID.map { isDeletion ? .deleteRecord($0) : .saveRecord($0) }
     }
@@ -115,6 +118,10 @@ extension BoazStore {
     static let cloudEnvironmentKey = "cloudEnvironment"
     /// Set when the user deleted Boaz's iCloud data; sync stays off until they ask for it again.
     static let cloudPurgedKey = "cloudPurged"
+    /// The record types the build that saved the engine state syncs (`SyncRecordType`, comma-separated).
+    static let syncedTypesKey = "syncedTypes"
+    /// The server change token of `CloudKitSync`'s own fetch of Boaz's zone (base64 of the archived token).
+    static let directFetchTokenKey = "directFetchToken"
 
     // MARK: Outgoing
 
@@ -189,9 +196,9 @@ extension BoazStore {
     /// Runs on the database's queue: a fetch batch of a few hundred records takes ~100 ms.
     public func applyServerChanges(modified: [CKRecord], deleted: [CKRecord.ID] = []) async throws
         -> [SyncPendingChange] {
-        try await writer.write { db in
+        let (requeue, forgotPages) = try await writer.write { db in
             try db.execute(sql: "INSERT OR REPLACE INTO syncSuppress(id) VALUES (1)")
-            var requeue: [SyncPendingChange] = []
+            var requeue: [SyncPendingChange] = [], forgotPages = false
             var parents = Set<String>(), profiles = Set<String>()
             for record in modified {
                 guard let (type, id) = SyncMapping.parse(record.recordID) else { continue }
@@ -200,21 +207,28 @@ extension BoazStore {
                 parents.formUnion(outcome.parents)
                 profiles.formUnion(outcome.profiles)
             }
+            let now = Date.now
             for recordID in deleted {
                 guard let (type, id) = SyncMapping.parse(recordID) else { continue }
                 let key: [String: any DatabaseValueConvertible] = ["recordType": type.rawValue, "recordID": id]
+                if type == .pageSummary, try Self.forgetPageForgottenElsewhere(entryID: id, in: db, now: now) {
+                    forgotPages = true
+                }
                 try db.execute(sql: "DELETE FROM \(type.tableName) WHERE id = ?", arguments: [id])
                 _ = try SyncRecordMeta.deleteOne(db, key: key)
                 _ = try SyncPendingChange.deleteOne(db, key: key)
             }
             try db.execute(sql: "DELETE FROM syncSuppress")
 
-            let now = Date.now
             try Self.breakParentLoops(from: parents, at: now, in: db)
             for parent in parents { _ = try Self.rebalanceChildren(of: parent, force: false, at: now, in: db) }
             for profile in profiles { _ = try Self.rebalanceSpaces(of: profile, force: false, at: now, in: db) }
-            return requeue
+            return (requeue, forgotPages)
         }
+        // A page forgotten on another device leaves no text behind here either (as a local forget).
+        // Best effort: the changes are applied already, so a failed VACUUM mustn't fail the batch.
+        if forgotPages { try? await vacuumForgottenText() }
+        return requeue
     }
 
     private struct ApplyOutcome {
@@ -226,9 +240,12 @@ extension BoazStore {
     private static func apply<R: SyncableRecord>(_: R.Type, record: CKRecord, id: String, in db: Database) throws
         -> ApplyOutcome {
         // A record this build can't read (another version, or a bad copy) is skipped: throwing would lose the whole
-        // batch, and the engine would fetch the same batch again forever.
-        guard var server = try? R(cloudRecord: record), server.survivesStorage, server.hasOnlyWebAddresses
-        else { return ApplyOutcome() }
+        // batch, and the engine would fetch the same batch again forever. Its change tag is still kept, so an upload
+        // of this device's copy saves over it instead of conflicting again on every send.
+        guard var server = try? R(cloudRecord: record), server.survivesStorage, server.hasOnlyWebAddresses else {
+            try storeMeta(record, id: id, base: nil as R?, in: db)
+            return ApplyOutcome()
+        }
         let local = try R.fetchOne(db, key: id)
         if let local { server.keepDeviceLocalFields(from: local) }
         let key: [String: any DatabaseValueConvertible] = ["recordType": R.syncType.rawValue, "recordID": id]

@@ -16,6 +16,7 @@ struct BrowserWindow: View {
     @State private var browser: BrowserState
     @AppStorage("sidebarWidth") private var sidebarWidth = 250.0
     @AppStorage(Preferences.skipsPinnedRemovalWarningKey) private var skipsPinnedRemovalWarning = false
+    @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
 
     init(incognito: Bool) {
         nativeRestoration = nil
@@ -49,6 +50,14 @@ struct BrowserWindow: View {
                     SidebarResizeHandle(width: $sidebarWidth)
                 }
                 ContentArea()
+                // A column, not an overlay: the page's card narrows as it does for a split, and nothing draws over it.
+                if browser.askPanelVisible, AskChatPanel.isAvailable(browser) {
+                    AskChatPanel()
+                        .frame(width: AskChatPanel.width)
+                        .padding(.vertical, 8)
+                        .padding(.trailing, 8)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                }
             }
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
@@ -146,6 +155,12 @@ struct BrowserWindow: View {
         }
         .dialogSuppressionToggle(isSuppressed: $skipsPinnedRemovalWarning)
         .onAppear { model.registerOpenWindow(openWindow) }
+        // "Show AI features" off closes Ask Boaz and forgets its conversations; turning it back on doesn't reopen it.
+        .onChange(of: showAIFeatures) {
+            guard !showAIFeatures else { return }
+            browser.askPanelVisible = false
+            browser.dropAskConversations()
+        }
         .onChange(of: browser.currentSpaceID) { if !browser.isIncognito { model.saveOpenWindows() } }
         .onChange(of: browser.activeTabID) { if !browser.isIncognito { model.saveOpenWindows() } }
         .task {
@@ -262,7 +277,7 @@ struct WindowBackdrop: View {
         // A translucent theme lets the desktop's colors through: the lighter blur shows more of them.
         .background(BlurredBackdrop(blending: blending,
                                     material: !browser.isIncognito && style.opacity < 1 ? .fullScreenUI : .underWindowBackground))
-        .animation(.easeInOut(duration: 0.45), value: browser.currentSpace)
+        .motion(.emphasized, value: browser.currentSpace)
     }
 }
 
@@ -485,7 +500,7 @@ private struct EmptyContent: View {
                                center: .center, startRadius: 0, endRadius: 520)
             }
         }
-        .animation(.smooth(duration: 0.4), value: browser.currentSpace?.id)
+        .motion(.emphasized, value: browser.currentSpace?.id)
     }
 }
 
@@ -565,7 +580,7 @@ private struct PeekOverlay: View {
                 }
                 .padding(.horizontal, 12).frame(height: 38)
                 WebView(page)
-                    .overlay(alignment: .top) { LoadingGlow(page: page) }
+                    .overlay(alignment: .top) { LoadingGlow(progress: page.estimatedProgress, isLoading: page.isLoading, height: 2.5) }
             }
             .background(.regularMaterial)
             .clipShape(.rect(cornerRadius: Radius.panel, style: .continuous))
@@ -617,30 +632,25 @@ struct SiteMonogram: View {
     }
 }
 
-/// Thin gradient progress line with a glow while a page loads.
-struct LoadingGlow: View {
-    let page: WebPage
-
-    var body: some View {
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Theme.glow)
-                .frame(width: proxy.size.width * page.estimatedProgress, height: 2.5)
-                .shadow(color: Theme.violet.opacity(0.8), radius: 6)
-                .opacity(page.isLoading ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: page.estimatedProgress)
-                .animation(.easeOut(duration: 0.4), value: page.isLoading)
-        }
-        .frame(height: 3)
-        .allowsHitTesting(false)
-    }
-}
-
 private struct ToastView: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
+    /// Bumped when this window becomes or stops being key, which SwiftUI doesn't observe on its own: a toast shown
+    /// while Boaz was coming forward (a link from another app) appears once its window is key.
+    @State private var keyChanges = 0
 
     var body: some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
+                if note.object as? NSWindow === browser.window { keyChanges += 1 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
+                if note.object as? NSWindow === browser.window { keyChanges += 1 }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        let _ = keyChanges
         if let toast = model.toast, browser.window?.isKeyWindow ?? true {
             HStack(spacing: 12) {
                 Text(toast.message).font(.callout.weight(.medium))
@@ -648,6 +658,11 @@ private struct ToastView: View {
                     Button("Undo") { if !AIUndo.perform(for: toast.id) { browser.reopenClosedTab() }; model.toast = nil }
                         .buttonStyle(.plain).font(.callout.weight(.bold)).foregroundStyle(.tint)
                         .help(model.keyBindings.hint("Reopen Closed Tab", .reopenClosedTab))
+                }
+                if let action = toast.action {
+                    Button(action.title) { model.toast = nil; action.perform() }
+                        .buttonStyle(.plain).font(.callout.weight(.bold)).foregroundStyle(.tint)
+                        .accessibilityIdentifier("toast.action")
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 10)
@@ -746,7 +761,9 @@ private struct MacSpaceEditor: View {
             if let id = request.spaceID {
                 if let space = model.space(id) {
                     SpaceEditor(mode: .edit(space, canDelete: model.sidebar.spaces.count > 1),
-                                deleteMessage: model.deletionMessage(for: space)) { title, icon, themeJSON in
+                                deleteMessage: model.deletionMessage(for: space),
+                                sites: model.routes(in: space).map { SiteRuleInput.label($0.host, $0.pathPrefix) },
+                                onSaveSites: { model.saveRoutes($0, in: space) }) { title, icon, themeJSON in
                         try? model.store?.updateSpace(space.id, title: title, icon: icon, themeJSON: themeJSON)
                     } onDelete: {
                         model.deleteSpace(space)

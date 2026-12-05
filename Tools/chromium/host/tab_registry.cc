@@ -31,7 +31,6 @@
 #include "base/auto_reset.h"
 #include "base/check.h"
 #include "base/feature_list.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
 #include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
@@ -40,11 +39,14 @@
 #include "base/functional/bind.h"
 #include "base/location.h"
 #include "base/memory/weak_ptr.h"
+#include "components/history/core/browser/history_service.h"
+#include "components/keyed_service/core/service_access_type.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/extensions/extension_tab_util.h"
+#include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/tab_list/tab_removed_reason.h"
 #include "chrome/browser/ui/browser.h"
@@ -79,6 +81,7 @@ struct TabRegistry::Impl {
     std::string url;
     std::string title;
     std::string failed_url;
+    std::string pending_host;
     uint64_t view_revision = 0;
   };
 
@@ -207,12 +210,31 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     latest_navigation = navigation->GetNavigationId();
     load_error = net::OK;
     failed_url.clear();
-    if (!navigation->IsSameDocument()) ResetFind();
+    if (!navigation->IsSameDocument()) {
+      ResetFind();
+      awaiting_paint = true;
+      pending_host = navigation->GetURL().host();
+    }
+    owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
+  }
+  void DidRedirectNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || navigation->IsSameDocument() ||
+        navigation->GetNavigationId() != latest_navigation) return;
+    pending_host = navigation->GetURL().host();
     owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
   }
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!navigation->IsInPrimaryMainFrame()) return;
-    if (navigation->HasCommitted() && !navigation->IsSameDocument()) ++generation;
+    if (navigation->HasCommitted() && !navigation->IsSameDocument()) {
+      ++generation;
+      ForgetSavedPageVisit(navigation->GetURL());
+    }
+    if (navigation->GetNavigationId() == latest_navigation && !navigation->IsSameDocument() &&
+        (!navigation->HasCommitted() || navigation->IsErrorPage() ||
+         navigation->IsServedFromBackForwardCache() || navigation->IsPrerenderedPageActivation())) {
+      // Nothing new to wait for: the old page stays, an error page shows, or a kept page came back whole.
+      StopAwaitingPaint();
+    }
     if (navigation->GetNavigationId() == latest_navigation) {
       const auto error = navigation->GetNetErrorCode();
       if (error != net::OK && error != net::ERR_ABORTED) {
@@ -222,15 +244,35 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     }
     owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
   }
+  // A saved page Boaz shows over its tab while the live page reloads (an MHTML file, scripts off) isn't a visit, but
+  // the tab's history helper has just recorded it; it goes once that's done.
+  void ForgetSavedPageVisit(const GURL& url) {
+    if (!javascript_disabled || !url.SchemeIsFile() ||
+        web_contents()->GetContentsMimeType() != "multipart/related") return;
+    auto* history = HistoryServiceFactory::GetForProfile(
+        Profile::FromBrowserContext(web_contents()->GetBrowserContext()), ServiceAccessType::IMPLICIT_ACCESS);
+    if (!history) return;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(
+        [](base::WeakPtr<history::HistoryService> history, GURL url) {
+          if (history) history->DeleteURLs({url});
+        }, history->AsWeakPtr(), url));
+  }
   void TitleWasSet(content::NavigationEntry*) override {
     owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
   }
   void DidStartLoading() override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
-  void DidStopLoading() override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
+  void DidStopLoading() override { StopAwaitingPaint(); owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
+  void DidFirstVisuallyNonEmptyPaint() override {
+    if (!awaiting_paint) return;
+    StopAwaitingPaint();
+    owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
+  }
+  void StopAwaitingPaint() { awaiting_paint = false; pending_host.clear(); }
   void OnAudioStateChanged(bool) override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
   void DidUpdateAudioMutingState(bool) override { owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED); }
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override {
     QueuePasswordFocus();
+    StopAwaitingPaint();
     find_active = false;
     find_result = {};
     owner->Queue(*this, BOAZ_HOST_PAGE_RENDERER_FAILED);
@@ -247,7 +289,7 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
     owner->Queue(*this, BOAZ_HOST_PAGE_CLOSE_CANCELLED);
   }
   void WebContentsDestroyed() override { DetachFind(); owner->Destroyed(*this); }
-  void ObserveReplacement(content::WebContents* contents) { QueuePasswordFocus(); DetachFind(); emulation.reset(); capture.reset(); scripts.reset(); latest_navigation = -1; load_error = net::OK; failed_url.clear(); Observe(contents); AttachFind(); }
+  void ObserveReplacement(content::WebContents* contents) { QueuePasswordFocus(); DetachFind(); emulation.reset(); capture.reset(); scripts.reset(); latest_navigation = -1; load_error = net::OK; failed_url.clear(); StopAwaitingPaint(); Observe(contents); AttachFind(); }
 
   raw_ref<Impl> owner;
   BoazHostPage id = NextHandle();
@@ -261,6 +303,8 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
   int64_t latest_navigation = -1;
   int load_error = net::OK;
   std::string failed_url;
+  bool awaiting_paint = false;
+  std::string pending_host;
   bool close_requested = false;
   bool cancel_notified = false;
   bool javascript_disabled = false;
@@ -273,6 +317,8 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
   std::unique_ptr<VisiblePageCapture> capture;
   std::unique_ptr<PageEmulation> emulation;
   std::unique_ptr<PagePDF> pdf;
+  std::unique_ptr<PageMHTML> mhtml;
+  std::unique_ptr<PageScroll> scroll;
   raw_ptr<find_in_page::FindTabHelper> find_helper = nullptr;
   find_in_page::FindNotificationDetails find_result;
   bool find_active = false;
@@ -375,6 +421,8 @@ TabRegistry::Impl::Snapshot TabRegistry::Impl::Capture(Page& page) {
   result.state.document_generation = page.generation;
   result.state.load_error = page.load_error;
   result.failed_url = page.failed_url;
+  result.state.awaiting_paint = page.awaiting_paint;
+  result.pending_host = page.pending_host;
   result.state.find_match_count = page.find_result.number_of_matches();
   result.state.find_active_match = page.find_result.active_match_ordinal();
   result.state.find_final = page.find_result.final_update();
@@ -421,6 +469,7 @@ void TabRegistry::Impl::Deliver(BoazHostPageEvent event, Snapshot snapshot) {
   snapshot.state.url = snapshot.url.c_str();
   snapshot.state.title = snapshot.title.c_str();
   snapshot.state.failed_url = snapshot.failed_url.c_str();
+  snapshot.state.pending_host = snapshot.pending_host.c_str();
   in_callback = true;
   if (callbacks.page_event) callbacks.page_event(callbacks.context, event, &snapshot.state);
   in_callback = false;
@@ -435,6 +484,7 @@ void TabRegistry::Impl::Replace(Page& page, content::WebContents* replacement) {
   snapshot.state.url = snapshot.url.c_str();
   snapshot.state.title = snapshot.title.c_str();
   snapshot.state.failed_url = snapshot.failed_url.c_str();
+  snapshot.state.pending_host = snapshot.pending_host.c_str();
   page.view_available = false;
   in_callback = true;
   if (callbacks.page_event)
@@ -454,11 +504,14 @@ void TabRegistry::Impl::Closing(Page& page) {
   if (page.capture) page.capture->Close();
   if (page.emulation) page.emulation->Close();
   if (page.pdf) page.pdf->Close();
+  if (page.mhtml) page.mhtml->Close();
+  if (page.scroll) page.scroll->Close();
   auto snapshot = Capture(page);
   page.final_snapshot = snapshot;
   snapshot.state.url = snapshot.url.c_str();
   snapshot.state.title = snapshot.title.c_str();
   snapshot.state.failed_url = snapshot.failed_url.c_str();
+  snapshot.state.pending_host = snapshot.pending_host.c_str();
   in_callback = true;
   if (callbacks.page_event)
     callbacks.page_event(callbacks.context, BOAZ_HOST_PAGE_CLOSING, &snapshot.state);
@@ -640,6 +693,25 @@ BoazHostResult TabRegistry::CapturePDF(BoazHostPage id, uint64_t request, PagePD
   BOAZ_FIND_PAGE();
   if (!page->pdf) page->pdf = std::make_unique<PagePDF>(page->web_contents());
   return page->pdf->Capture(request, std::move(completion));
+}
+BoazHostResult TabRegistry::SetPageFrozen(BoazHostPage id, bool frozen) {
+  BOAZ_FIND_PAGE();
+  // A visible page is never frozen; showing a frozen page thaws it.
+  if (page->web_contents()->GetVisibility() == content::Visibility::VISIBLE) return BOAZ_HOST_UNAVAILABLE;
+  page->web_contents()->SetPageFrozen(frozen);
+  return BOAZ_HOST_OK;
+}
+BoazHostResult TabRegistry::SaveMHTML(BoazHostPage id, uint64_t request, const base::FilePath& path,
+    PageMHTML::Completion completion) {
+  BOAZ_FIND_PAGE();
+  if (!page->mhtml) page->mhtml = std::make_unique<PageMHTML>(page->web_contents());
+  return page->mhtml->Save(request, path, std::move(completion));
+}
+BoazHostResult TabRegistry::ReadScrollPosition(BoazHostPage id, PageScroll::Completion completion) {
+  BOAZ_FIND_PAGE();
+  if (!page->scroll) page->scroll = std::make_unique<PageScroll>(page->web_contents());
+  page->scroll->Read(std::move(completion));
+  return BOAZ_HOST_OK;
 }
 BoazHostResult TabRegistry::CancelPDF(BoazHostPage id, uint64_t request) {
   BOAZ_FIND_PAGE();
@@ -1111,8 +1183,7 @@ BoazHostResult TabRegistry::SetSplit(BoazHostWindow id, BoazHostPage first,
   if (strip->GetTabGroupForTab(ai) != strip->GetTabGroupForTab(bi) ||
       strip->IsTabPinned(ai) != strip->IsTabPinned(bi) ||
       strip->IsTabCollapsed(ai) || strip->IsTabCollapsed(bi) ||
-      (strip->GetFocusedGroup() && strip->GetFocusedGroup() != strip->GetTabGroupForTab(ai)) ||
-      (vertical && !base::FeatureList::IsEnabled(tabs::kSplitViewHorizontal)))
+      (strip->GetFocusedGroup() && strip->GetFocusedGroup() != strip->GetTabGroupForTab(ai)))
     return BOAZ_HOST_UNAVAILABLE;
   auto split = strip->GetSplitForTab(ai);
   auto other = strip->GetSplitForTab(bi);

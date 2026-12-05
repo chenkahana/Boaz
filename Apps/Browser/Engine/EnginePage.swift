@@ -39,6 +39,9 @@ struct EnginePageState: Equatable, Sendable {
     var findActiveMatch = -1
     var findFinal = false
     var loadFailure: EngineLoadFailure?
+    /// A new page is on its way and hasn't painted; the old one still shows. `pendingHost` is the site it waits on.
+    var awaitingPaint = false
+    var pendingHost: String?
 }
 
 enum EnginePageError: Error, LocalizedError {
