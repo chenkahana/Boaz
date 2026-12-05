@@ -16,6 +16,18 @@ permissions:
   contents: read
 
 jobs:
+  quit-window:
+    name: AppKit quit window regression
+    runs-on: xcode-27
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Exercise the off-Space quit path with real AppKit flag validation
+        run: |
+          xcrun swiftc Apps/macOS/Engine/QuitWindow.swift Tests/QuitWindowTests/main.swift \
+            -o "$RUNNER_TEMP/BoazQuitWindowTests"
+          "$RUNNER_TEMP/BoazQuitWindowTests"
+
   build:
     name: Build BoazKit, iPhone and Mac apps
     # The iOS 27.1 SDK ships with Xcode 27, which GitHub offers on this runner image.

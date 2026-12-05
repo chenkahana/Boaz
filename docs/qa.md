@@ -84,6 +84,14 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
       ⌘L about 10 times and type straight away each time.
 - [ ] **Every menu in the menu bar**: Boaz, File, Edit, View, History, Tabs, Spaces, Window, Help. Every item does
       something, and every shortcut shown works.
+- [ ] **Quit with a window on another macOS Space (Chromium DMG):** On a disposable macOS login, create
+  Desktop 1 and Desktop 2 in Mission Control. Open a Boaz window on each desktop; leave the Desktop 2
+  window visible, then switch to Desktop 1. Choose **Boaz > Quit Boaz**. Verify the app exits normally,
+  no new Boaz/Chromium crash report appears, and both windows are restored on relaunch. Repeat with the
+  Desktop 2 window minimized. If a before-unload prompt is offered, cancel once and verify the app and
+  window remain usable, then quit again and confirm. Record the exact build, macOS version, and outcomes.
+  The AppKit regression job checks the collection flags with a stubbed Space-membership signal; it does
+  not replace this real two-desktop test.
 - [ ] **Context menus**: a Today row, a favorite tile, a space dot, the sidebar **+**.
 - [ ] **Page context menus**: right-click a page, a link, an image, an image inside a link, a selection, an empty
       editable field, a misspelled word, a password field, a video, an audio element, an iframe, and an item from an
