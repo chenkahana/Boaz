@@ -27,25 +27,26 @@ final class ColdStart: XCTestCase {
             return
         }
         let windowMS = elapsed()
-        capture("window")
         window.typeKey("l", modifierFlags: .command)
         app.typeText("http://127.0.0.1:18762/probe\n")
-        let deadline = ProcessInfo.processInfo.systemUptime + 14
-        while !FileManager.default.fileExists(atPath: useMark.path)
+        let paintPath = useMark.path + "-painted"
+        let deadline = ProcessInfo.processInfo.systemUptime + 17
+        while !FileManager.default.fileExists(atPath: paintPath)
             && ProcessInfo.processInfo.systemUptime < deadline {
             Thread.sleep(forTimeInterval: 0.1)
         }
         let usableMS = elapsed()
         let served = FileManager.default.fileExists(atPath: useMark.path)
-        // The page can paint after its HTTP request reaches the local server.
-        Thread.sleep(forTimeInterval: 1)
-        capture(served ? "usable" : "navigation-failed")
-        let report = "mode=\(mode) window_ms=\(windowMS) usable_ms=\(usableMS) loopback_navigation=\(served)\n"
+        let painted = FileManager.default.fileExists(atPath: paintPath)
+        // Allow the host compositor to present the page after Chromium's frame callbacks.
+        Thread.sleep(forTimeInterval: 3)
+        capture(painted ? "usable" : "navigation-failed")
+        let report = "mode=\(mode) window_ms=\(windowMS) usable_ms=\(usableMS) loopback_navigation=\(served) render_callback=\(painted)\n"
         print("BOAZ_COLD_START \(report)")
         let attachment = XCTAttachment(string: report)
         attachment.name = mode + "-timing"
         attachment.lifetime = .keepAlways
         add(attachment)
-        XCTAssertTrue(served, "Browser did not complete local navigation")
+        XCTAssertTrue(served && painted, "Browser did not report a rendered local page")
     }
 }
