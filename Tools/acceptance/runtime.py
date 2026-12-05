@@ -22,6 +22,8 @@ import time
 import urllib.request
 import uuid
 
+from preferences_flush import wait_for_extension_flush
+
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'chromium'))
 import automation_client  # noqa: E402
@@ -467,8 +469,10 @@ def unpacked(run):
     run.check(native(run, 'testLoadUnpacked', BOAZ_ACCEPTANCE_UNPACKED=','.join(folders)),
               'chrome://extensions → Developer mode → Load unpacked, for all 9 (XCUITest)'
               + ''.join(f'; {m}' for m in failures(run, 'testLoadUnpacked')))
-    time.sleep(5)
-    settings, default = extension_settings(SECOND), extension_settings()
+    flushed, settings, default = wait_for_extension_flush(
+        lambda: extension_settings(SECOND), extension_settings, [*COHORT, fixture_id])
+    if not flushed:
+        run.note('extension state did not settle on disk within 20 s; reporting the last readable snapshot')
     for id in [*COHORT, fixture_id]:
         name = COHORT.get(id, 'parity fixture')
         entry = settings.get(id, {})
