@@ -14,11 +14,12 @@ private struct ToolRailModifier<Rail: View>: ViewModifier {
     @State private var insets = EdgeInsets()
     @State private var barHeight: CGFloat = 0
     @Environment(\.siteEdges) private var edges
+    @Environment(\.posture) private var posture
 
     func body(content: Content) -> some View {
         // One structural position for `content` in both layouts: switching branches around it would rebuild the
         // content (and re-host its web view) whenever the measured insets change.
-        let hasColumn = insets.trailing >= 44
+        let hasColumn = !posture.arrangement.isSplit && insets.trailing >= 44
         bottomBar(content, shown: !hasColumn)
             .overlay {
                 if hasColumn {
