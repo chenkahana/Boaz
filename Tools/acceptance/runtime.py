@@ -480,6 +480,29 @@ def unpacked(run):
     for id in [*COHORT, fixture_id]:
         if (settings.get(id, {}).get('manifest', {}).get('background') or {}).get('service_worker'):
             run.check(id in workers, f'{COHORT.get(id, "parity fixture")}: its MV3 service worker is running')
+    # Probe (scratch): click 1Password's toolbar button, watch the automation target list meanwhile, and note
+    # every target (type, url) seen. A popup shows as its own target (chrome-extension://<id>/...).
+    probe_token = automation()
+    if probe_token:
+        import threading
+        seen_targets = set()
+        stop = threading.Event()
+
+        def watch():
+            while not stop.is_set():
+                try:
+                    for t in targets(*probe_token):
+                        seen_targets.add((t['type'], t['url'][:110]))
+                except Exception as error:
+                    seen_targets.add(('error', str(error)[:80]))
+                time.sleep(1)
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        native(run, 'testExtensionControls', BOAZ_ACCEPTANCE_EXTENSIONS='aeblfdkhhhdcdjpifhhbdiojplfjncoa',
+               BOAZ_ACCEPTANCE_POPUP_PROBE='1')
+        stop.set()
+        watcher.join(5)
+        run.note('PROBE targets during the 1Password click: ' + json.dumps(sorted(seen_targets)))
     run.check(native(run, 'testExtensionControls', BOAZ_ACCEPTANCE_EXTENSIONS=','.join([*COHORT, fixture_id]),
                      BOAZ_ACCEPTANCE_FIXTURE=fixture_id),
               'pin, popup and unpin for all 9; the fixture\'s shortcut and side panel (XCUITest)'

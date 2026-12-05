@@ -162,6 +162,7 @@ final class BoazAcceptanceUITests: XCTestCase {
             let before = app.popovers.count + app.windows.count
             let beforeDesc = "popovers=\(app.popovers.count) windows=" + app.windows.allElementsBoundByIndex.map { "[\($0.title)|\($0.frame)]" }.joined(separator: ",")
             action.click()
+            if ProcessInfo.processInfo.environment["BOAZ_ACCEPTANCE_POPUP_PROBE"] != nil { sleep(8); return }
             let opened = waitUntil(15) { self.app.popovers.count + self.app.windows.count > before }
             print("BoazAcceptance: DIAG \(id) opened=\(opened) popovers=\(app.popovers.count) windows=\(app.windows.count) before=\(before)")
             if !opened {
