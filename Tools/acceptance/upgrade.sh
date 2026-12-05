@@ -102,7 +102,9 @@ trap 'kill $SERVER 2>/dev/null' EXIT
 
 echo "## Before: the previous version" >> "$RESULTS"
 install "$FROM_DMG" || { fail "could not install $FROM_DMG"; exit 1; }
-open -a "$APP"
+# The old app holds its library back behind the welcome sheet until someone answers it (run 47352216664: no boaz.sqlite).
+# Its own UI tests start it with -onboardingCompleted YES, so do the same.
+open -a "$APP" --args -onboardingCompleted YES
 wait_for 60 test -f "$OLD_DB" && pass "first launch created the library" || { shot first-launch; fail "no library after first launch"; }
 sleep 5
 shot first-launch
@@ -125,7 +127,9 @@ note "the old version saved the link-launched sign-in in: ${stores:-nowhere}"
 [[ " $stores " == *" Library/Cookies/Cookies.binarycookies "* ]] && pass "that sign-in is in the default store's cookie file" \
     || fail "that sign-in is not in Library/Cookies/Cookies.binarycookies, so this run doesn't test #188"
 # Signs in from a running app, after its library has loaded, as a person would.
-open -a "$APP"
+# The old app holds its library back behind the welcome sheet until someone answers it (run 47352216664: no boaz.sqlite).
+# Its own UI tests start it with -onboardingCompleted YES, so do the same.
+open -a "$APP" --args -onboardingCompleted YES
 sleep 15
 visit sign-in /set && pass "previous version signed in to the fixture site"
 quit sign-in
