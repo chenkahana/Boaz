@@ -27,11 +27,12 @@ class AdProbeTests(unittest.TestCase):
         self.assertEqual(result, 'extension-redirect')
         self.assertTrue(qualifying_block('origin-delivered', result))
         self.assertFalse(qualifying_block('inconclusive', result))
+        self.assertTrue(qualifying_block('client-blocked', result))
 
     def test_explicit_client_block_qualifies_with_baseline(self):
         self.emit('loadingFailed', errorText='net::ERR_BLOCKED_BY_CLIENT')
         self.assertTrue(qualifying_block('origin-delivered', self.probe.outcome('error')))
-        self.assertFalse(qualifying_block('client-blocked', self.probe.outcome('error')))
+        self.assertFalse(qualifying_block('client-blocked', self.probe.outcome('error')))  # no extension proof
 
     def test_unrelated_events_and_network_failure_are_inconclusive(self):
         self.emit('loadingFailed', request_id='unrelated', errorText='net::ERR_BLOCKED_BY_CLIENT')

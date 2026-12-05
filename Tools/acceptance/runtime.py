@@ -534,7 +534,7 @@ def unpacked(run):
                 }))""")
             run.note(f'functions page: {seen}')
             filtered_ad = observe_ad_request(run, port_token, page)
-            if baseline_ad != 'origin-delivered' or filtered_ad == 'inconclusive':
+            if baseline_ad not in ('origin-delivered', 'client-blocked') or filtered_ad == 'inconclusive':
                 run.check(False, f'ad request inconclusive (before={baseline_ad}, after={filtered_ad})')
             else:
                 run.check(qualifying_block(baseline_ad, filtered_ad),

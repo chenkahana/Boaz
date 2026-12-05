@@ -42,7 +42,11 @@ class AdProbe:
 
 
 def qualifying_block(baseline, filtered):
-    return baseline == 'origin-delivered' and filtered in ('client-blocked', 'extension-redirect')
+    # Boaz's own content blocker can already stop the request before any extension is installed (run 47460842074:
+    # before=client-blocked). A redirect to a chrome-extension:// surrogate is the extension's own doing either way.
+    if filtered == 'extension-redirect':
+        return baseline in ('origin-delivered', 'client-blocked')
+    return baseline == 'origin-delivered' and filtered == 'client-blocked'
 
 
 def request_script(run_page_script):
