@@ -22,6 +22,8 @@ import time
 import urllib.request
 import uuid
 
+from ad_probe import AdProbe, qualifying_block, request_script
+
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'chromium'))
 import automation_client  # noqa: E402
@@ -444,6 +446,25 @@ def unpacked_id(folder):
     return ''.join(chr(97 + int(c, 16)) for c in hashlib.sha256(str(folder).encode()).hexdigest()[:32])
 
 
+def observe_ad_request(run, port_token, target):
+    if not port_token or not target:
+        return 'inconclusive'
+    probe = AdProbe()
+    try:
+        ws = target_socket(*port_token, target)
+        try:
+            ws.on_event = probe.observe
+            ws.call('Network.enable')
+            ws.call('Network.setCacheDisabled', cacheDisabled=True)
+            script_event = request_script(lambda script: automation_client.run(ws, script))
+            return probe.outcome(script_event)
+        finally:
+            ws.sock.close()
+    except (OSError, RuntimeError):
+        run.note('ad request observation unavailable')
+        return 'inconclusive'
+
+
 def unpacked(run):
     """Row 3, part B: the cohort's store CRXs, loaded unpacked with their store keys in a second profile, plus the
     parity fixture: controls, shortcut, side panel, workers, functions, isolation and a relaunch."""
@@ -463,6 +484,14 @@ def unpacked(run):
     if not run.check(native(run, 'testSwitchSpace', BOAZ_ACCEPTANCE_SPACE='Acceptance B'),
                      'switched to the second profile\'s space' + ''.join(f'; {m}' for m in failures(run, 'testSwitchSpace'))):
         return
+    baseline_url = f'{SITE}/functions?ad-probe=before-extensions'
+    baseline_ad = 'inconclusive'
+    baseline_port = automation()
+    if baseline_port and native(run, 'testOpenTabs', BOAZ_ACCEPTANCE_URLS=baseline_url):
+        baseline_page = wait(10, lambda: next(
+            (t for t in targets(*baseline_port) if t['type'] == 'page' and t['url'] == baseline_url), None))
+        baseline_ad = observe_ad_request(run, baseline_port, baseline_page)
+    run.note(f'ad request before extension install: {baseline_ad}')
     folders = [str((folder / id).resolve()) for id in COHORT] + [str(fixture)]
     run.check(native(run, 'testLoadUnpacked', BOAZ_ACCEPTANCE_UNPACKED=','.join(folders)),
               'chrome://extensions → Developer mode → Load unpacked, for all 9 (XCUITest)'
@@ -495,14 +524,18 @@ def unpacked(run):
                 .then(() => JSON.stringify({
                   react: typeof window.__REACT_DEVTOOLS_GLOBAL_HOOK__ === 'object',
                   vue: typeof window.__VUE_DEVTOOLS_GLOBAL_HOOK__ === 'object',
-                  ad: window.adLoaded,
                   darkReader: !!document.querySelector('style.darkreader, meta[name="darkreader"]'),
                   grammarly: ['data-gr-ext-installed', 'data-new-gr-c-s-check-loaded'].some(a =>
                     document.documentElement.hasAttribute(a) || document.body.hasAttribute(a))
                     || !!document.querySelector('grammarly-desktop-integration'),
                 }))""")
             run.note(f'functions page: {seen}')
-            run.check(seen['ad'] is False, 'uBlock Origin Lite: the known ad script was blocked')
+            filtered_ad = observe_ad_request(run, port_token, page)
+            if baseline_ad != 'origin-delivered' or filtered_ad == 'inconclusive':
+                run.check(False, f'ad request inconclusive (before={baseline_ad}, after={filtered_ad})')
+            else:
+                run.check(qualifying_block(baseline_ad, filtered_ad),
+                          f'extension cohort: ad request blocked (before={baseline_ad}, after={filtered_ad})')
             run.check(seen['darkReader'], 'Dark Reader: restyled the page')
             run.check(seen['react'], 'React Developer Tools: its hook is in the page')
             run.check(seen['vue'], 'Vue.js devtools: its hook is in the page')
