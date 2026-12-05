@@ -34,7 +34,7 @@ final class PasskeyProbeUITests: XCTestCase {
         attach("1 webauthn.io loaded")
         let register = app.webViews.buttons["Register"].firstMatch
         guard register.waitForExistence(timeout: 30) else {
-            note("No Register button found. Visible texts: \(app.webViews.staticTexts.allElementsBoundByIndex.prefix(30).map(\.label))")
+            note("No Register button found. Visible texts: \(app.webViews.staticTexts.allElementsBoundByIndex.prefix(30).map { $0.label })")
             attach("2 no register button")
             return
         }
@@ -49,10 +49,10 @@ final class PasskeyProbeUITests: XCTestCase {
         attach("3 three seconds after Register")
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let sheetTexts = (app.sheets.staticTexts.allElementsBoundByIndex + app.alerts.staticTexts.allElementsBoundByIndex
-            + system.alerts.staticTexts.allElementsBoundByIndex + system.sheets.staticTexts.allElementsBoundByIndex).map(\.label)
+            + system.alerts.staticTexts.allElementsBoundByIndex + system.sheets.staticTexts.allElementsBoundByIndex).map { $0.label }
         note("Sheets/alerts after Register: \(sheetTexts)")
         sleep(7)
         attach("4 ten seconds after Register")
-        note("Page texts: \(app.webViews.staticTexts.allElementsBoundByIndex.prefix(40).map(\.label))")
+        note("Page texts: \(app.webViews.staticTexts.allElementsBoundByIndex.prefix(40).map { $0.label })")
     }
 }
