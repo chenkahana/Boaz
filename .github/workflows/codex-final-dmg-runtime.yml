@@ -16,7 +16,7 @@ jobs:
   inspect:
     if: github.ref == 'refs/heads/codex/ci-final-dmg-runtime' && github.repository == 'chenkahana/Boaz'
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 13
     steps:
       - name: Fetch and verify the exact release artifact
         shell: bash
@@ -90,46 +90,135 @@ jobs:
               basename "$crash"
             done
           fi
-          cat > "$tmp/ui.swift" <<'SWIFT'
-          import AppKit
-          import ApplicationServices
-          let expected = CommandLine.arguments[1]
-          guard let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleURL?.path == expected }) else {
-              print("Boaz process not found by bundle path")
-              exit(0)
-          }
-          print("AppKit localizedName:", app.localizedName ?? "<none>")
-          print("Bundle identifier:", app.bundleIdentifier ?? "<none>")
-          guard AXIsProcessTrusted() else { print("AX not trusted; no permission changes made"); exit(0) }
-          let root = AXUIElementCreateApplication(app.processIdentifier)
-          func read(_ x: AXUIElement, _ key: String) -> CFTypeRef? {
-              var result: CFTypeRef?
-              return AXUIElementCopyAttributeValue(x, key as CFString, &result) == .success ? result : nil
-          }
-          var n = 0
-          func inspect(_ x: AXUIElement, _ depth: Int) {
-              guard depth < 10 && n < 220 else { return }
-              n += 1
-              let role = read(x, kAXRoleAttribute) as? String ?? ""
-              let title = read(x, kAXTitleAttribute) as? String ?? ""
-              let desc = read(x, kAXDescriptionAttribute) as? String ?? ""
-              let label = "\(title) \(desc)"
-              let value = read(x, kAXValueAttribute) as? String ?? ""
-              if ["AXWindow", "AXMenuBarItem"].contains(role) || label.lowercased().contains("extension") || ["AXTextField", "AXComboBox"].contains(role) {
-                  print(role, String(label.prefix(200)), String(value.prefix(160)), "enabled:", (read(x, kAXEnabledAttribute) as? Bool).map { String($0) } ?? "<not exposed>")
+          echo "$app" > "$RUNNER_TEMP/verified-boaz-copy.txt"
+          printf '%s\n' 'Plain-launch observations recorded before any runner preference change.'
+
+      - name: Drive the real Boaz tab and toolbar with a synthetic extension
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          out="$RUNNER_TEMP/dmg-evidence"
+          app=$(cat "$RUNNER_TEMP/verified-boaz-copy.txt")
+          case "$app" in "$RUNNER_TEMP"/boaz-runtime.*/Boaz.app) ;; *) exit 4;; esac
+          cd "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/cnn-ui/Tests" "$RUNNER_TEMP/cnn-ui/fixture"
+          cd "$RUNNER_TEMP/cnn-ui"
+          curl -fsSL --max-time 45 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          sudo automationmodetool enable-automationmode-without-authentication
+          # Second launch only. These are the repository's existing acceptance defaults for a fresh hosted user.
+          defaults write "$HOME/Library/Preferences/com.chenkahana.boaz" onboardingCompleted -bool YES
+          defaults write "$HOME/Library/Preferences/com.chenkahana.boaz" SUEnableAutomaticChecks -bool NO
+          cat > fixture/manifest.json <<'JSON'
+          {"manifest_version":3,"name":"CI Toolbar Fixture","version":"1.0","action":{"default_title":"CI Toolbar Fixture","default_popup":"popup.html"}}
+          JSON
+          printf '<p>CI Toolbar Fixture</p>\n' > fixture/popup.html
+          cat > project.yml <<'YAML'
+          name: DMGToolbarQA
+          options:
+            deploymentTarget:
+              macOS: "26.0"
+          targets:
+            DMGToolbarQATests:
+              type: bundle.ui-testing
+              platform: macOS
+              sources: [Tests]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.boaz.ci.dmgtest
+                  GENERATE_INFOPLIST_FILE: YES
+          schemes:
+            DMGToolbarQA:
+              build:
+                targets:
+                  DMGToolbarQATests: [test]
+              test:
+                targets: [DMGToolbarQATests]
+          YAML
+          cat > Tests/Toolbar.swift <<'SWIFT'
+          import Foundation
+          import XCTest
+
+          final class Toolbar: XCTestCase {
+              func testMainTabToolbar() throws {
+                  let env = ProcessInfo.processInfo.environment
+                  let app = XCUIApplication(url: URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_CI_APP"])))
+                  let out = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_CI_OUT"]))
+                  let fixture = try XCTUnwrap(env["BOAZ_CI_FIXTURE"])
+                  continueAfterFailure = false
+                  app.launchArguments = ["-onboardingCompleted", "YES", "-SUEnableAutomaticChecks", "NO", "--load-extension=" + fixture]
+                  app.launch()
+                  let window = app.windows.firstMatch
+                  XCTAssertTrue(window.waitForExistence(timeout: 20))
+                  let button = window.buttons["control.extensions"].firstMatch
+                  func nav(_ url: String) {
+                      window.typeKey("l", modifierFlags: .command)
+                      app.typeText(url + "\n")
+                  }
+                  func getAction() -> XCUIElement {
+                      window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "control.extensionAction.")).firstMatch
+                  }
+                  func pin() -> Bool {
+                      if getAction().exists { return true }
+                      guard button.waitForExistence(timeout: 5), button.isEnabled else { return false }
+                      button.click()
+                      let pane = app.descendants(matching: .any)["screen.extensions"].firstMatch
+                      let pin = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "control.extensionPin.")).firstMatch
+                      let available = pin.waitForExistence(timeout: 4)
+                      if available { pin.click() }
+                      if pane.exists { button.click() }
+                      return available
+                  }
+                  func record(_ phase: String) throws {
+                      let addresses = window.textFields.allElementsBoundByIndex.compactMap { $0.value as? String }
+                          .filter { $0.contains("cnn.com") || $0.contains("example.com") }
+                      let a = getAction()
+                      let note = "phase=\(phase)\nwindow=\(window.title)\naddresses=\(addresses)\nmenu=\(button.exists)\naction=\(a.exists)\nactionEnabled=\(a.exists && a.isEnabled)\n"
+                      try note.write(to: out.appendingPathComponent("tab-\(phase).txt"), atomically: true, encoding: .utf8)
+                      try XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent("tab-\(phase).png"))
+                  }
+                  nav("https://example.com/")
+                  sleep(5)
+                  if !pin() {
+                      nav("chrome://extensions")
+                      let more = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "Developer mode")).firstMatch
+                      let load = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Load unpacked")).firstMatch
+                      if more.waitForExistence(timeout: 12) {
+                          if !load.waitForExistence(timeout: 2) { more.click() }
+                          if load.waitForExistence(timeout: 6) {
+                              load.click()
+                              sleep(2)
+                              app.typeKey("g", modifierFlags: [.command, .shift])
+                              sleep(1)
+                              app.typeText(fixture + "\n")
+                              sleep(1)
+                              let select = app.buttons.matching(NSPredicate(format: "title IN %@ OR label IN %@", ["Select", "Open"], ["Select", "Open"])).firstMatch
+                              if select.waitForExistence(timeout: 8) { select.click() }
+                          }
+                      }
+                      nav("https://example.com/")
+                      sleep(5)
+                      _ = pin()
+                  }
+                  try record("control")
+                  nav("https://cnn.com/")
+                  sleep(20)
+                  try record("cnn")
+                  nav("https://edition.cnn.com/")
+                  sleep(15)
+                  try record("edition-direct")
               }
-              if role != "AXWebArea" { for c in (read(x, kAXChildrenAttribute) as? [AXUIElement] ?? []).prefix(40) { inspect(c, depth + 1) } }
           }
-          if let menu = read(root, kAXMenuBarAttribute) { inspect(menu as! AXUIElement, 0) }
-          if let windows = read(root, kAXWindowsAttribute) as? [AXUIElement] { for w in windows { inspect(w, 0) } }
           SWIFT
-          python3 - "$tmp/ui.swift" "$app" <<'PY' > "$out/ui.txt" 2>&1 || true
-          import subprocess, sys
-          try:
-              subprocess.run(["/usr/bin/swift", sys.argv[1], sys.argv[2]], timeout=60, check=True)
-          except (subprocess.SubprocessError, OSError) as e:
-              print(e)
-          PY
+          ./xcodegen/bin/xcodegen generate
+          TEST_RUNNER_BOAZ_CI_APP="$app" TEST_RUNNER_BOAZ_CI_OUT="$out" TEST_RUNNER_BOAZ_CI_FIXTURE="$PWD/fixture" \
+            xcodebuild -project DMGToolbarQA.xcodeproj -scheme DMGToolbarQA -destination 'platform=macOS' \
+              -derivedDataPath "$PWD/Derived" -resultBundlePath "$PWD/Test.xcresult" \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+              -test-timeouts-enabled YES -maximum-test-execution-time-allowance 140 \
+              -only-testing:DMGToolbarQATests/Toolbar/testMainTabToolbar test > "$out/tab-xctest.log" 2>&1
 
       - name: Upload runner-only evidence
         if: always()
