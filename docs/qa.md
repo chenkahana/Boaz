@@ -102,6 +102,12 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 - [ ] **Settings**: General (the About links are visible without scrolling), Privacy, Sync (Sync Now is disabled when
       sync can't run), Shortcuts (rebind one key, then reset it). ⌘W closes the window.
 - [ ] **Incognito window** and its command bar.
+- [ ] **Site Styles Dark preset (#203, hidden pending validation):** measure cold/reload/link/back at 60 fps on
+  a loopback fixture and the same Wikipedia pages used for the baseline. Count blank white frames before the
+  dark page paints; gate is at most 2 for each navigation. Compare ordinary unstyled hosts, text/form/media
+  contrast, and fixed headers. This palette preset intentionally does not invert authored colors or media.
+  If document-start delivery is still needed, isolate it to the final main-frame host, including redirects;
+  do not send the profile's CSS map to a renderer, and ensure delivery is ordered with the navigation commit.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari
