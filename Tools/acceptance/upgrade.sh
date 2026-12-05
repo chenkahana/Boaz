@@ -105,7 +105,14 @@ install "$FROM_DMG" || { fail "could not install $FROM_DMG"; exit 1; }
 # The old app holds its library back behind the welcome sheet until someone answers it (run 47352216664: no boaz.sqlite).
 # Its own UI tests start it with -onboardingCompleted YES, so do the same.
 open -a "$APP" --args -onboardingCompleted YES
-wait_for 60 test -f "$OLD_DB" && pass "first launch created the library" || { shot first-launch; fail "no library after first launch"; }
+wait_for 60 test -f "$OLD_DB" && pass "first launch created the library" || {
+    shot first-launch
+    # Where did the old app put its data? (Diagnostic for EDI-55.)
+    { echo "container exists: $([ -d "$CONTAINER" ] && echo yes || echo no)"
+      find "$HOME/Library" -maxdepth 7 \( -iname '*boaz*' -o -iname '*.sqlite' -o -iname '*.store' \) -not -path '*/Caches/*' 2>/dev/null | head -80
+    } > "$OUT/where-is-the-library.txt"
+    note "where the old app keeps data: $(tr '\n' ' ' < "$OUT/where-is-the-library.txt" | cut -c1-1500)"
+    fail "no library after first launch"; }
 sleep 5
 shot first-launch
 quit first-launch soft
