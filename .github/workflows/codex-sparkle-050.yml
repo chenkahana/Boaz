@@ -153,13 +153,13 @@ jobs:
                   XCTAssertTrue(update.waitForExistence(timeout: 15), "In-app update menu item")
                   XCTAssertTrue(update.isEnabled, "In-app Sparkle action enabled")
                   update.click()
-                  let install = app.buttons.matching(NSPredicate(format: "label == 'Install Update' OR label == 'Install'")).firstMatch
+                  let install = app.windows["SUUpdateAlert"].buttons["SPUUserUpdateChoiceInstall"].firstMatch
                   let found = install.waitForExistence(timeout: 75)
                   try shot("02-update-offer")
                   if !found { print(app.debugDescription) }
                   XCTAssertTrue(found, "Sparkle offered the loopback update")
                   install.click()
-                  let relaunch = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Relaunch' OR label CONTAINS[c] 'Restart'")).firstMatch
+                  let relaunch = app.windows.buttons.matching(NSPredicate(format: "title CONTAINS[c] 'Relaunch' OR title CONTAINS[c] 'Restart' OR label CONTAINS[c] 'Relaunch' OR label CONTAINS[c] 'Restart'")).firstMatch
                   let deadline = Date().addingTimeInterval(120)
                   let p = url.appendingPathComponent("Contents/Info.plist")
                   while Date() < deadline {
@@ -189,7 +189,7 @@ jobs:
           xcodebuild -scheme SparkleHosted -project SparkleHosted.xcodeproj -destination "platform=macOS" \
             -parallel-testing-enabled NO -derivedDataPath "$PWD/derived" -resultBundlePath "$out/Sparkle.xcresult" \
             CODE_SIGNING_ALLOWED=NO test
-          grep -E 'GET /local.xml HTTP.* 200' "$out/requests.log"
+          awk 'seen && /GET \/local.xml HTTP.* 200/ {found=1; print} /Before any Boaz request/ {seen=1} END {exit !found}' "$out/requests.log"
           grep -E 'GET /Boaz.dmg HTTP.* 20[06]' "$out/requests.log"
           test "$(key "$app" BoazCommit)" = 0b7084e
           test "$(key "$app" CFBundleVersion)" = 202612051652
