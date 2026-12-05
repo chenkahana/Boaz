@@ -1,0 +1,191 @@
+name: Hosted Sparkle 0.4.48 to Boaz 0.5.0
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/ci-sparkle-050]
+    paths: [.github/workflows/codex-sparkle-050.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sparkle:
+    if: github.ref == 'refs/heads/codex/ci-sparkle-050' && github.repository == 'chenkahana/Boaz'
+    runs-on: xcode-27
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Verify and exercise the isolated update
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -un)" = "$(stat -f '%Su' /dev/console)"
+          profile="$HOME/Library/Application Support/Boaz"
+          test ! -e "$profile"
+          test ! -e "$HOME/Library/Containers/com.chenkahana.boaz"
+          mkdir -p "$RUNNER_TEMP/sparkle-case"/{old,feed,evidence,Tests,mount-old,mount-new,install}
+          cd "$RUNNER_TEMP/sparkle-case"
+          out="$PWD/evidence"
+          exec > >(tee -a "$out/run.log") 2>&1
+          app="$PWD/install/Boaz.app"
+          key() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist"; }
+          port=17652
+          server=
+          cleanup() {
+            if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+            hdiutil detach -quiet "$PWD/mount-old" 2>/dev/null || true
+            hdiutil detach -quiet "$PWD/mount-new" 2>/dev/null || true
+            defaults delete com.chenkahana.boaz SUFeedURL 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          gh api repos/chenkahana/Boaz/actions/runs/47543638259 --jq '[.head_branch,.head_sha,.conclusion] | @tsv' | tee "$out/provenance.txt"
+          grep -Eq '^release/0\.5\.0[[:space:]]+0b7084e1aa14373fab927023ef91456a586ecbab[[:space:]]+success$' "$out/provenance.txt"
+          gh release download v0.4.48 -R chenkahana/Boaz -p Boaz.dmg -p Boaz.dmg.sha256 -p appcast.xml -D old
+          gh run download 47543638259 -R chenkahana/Boaz -n Boaz-0.5.0 -D feed
+          (cd old && shasum -a 256 -c Boaz.dmg.sha256)
+          (cd feed && shasum -a 256 -c Boaz.dmg.sha256 && echo '0fd7a93cb801fbb2eb3b2e02f70709b417a9604dd6f5f946a3c498cdc9ce0c68  Boaz.dmg' | shasum -a 256 -c)
+          hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$PWD/mount-old" old/Boaz.dmg
+          hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$PWD/mount-new" feed/Boaz.dmg
+          ditto mount-old/Boaz.app "$app"
+          new="$PWD/mount-new/Boaz.app"
+          codesign --verify --deep --strict "$app"
+          codesign --verify --deep --strict "$new"
+          test "$(key "$app" CFBundleShortVersionString)" = 0.4.48
+          test "$(key "$app" CFBundleIdentifier)" = com.chenkahana.boaz
+          test "$(key "$new" CFBundleIdentifier)" = com.chenkahana.boaz
+          test "$(key "$new" BoazCommit)" = 0b7084e
+          test "$(key "$new" CFBundleVersion)" = 202612051652
+          test "$(key "$app" SUPublicEDKey)" = "$(key "$new" SUPublicEDKey)"
+          test "$(key "$app" SUVerifyUpdateBeforeExtraction)" = true
+          test "$(key "$app" SURequireSignedFeed 2>/dev/null || echo false)" = false
+          echo "Old=$(key "$app" CFBundleVersion); Target=$(key "$new" CFBundleVersion); pre-extraction check enabled; same EdDSA public key" | tee -a "$out/provenance.txt"
+          hdiutil detach -quiet "$PWD/mount-old"
+          hdiutil detach -quiet "$PWD/mount-new"
+          python3 - "$port" <<'PY'
+          import base64, pathlib, sys, xml.etree.ElementTree as ET
+          ns = 'http://www.andymatuschak.org/xml-namespaces/sparkle'
+          ET.register_namespace('sparkle', ns)
+          def n(s): return '{'+ns+'}'+s
+          source = pathlib.Path('feed/appcast.xml')
+          # An original feed with a Sparkle appcast XML signature must not be rewritten.
+          assert b'<!--' not in source.read_bytes(), 'Do not rewrite a signed XML feed'
+          tree = ET.parse(source)
+          assert len(tree.findall('channel/item')) == 1
+          item = tree.find('channel/item')
+          assert item.findtext(n('version')) == '202612051652'
+          assert item.findtext(n('shortVersionString')) == '0.5.0'
+          enclosure = item.find('enclosure')
+          assert len(base64.b64decode(enclosure.attrib[n('edSignature')],validate=True)) == 64
+          assert int(enclosure.attrib['length']) == pathlib.Path('feed/Boaz.dmg').stat().st_size
+          for element in item.findall(n('releaseNotesLink')):
+              item.remove(element)
+          enclosure.set('url', f'http://localhost:{sys.argv[1]}/Boaz.dmg')
+          tree.write('feed/local.xml', encoding='utf-8', xml_declaration=True)
+          PY
+          python3 -m http.server "$port" --bind 127.0.0.1 --directory feed > "$out/requests.log" 2>&1 &
+          server=$!
+          curl --noproxy '*' -4 --fail --silent --retry 5 --retry-delay 1 "http://localhost:$port/local.xml" -o /dev/null
+          echo '--- Before any Boaz request ---' >> "$out/requests.log"
+          defaults write com.chenkahana.boaz SUFeedURL -string "http://localhost:$port/local.xml"
+          defaults write com.chenkahana.boaz onboardingCompleted -bool YES
+          defaults write com.chenkahana.boaz SUEnableAutomaticChecks -bool NO
+          curl -fsSL --max-time 45 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          sudo automationmodetool enable-automationmode-without-authentication
+          cat > project.yml <<'YAML'
+          name: SparkleHosted
+          options:
+            deploymentTarget:
+              macOS: "26.0"
+          targets:
+            SparkleHostedTests:
+              type: bundle.ui-testing
+              platform: macOS
+              sources: [Tests]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.boaz.ci.sparklehosted
+                  GENERATE_INFOPLIST_FILE: YES
+          schemes:
+            SparkleHosted:
+              build:
+                targets:
+                  SparkleHostedTests: [test]
+              test:
+                targets: [SparkleHostedTests]
+          YAML
+          cat > Tests/Sparkle.swift <<'SWIFT'
+          import AppKit
+          import XCTest
+          final class SparkleFlow: XCTestCase {
+              func testSignedInAppReplacementAndRelaunch() throws {
+                  continueAfterFailure = false
+                  let env = ProcessInfo.processInfo.environment
+                  let url = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_APP"]))
+                  let out = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_EVIDENCE"]))
+                  let app = XCUIApplication(url: url)
+                  app.launchArguments = ["-onboardingCompleted", "YES", "-SUEnableAutomaticChecks", "NO"]
+                  app.launch()
+                  XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 35), "Old Boaz has a window")
+                  func shot(_ name: String) throws {
+                      try XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent(name + ".png"))
+                  }
+                  try shot("01-old")
+                  let menu = app.menuBars.menuBarItems["Boaz"].firstMatch
+                  XCTAssertTrue(menu.waitForExistence(timeout: 10), "Boaz app menu")
+                  menu.click()
+                  let update = app.menuBars.menuItems.matching(NSPredicate(format: "title BEGINSWITH 'Check for Updates'")).firstMatch
+                  XCTAssertTrue(update.waitForExistence(timeout: 15), "In-app update menu item")
+                  XCTAssertTrue(update.isEnabled, "In-app Sparkle action enabled")
+                  update.click()
+                  let install = app.buttons.matching(NSPredicate(format: "label == 'Install Update' OR label == 'Install'")).firstMatch
+                  let found = install.waitForExistence(timeout: 75)
+                  try shot("02-update-offer")
+                  if !found { print(app.debugDescription) }
+                  XCTAssertTrue(found, "Sparkle offered the loopback update")
+                  install.click()
+                  let relaunch = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Relaunch' OR label CONTAINS[c] 'Restart'")).firstMatch
+                  let deadline = Date().addingTimeInterval(120)
+                  let p = url.appendingPathComponent("Contents/Info.plist")
+                  while Date() < deadline {
+                      if app.state == .runningForeground && relaunch.exists && relaunch.isHittable {
+                          try shot("03-install-ready")
+                          relaunch.click()
+                      }
+                      if let dict = NSDictionary(contentsOf: p), dict["CFBundleVersion"] as? String == "202612051652",
+                          NSRunningApplication.runningApplications(withBundleIdentifier: "com.chenkahana.boaz").contains(where: {
+                              $0.executableURL?.lastPathComponent == "Boaz Browser"
+                          }) {
+                          sleep(2)
+                          try shot("04-relaunched")
+                          print("SPARKLE_REPLACED_AND_RELAUNCHED build=202612051652")
+                          return
+                      }
+                      sleep(1)
+                  }
+                  try shot("04-failure")
+                  print(app.debugDescription)
+                  XCTFail("No updated Boaz Browser relaunch observed")
+              }
+          }
+          SWIFT
+          ./xcodegen/bin/xcodegen generate --quiet
+          export TEST_RUNNER_BOAZ_TEST_APP="$app" TEST_RUNNER_BOAZ_TEST_EVIDENCE="$out"
+          xcodebuild -scheme SparkleHosted -project SparkleHosted.xcodeproj -destination "platform=macOS" \
+            -parallel-testing-enabled NO -derivedDataPath "$PWD/derived" -resultBundlePath "$out/Sparkle.xcresult" \
+            CODE_SIGNING_ALLOWED=NO test
+          grep -E 'GET /local.xml HTTP.* 200' "$out/requests.log"
+          grep -E 'GET /Boaz.dmg HTTP.* 20[06]' "$out/requests.log"
+          test "$(key "$app" BoazCommit)" = 0b7084e
+          test "$(key "$app" CFBundleVersion)" = 202612051652
+          codesign --verify --deep --strict "$app"
+          echo 'Verified in-app Sparkle update, replacement and relaunch; unchanged signed DMG on loopback only.' | tee "$out/result.txt"
+      - name: Preserve synthetic screenshots and log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-sparkle-050-evidence
+          path: ${{ runner.temp }}/sparkle-case/evidence
+          retention-days: 7
