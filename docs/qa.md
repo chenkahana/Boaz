@@ -102,6 +102,11 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 - [ ] **Settings**: General (the About links are visible without scrolling), Privacy, Sync (Sync Now is disabled when
       sync can't run), Shortcuts (rebind one key, then reset it). ⌘W closes the window.
 - [ ] **Incognito window** and its command bar.
+- [ ] **Password CSV import pill (EDI-29, draft only):** use a throwaway profile and a synthetic CSV, never an
+  actual password export for screenshots. Check picker on Mac and iPhone, and file drop on Mac: enter/leave,
+  read, measured row progress, done, unsupported file, and cancellation before and after the first write.
+  Previously saved rows must be reported, never rolled back silently. Repeat with VoiceOver and Reduce Motion;
+  the form must remain locked until the existing authentication succeeds.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari
