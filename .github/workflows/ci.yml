@@ -59,6 +59,11 @@ jobs:
       - name: Test BoazKit
         run: make kit-test
 
+      - name: Check app and helper branding metadata
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s Tools/chromium -p test_application_brand.py
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s Tools/chromium -p test_stage_launch_environment.py
+
       - name: Test the development-only tab control gates
         run: make automation-control-test
 

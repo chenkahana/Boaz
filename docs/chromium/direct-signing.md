@@ -7,7 +7,40 @@ Use Chromium 157's generated packaging driver, not the CEF spike signer. The hel
 
 `build-application.py --build` emits an immutable receipt with the native UI, CLI, Boaz icon and resolved distribution metadata. `stage-application.py --native-launch` produces a development candidate by default. Development candidates disable automatic production updates and retain separate Chromium storage.
 
-Production assembly additionally requires explicit `--production-version VERSION --production-build BUILD`, with output ending in `Boaz.app`. It preserves the internal Chromium executable/framework layout, sets Boaz branding and Sparkle configuration, and uses `Boaz/Chromium` below Application Support. It does not alter the existing WebKit store. Resolve the published version before selecting these arguments; none is hardcoded.
+Production assembly additionally requires explicit `--production-version VERSION --production-build BUILD`, with output ending in `Boaz.app`. It preserves the internal Chromium framework/helper layout, sets Boaz branding and Sparkle configuration, and uses `Boaz/Chromium` below Application Support. It does not alter the existing WebKit store. Resolve the published version before selecting these arguments; none is hardcoded.
+
+Native development and production staging name the macOS app **Boaz** and the main executable **Boaz Browser**.
+Use `CFBundleExecutable` to resolve the main executable in fixture tools; the existing CLI path
+`Contents/MacOS/boaz` is unchanged. Naming the browser executable exactly `Boaz` instead would
+collide with that path on case-insensitive volumes, and existing CLI symlinks could start the browser.
+Verify the main process label on signed builds. The nine nested helper bundles use **Boaz Helper** plus
+their role in `CFBundleName`, also in `CFBundleDisplayName` except that the two Alerts helpers still display
+**Boaz** for notifications. The native stager, both signers and candidate packager validate the expected
+inventory and main executable paths. This does not rename a helper's macOS process or prove crash wording.
+
+| Helper variants | Why the internal basename/path remains Chromium |
+| --- | --- |
+| Base helper | `chrome/app/chrome_main_mac.mm` supplies the pinned helper executable path to `CHILD_PROCESS_EXE`. |
+| Renderer, GPU, Aperitif, Aperitif Renderer, Aperitif GPU | `content/browser/child_process_host_impl.cc` derives the child bundle directory and Mach-O filename from the base helper basename, appending the generated/runtime role suffix. |
+| CDM, Alerts, Aperitif Alerts | `chrome/browser/chrome_content_browser_client.cc` constructs both path elements directly using `kHelperProcessExecutableName` and the role suffix. |
+
+For an executable rename, the native base build must introduce one Boaz-specific helper basename shared
+by the `chrome/BUILD.gn` helper templates and runtime constants (`chrome/common/chrome_constants.cc`),
+then adapt the generated macOS signing driver's helper finder (`parts.py`, plus Alerts references in
+`modification.py`) without changing `config.product` for framework/packaging paths. Keep the existing
+bundle IDs, role entitlements and sandbox identities; the Renderer/GPU/CDM helper options are distinct.
+A bundle-only rename breaks child lookup; a symlink alias would still use the old launch name and is not
+a migration. Confirm relative Mach-O links, the Aperitif manifest and preload behavior, dylib search,
+crash symbols, and the final nested signature inventory; then exercise both helper modes and each
+process role in a signed disposable installation. No source rebuild or signed-helper run is part of
+this staging change.
+
+The production Safe Storage account/service pair (`Boaz Chromium` / `Boaz Chromium Safe Storage`)
+is an existing encryption-key lookup, not just a label. Do not change its strings in place.
+Chromium treats a missing item as a new install and creates a new random password; an unplanned
+rename may make existing encrypted cookies and credentials unreadable. A separate, opt-in,
+signed upgrade test with disposable data must validate any future migration, including preserving
+the old item for rollback and never generating a replacement for an inaccessible existing key.
 
 Use `sign-production-application.py --input ASSEMBLY_DIRECTORY --output NEW_DIRECTORY --identity DEVELOPER_ID_IDENTITY --notary-profile STORED_PROFILE_NAME` only for a production assembly. The script copies its input and packaging tools, applies the recorded secure-timestamp correction only to that copy, preserves Sparkle service entitlements, signs nested components, submits with the named notarytool credential profile, requires Apple acceptance, and validates stapling/Gatekeeper. No password or API secret belongs in its arguments. This workflow has not yet been executed: the current local identity check found no Developer ID identity, and no notarytool credential-profile name has been supplied.
 

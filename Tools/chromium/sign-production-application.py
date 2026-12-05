@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 
+from application_brand import validate_brand, validate_helper_brand
+
 ROOT = Path('/Volumes/BoazBuild/cef/direct')
 HERE = Path(__file__).resolve().parent
 
@@ -61,6 +63,8 @@ def sign(args):
                 'BoazDistributionChannel': 'production', 'CrProductDirName': 'Boaz/Chromium'}
     if any(metadata.get(key) != value for key, value in expected.items()):
         raise RuntimeError('Production metadata is required')
+    validate_brand(app)
+    validate_helper_brand(app)
     version = metadata.get('CFBundleShortVersionString', '')
     build = str(metadata.get('CFBundleVersion', ''))
     if not isinstance(version, str) or not all(re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', item) for item in (version, build)):
@@ -198,6 +202,8 @@ def sign(args):
                  '--identity', args.identity, '--input', str(work), '--output', str(signed_output),
                  '--channel', 'stable', '--disable-packaging', '--notarize', 'none'], log)
         signed_app = signed_output / 'stable/Boaz.app'
+        validate_brand(signed_app)
+        validate_helper_brand(signed_app)
         execute(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(signed_app)], log)
         _, details = execute(['/usr/bin/codesign', '-dv', '--verbose=4', str(signed_app)], log)
         details = details.decode(errors='replace')
