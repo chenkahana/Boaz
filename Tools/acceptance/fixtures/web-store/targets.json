@@ -1,0 +1,19 @@
+{
+  "extensionID": "ddkjiahejlhfcafbddmgiahcphecmpfh",
+  "allowed": [
+    "https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh/?hl=en&authuser=0#details"
+  ],
+  "rejected": [
+    "https://chromewebstore.google.com/",
+    "https://chromewebstore.google.com/search/ublock-origin-lite",
+    "https://chromewebstore.google.com/detail/1password-%E2%80%93-password-ma/aeblfdkhhhdcdjpifhhbdiojplfjncoa",
+    "https://chromewebstore.google.com/detail/other-item/aeblfdkhhhdcdjpifhhbdiojplfjncoa?next=ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh-extra",
+    "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh/reviews",
+    "http://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "https://chromewebstore.google.com:444/detail/ddkjiahejlhfcafbddmgiahcphecmpfh",
+    "https://chromewebstore.google.com.example.invalid/detail/ddkjiahejlhfcafbddmgiahcphecmpfh"
+  ]
+}

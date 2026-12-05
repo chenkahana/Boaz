@@ -24,6 +24,7 @@ import uuid
 
 from preferences_flush import wait_for_extension_flush
 from ad_probe import AdProbe, qualifying_block, request_script
+from store_target import store_target_matches
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / 'chromium'))
@@ -334,7 +335,8 @@ def store_click(run, port, token, id):
         end = time.time() + 30
         while time.time() < end:
             try:
-                page = next((t for t in targets(port, token) if t['type'] == 'page' and t['url'].startswith(url)), None)
+                page = next((t for t in targets(port, token) if t['type'] == 'page'
+                             and store_target_matches(t.get('url'), id)), None)
                 found = page and automation_client.run(target_socket(port, token, page), STORE_BUTTON)
                 if found:
                     about = found['about']

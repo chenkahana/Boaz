@@ -22,10 +22,17 @@ enum ChromiumWebStorePresentation {
       const dismiss = /^(?:No thanks|Not now|Dismiss|Close)(?:[.!])?$/i;
       const normalize = s => (s || '').replace(/\s+/g, ' ').trim();
       const label = e => normalize(e.getAttribute('aria-label') || e.textContent);
-      const controls = (root = document) => [...root.querySelectorAll('button, [role="button"], a[href]')];
+      const actionSelector = 'button, [role="button"], a[href]';
+      const headingSelector = 'h1, h2, h3, [role="heading"]';
+      const controls = (root = document) => [...root.querySelectorAll(actionSelector)];
+      const textOutside = (element, selector) => {
+        const copy = element.cloneNode(true);
+        for (const child of copy.querySelectorAll(selector)) child.remove();
+        return normalize(copy.textContent);
+      };
       const visible = e => !e.closest('[hidden], [aria-hidden="true"]') && e.getClientRects().length > 0
         && (e.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) ?? true);
-      const clickReady = e => !e.disabled && e.getAttribute('aria-disabled') !== 'true' && visible(e);
+      const clickReady = e => !e.matches(':disabled') && !e.closest('[aria-disabled="true"], [inert]') && visible(e);
       const oldDisplay = new Map();
       const dismissed = new WeakSet();
 
@@ -46,6 +53,8 @@ enum ChromiumWebStorePresentation {
               if (candidate.closest('dialog, [role="dialog"], [role="alertdialog"]')) break;
               const actions = controls(candidate);
               if (actions.some(e => !promoCTA.test(label(e)) && !dismiss.test(label(e)))) break;
+              // A notice can contain real policy text alongside the promo. Never hide the wrapper in that case.
+              if (i > 0 && !phrase.test(textOutside(candidate, actionSelector))) break;
               if (candidate.matches('[role="alert"], [role="status"], [aria-live]') ||
                   actions.some(e => promoCTA.test(label(e)))) {
                 nextHidden.add(candidate);
@@ -70,12 +79,13 @@ enum ChromiumWebStorePresentation {
 
         // Dismiss a recognized non-install promo through its own close action so the Store releases focus.
         // Unknown dialogs, approval/safety prompts, and install controls are untouched.
-        if (eligible) for (const dialog of document.querySelectorAll('dialog, [role="dialog"], [role="alertdialog"]')) {
-          const title = dialog.querySelector('h1, h2, h3, [role="heading"]');
+        if (eligible) for (const dialog of document.querySelectorAll('dialog, [role="dialog"]')) {
+          const title = dialog.querySelector(headingSelector);
           const actions = controls(dialog);
-          if (dismissed.has(dialog) || !visible(dialog) ||
+          const body = textOutside(dialog, headingSelector + ', ' + actionSelector);
+          if (dismissed.has(dialog) || !visible(dialog) || dialog.closest('[role="alertdialog"]') ||
               !promoTitle.test(normalize(title?.textContent || dialog.getAttribute('aria-label'))) ||
-              normalize(dialog.textContent).length > 500 ||
+              (body !== '' && !phrase.test(body)) ||
               !actions.some(e => promoCTA.test(label(e))) ||
               actions.some(e => !promoCTA.test(label(e)) && !dismiss.test(label(e)))) continue;
           const close = actions.find(e => e.tagName !== 'A' && dismiss.test(label(e)) && clickReady(e));
@@ -92,7 +102,7 @@ enum ChromiumWebStorePresentation {
         requestAnimationFrame(() => { scheduled = false; sync(); });
       });
       observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true,
-        attributeFilter: ['disabled', 'aria-disabled', 'aria-hidden', 'hidden', 'open'] });
+        attributeFilter: ['disabled', 'aria-disabled', 'aria-hidden', 'hidden', 'inert', 'open'] });
       sync();
       return true;
     }
