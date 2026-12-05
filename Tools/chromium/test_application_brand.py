@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from application_brand import (DISPLAY_NAME, HELPER_VARIANTS, MAIN_EXECUTABLE,
-                               stage_brand, validate_brand, validate_helper_brand)
+                               POLICY_MANIFEST, stage_brand, validate_brand, validate_helper_brand)
 from test_stage_launch_environment import stage
 
 
@@ -27,6 +27,22 @@ class ApplicationBrandTests(unittest.TestCase):
 
     def write_plist(self):
         (self.app / 'Contents/Info.plist').write_bytes(plistlib.dumps(self.metadata))
+
+    def test_stage_removes_policy_manifest_bundle(self):
+        manifest = self.app / POLICY_MANIFEST
+        (manifest / 'Contents/Resources/en.lproj').mkdir(parents=True)
+        (manifest / 'Contents/Resources/org.chromium.Chromium.manifest').write_text('x')
+        stage_brand(self.app, self.metadata)
+        self.write_plist()
+        self.assertFalse(manifest.exists() or manifest.is_symlink())
+        validate_brand(self.app)
+
+    def test_validate_rejects_policy_manifest(self):
+        stage_brand(self.app, self.metadata)
+        self.write_plist()
+        (self.app / POLICY_MANIFEST).mkdir(parents=True)
+        with self.assertRaises(RuntimeError):
+            validate_brand(self.app)
 
     def test_stage_preserves_cli_and_identity(self):
         stage_brand(self.app, self.metadata)
