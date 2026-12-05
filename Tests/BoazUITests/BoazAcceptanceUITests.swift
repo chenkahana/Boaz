@@ -185,6 +185,19 @@ final class BoazAcceptanceUITests: XCTestCase {
         }
     }
 
+    /// EDI-56: with the DRM probe page (`/drm`, on a non-streaming host) in the front tab, a pinned extension's toolbar
+    /// button stays enabled. A probe used to move the tab to WebKit, which has no extensions.
+    func testDRMProbeKeepsExtensionsOn() throws {
+        let id = try required("BOAZ_ACCEPTANCE_EXTENSIONS").split(separator: ",").map(String.init)[0]
+        sleep(8)
+        guard setPinned(id, true) else { return }
+        let action = app.buttons["control.extensionAction.\(id)"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 10), "Pinning \(id) didn't add its toolbar button")
+        XCTAssertTrue(action.isEnabled, "The extension button is disabled on a page that only probes for DRM")
+        record("extension button enabled after a DRM probe")
+        _ = setPinned(id, false)
+    }
+
     private func setPinned(_ id: String, _ pinned: Bool) -> Bool {
         let action = app.buttons["control.extensionAction.\(id)"].firstMatch
         let menu = app.descendants(matching: .any)["screen.extensions"].firstMatch

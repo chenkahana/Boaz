@@ -211,6 +211,9 @@ final class BrowserState {
               !pendingChromiumUnloads.contains(entry.key), pendingEngineSwitches[entry.key] == nil,
               let item = tab(entry.key), let url = page.state.url,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let host = url.host() else { return }
+        // A DRM key-system request is also a capability probe (news sites do it on load). Only a known streaming
+        // service moves to WebKit by itself; anything else stays in Chromium with its extensions.
+        guard SiteEngineRule.isKnownProtectedService(url) else { return }
         do {
             if !isIncognito {
                 guard let store = model.store else { throw EnginePageError.unavailable }
@@ -247,8 +250,10 @@ final class BrowserState {
                 try store.seedProtectedMediaRules(profileID: tab.profileID)
                 cachedEngineRules[tab.profileID] = try store.siteEngineRules(profileID: tab.profileID)
             }
-            let rule = tab.url.flatMap { SiteEngineRule.matchingRule(for: $0, profileID: tab.profileID,
-                rules: cachedEngineRules[tab.profileID] ?? []) }
+            let rule = tab.url.flatMap { url in
+                SiteEngineRule.matchingRule(for: url, profileID: tab.profileID,
+                    rules: SiteEngineRule.effectiveRules(cachedEngineRules[tab.profileID] ?? [], for: url))
+            }
             // Boaz is Chromium. Only protected video Chromium can't play opens in WebKit, without asking.
             let choice: BrowserEngineKind = rule?.engine == .webkit && rule?.reason == .protectedMedia ? .webKit : .chromium
             engineChoices[tab.id] = choice
