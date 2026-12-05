@@ -19,3 +19,10 @@ Use a clean profile so results show only public pages. A shot of the result list
 Ask runs on Apple's on-device model today. Chen decided on 2026-12-03 that Apple's cloud model (Private Cloud Compute) may be used in addition to the local one. This is not built yet. When it ships, the README privacy wording ("Nothing goes to a server") and the privacy page must change in the same PR, and must-haves.md stays Chen's to change.
 
 Accuracy work this feeds: wrong facts and wrong source chips (#221), and "Apple Intelligence couldn't finish".
+
+For #221, verify a current-page question with a competing tab open that contains a different year or duration.
+Ask a Wikipedia founding-year question and a recipe total-time question, then navigate the original tab before
+opening the chip: it should still open the page actually read, in its original profile. Switch tabs mid-question
+and retry without snippets: neither case should borrow a prior page or attach a guessed search result. Keep
+structured recipe metadata (for example `totalTime` absent from readable text), Markdown formatting, and model
+failures as separate checks; the citation guard does not make an arbitrary on-page claim true.
