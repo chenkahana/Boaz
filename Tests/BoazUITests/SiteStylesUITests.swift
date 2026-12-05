@@ -73,9 +73,9 @@ final class SiteStylesUITests: BoazUITestCase {
 }
 
 /// One HTML page on 127.0.0.1 at a free port, for every path, until stopped.
-private final class LoopbackPage: @unchecked Sendable {
+final class LoopbackPage: @unchecked Sendable {
     private let listener: NWListener
-    private let queue = DispatchQueue(label: "SiteStylesUITests.server")
+    private let queue = DispatchQueue(label: "BoazUITests.loopbackPage")
     private(set) var port: UInt16 = 0
 
     init(html: String) throws {
