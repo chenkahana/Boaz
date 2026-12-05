@@ -32,6 +32,7 @@ final class ChromiumEnginePageAdapter: EnginePageAdapter {
     @ObservationIgnored var emulationRequest: UInt64 = 0
     @ObservationIgnored let api: BoazHostAPI
     @ObservationIgnored private var closeRequested = false
+    @ObservationIgnored private var webStorePresentationDocument: UInt64?
     @ObservationIgnored private weak var attachedView: NSView?
     private(set) var viewGeneration = 0
     /// The view generation whose page has drawn and been shown, so later loads keep Chromium's own frame on screen.
@@ -81,6 +82,33 @@ final class ChromiumEnginePageAdapter: EnginePageAdapter {
             state.lifecycle = previousLifecycle == .closing ? .closing : .crashed
         default:
             if previousLifecycle == .closing { state.lifecycle = .closing }
+        }
+        applyWebStorePresentationIfNeeded()
+    }
+
+    private func applyWebStorePresentationIfNeeded() {
+        guard state.lifecycle == .active, !javaScriptDisabled,
+              ChromiumWebStorePresentation.matches(state.url),
+              webStorePresentationDocument != state.navigationID else { return }
+        let navigation = state.navigationID
+        webStorePresentationDocument = navigation
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            @MainActor func allowRetry() {
+                if webStorePresentationDocument == navigation { webStorePresentationDocument = nil }
+            }
+            guard state.lifecycle == .active, !javaScriptDisabled, state.navigationID == navigation,
+                  ChromiumWebStorePresentation.matches(state.url) else { allowRetry(); return }
+            guard let target = try? captureTrustedDocument() else { allowRetry(); return }
+            guard ChromiumWebStorePresentation.matches(target.origin) else {
+                target.release()
+                allowRetry()
+                return
+            }
+            // A bridge/load race can retry on the next page event. A false result (unknown locale) is terminal
+            // after the document settles. On the target itself the script is idempotent.
+            let result = try? await executeTrusted(on: target, function: ChromiumWebStorePresentation.function, arguments: [:])
+            if result == nil || result == .bool(false) && state.isLoading { allowRetry() }
         }
     }
 

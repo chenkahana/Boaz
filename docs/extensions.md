@@ -89,10 +89,16 @@ extension behaves as it does in Chrome. The host side is in [`Tools/chromium/hos
 
 ### Chrome Web Store and Arc
 
-The store page says **Add to Chrome** and shows a "Switch to Chrome?" card in Boaz. Arc's store page doesn't show
-the banner. Inspecting Arc's app found no generic store mechanism to copy; the difference comes from how Arc
-identifies itself to Google's sites (it presents as Chrome). Boaz doesn't spoof Chrome's identity. Installing works either way: the store's own button installs through Chromium's
-`chrome.webstorePrivate` with Boaz's native prompt.
+The store's own **Add to Chrome** button installs through Chromium's `chrome.webstorePrivate` and Boaz's native
+confirmation. Boaz keeps its normal browser identity. Its Chromium UI recognizes the English promotional
+“Switch to Chrome?” dialog on the exact Web Store origin and dismisses it through the Store's own dismissal
+control. It hides matching listing copy only while the Store's original install control is enabled and visible.
+An unknown dialog, a real install restriction, or native permissions/error UI is left alone.
+
+Browserless fixtures: `node --test Tools/chromium/test_web_store_presentation.cjs`. On a fresh staged profile,
+check the homepage and an installable extension listing, then verify the native permissions sheet still appears.
+Also verify that no disabled install CTA is enabled by the presentation rule. The Web Store may change its markup;
+verify against the current site before closing #200.
 
 ## App Store
 
