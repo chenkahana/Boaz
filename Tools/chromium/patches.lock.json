@@ -1123,6 +1123,17 @@
           "after": "27045cc18fd0b43db506471792ead69f79508b8888b8db483ec41eb8d381aa39"
         }
       ]
+    },
+    {
+      "file": "patches/native-apns-forwarding.patch",
+      "sha256": "25b46b5b49247176bcd2601423b8188cb30fe4e7330687b8b93e2a2d52dd498c",
+      "files": [
+        {
+          "path": "chrome/browser/app_controller_mac.mm",
+          "before": "f8c4a530947492ee072995969b9bba49fffa8388940a561d9b3a2e35d2461c40",
+          "after": "1cba108d2e64818f2f05774b500e8aca2a2450182ed57385d0f56e07934694b2"
+        }
+      ]
     }
   ]
 }
