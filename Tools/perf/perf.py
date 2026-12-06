@@ -444,8 +444,11 @@ def launch_app(app_path: Path, home: Path, *, automation: bool = False) -> int:
             "-SUEnableAutomaticChecks", "NO"]
     if automation:
         args.append("--boaz-automation")
+    trace = home / "launch-trace.txt"
+    trace.unlink(missing_ok=True)
     subprocess.run(["open", "-n", "-a", str(app_path),
                     "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}",
+                    "--env", f"BOAZ_LAUNCH_TRACE={trace}",
                     "--args", *args], check=True)
     pid = wait_for_pid(app_path)
     if automation:
@@ -549,6 +552,7 @@ def measure_launch(app_path: Path, run_root: Path, n: int) -> dict:
     window_wait = run_root / "window-wait"
     subprocess.run(["swiftc", "-O", str(WINDOW_WAIT), "-o", str(window_wait)], check=True)
     samples = []
+    phases = []
     for i in range(n + 1):
         before, dev_prefs_backup = run_precheck_guards(app_path)
         t0 = time.monotonic()
@@ -558,10 +562,17 @@ def measure_launch(app_path: Path, run_root: Path, n: int) -> dict:
         if result.returncode != 0:
             raise Abort(f"launch sample {i}: {result.stderr.strip()}")
         samples.append(elapsed)
+        trace = home / "launch-trace.txt"
+        if trace.exists():
+            marks = [line.split(" ", 1) for line in trace.read_text().splitlines() if " " in line]
+            phases.append(marks)
+            log(f"launch sample {i} phases (ms since process start): " + ", ".join(f"{n}={ms}" for ms, n in marks))
         quit_app(app_path, pid)
         run_postcheck_guards(before, dev_prefs_backup)
         log(f"launch sample {i}: {elapsed:.3f}s")
-    return summarize(samples)
+    out = summarize(samples)
+    out["phases_ms"] = phases[1:]
+    return out
 
 
 def measure_newtab(app_path: Path, run_root: Path, n: int, *, include_real_sites: bool) -> dict:
