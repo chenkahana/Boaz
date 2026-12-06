@@ -97,8 +97,7 @@ final class PDFViewerUITests: XCTestCase {
         let button = app.webViews.buttons["Open blob PDF"]
         XCTAssertTrue(button.waitForExistence(timeout: 60), "The test page never loaded")
         button.tap()
-        settle(2)
-        attach("blob 00 right after tap")
+        for second in 1...6 { settle(1); attach("blob 0\(second) after tap") }
         exerciseViewer("blob")
     }
 }
