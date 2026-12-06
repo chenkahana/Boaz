@@ -23,7 +23,7 @@ final class PDFViewerUITests: XCTestCase {
             <!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
             <title>PDF test page</title></head><body style='font:24px sans-serif;margin:24px'>
             <p><a href='/doc.pdf'>Open PDF link</a></p>
-            <p><button style='font-size:24px' onclick="document.getElementById('log').textContent='clicked';fetch('/doc.pdf').then(r=>r.blob()).then(b=>{document.getElementById('log').textContent='blob '+b.type+' '+b.size;var U=URL.createObjectURL?URL:window.webkitURL;document.getElementById('log').textContent+=' diag:'+typeof URL.createObjectURL+'/'+typeof (window.webkitURL&&webkitURL.createObjectURL)+'/'+location.protocol+'/'+window.isSecureContext;location.href=U.createObjectURL(b)}).catch(e=>{document.getElementById('log').textContent='error '+e})">Open blob PDF</button></p>
+            <p><button style='font-size:24px' onclick="document.getElementById('log').textContent='clicked';fetch('/doc.pdf').then(r=>r.blob()).then(b=>{document.getElementById('log').textContent='blob '+b.type+' '+b.size;location.href=window.URL.createObjectURL(b)}).catch(e=>{document.getElementById('log').textContent='error '+e})">Open blob PDF</button></p>
             <p id=log>idle</p>
             </body></html>
             """
