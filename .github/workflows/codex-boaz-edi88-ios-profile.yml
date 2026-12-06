@@ -42,7 +42,7 @@ jobs:
           echo "$runtime $model $sim" | tee "$out/simulator.txt"
           xcrun xctrace list devices > "$out/devices.txt" 2>&1 || true
           xcrun xctrace list templates > "$out/templates.txt" 2>&1 || true
-          rg -n 'accessibilityIdentifier|accessibilityLabel' Apps/iOS | grep -Ei 'address|tab|search' | head -150 > "$out/selector-source.txt" || true
+          git grep -n -E 'accessibilityIdentifier|accessibilityLabel' -- Apps/iOS Apps/Browser | grep -Ei 'address|tab|search' | head -150 > "$out/selector-source.txt" || true
           curl -fsSL --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
           (cd "$RUNNER_TEMP"; echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c; unzip -q xcodegen.zip)
           mkdir -p "$RUNNER_TEMP/pages/ready"
@@ -130,15 +130,34 @@ jobs:
           shasum -a 256 "$app/Boaz" > "$out/executable.sha256"
           /usr/libexec/PlistBuddy -c 'Print :BoazCommit' "$app/Info.plist"
           bundle=com.chenkahana.boaz
+          cat > "$RUNNER_TEMP/run-bounded.py" <<'PY'
+          import os, signal, subprocess, sys
+          deadline = int(sys.argv[1])
+          p = subprocess.Popen(sys.argv[2:], start_new_session=True)
+          try:
+              sys.exit(p.wait(timeout=deadline))
+          except subprocess.TimeoutExpired:
+              print("BOUND_EXPIRED", deadline, sys.argv[2:5], flush=True)
+              for sig, grace in ((signal.SIGINT, 7),(signal.SIGTERM, 4),(signal.SIGKILL, 4)):
+                  try: os.killpg(p.pid,sig)
+                  except ProcessLookupError: break
+                  try: p.wait(timeout=grace); break
+                  except subprocess.TimeoutExpired: pass
+              sys.exit(124)
+          PY
           trace() {
             local name="$1" instrument="$2" duration="$3"; shift 3
             local rc=0
             echo "TRACE_START $name $(date -u +%FT%TZ)"
-            xcrun xctrace record --device "$sim" --template "$instrument" --time-limit "$duration" --no-prompt \
+            python3 "$RUNNER_TEMP/run-bounded.py" 115 xcrun xctrace record --device "$sim" --template "$instrument" --time-limit "$duration" --no-prompt \
               --output "$out/$name.trace" "$@" > "$out/$name.trace.log" 2>&1 || rc=$?
             echo "TRACE_EXIT $name $rc $(date -u +%FT%TZ)" | tee -a "$out/results.txt"
             if [ -d "$out/$name.trace" ]; then
-              xcrun xctrace export --input "$out/$name.trace" --toc --output "$out/$name.toc.xml" >> "$out/$name.trace.log" 2>&1 || true
+              python3 "$RUNNER_TEMP/run-bounded.py" 45 xcrun xctrace export --input "$out/$name.trace" --toc --output "$out/$name.toc.xml" >> "$out/$name.trace.log" 2>&1 || true
+              if grep -q 'schema="time-profile"' "$out/$name.toc.xml" 2>/dev/null; then
+                python3 "$RUNNER_TEMP/run-bounded.py" 60 xcrun xctrace export --input "$out/$name.trace" --xpath '/trace-toc/run/data/table[@schema="time-profile"]' --output "$out/$name.samples.xml" >> "$out/$name.trace.log" 2>&1 || true
+                if [ -s "$out/$name.samples.xml" ]; then python3 -c 'import sys,xml.etree.ElementTree as E; r=E.parse(sys.argv[1]).getroot(); print("EXPORTED_SAMPLE_ROWS",sys.argv[1],len(list(r.iter("row"))))' "$out/$name.samples.xml" | tee -a "$out/results.txt" || true; fi
+              fi
             fi
           }
           cold() {
@@ -152,7 +171,6 @@ jobs:
             fi
           }
           cold cold-time 'Time Profiler'
-          cold cold-alloc 'Allocations'
           exercise() {
             local name="$1" instrument="$2" case="$3" runner pid i
             xcrun simctl uninstall "$sim" "$bundle" 2>/dev/null || true
@@ -178,9 +196,10 @@ jobs:
             fi
           }
           exercise scroll-time 'Time Profiler' testScrollTime
-          exercise scroll-alloc 'Allocations' testScrollAlloc
           exercise switch-time 'Time Profiler' testSwitchTime
+          exercise scroll-alloc 'Allocations' testScrollAlloc
           exercise switch-alloc 'Allocations' testSwitchAlloc
+          cold cold-alloc 'Allocations'
           find "$out" -maxdepth 1 -name '*.toc.xml' -print
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
