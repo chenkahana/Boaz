@@ -16,6 +16,7 @@ import perf  # noqa: E402
 import automation_client as ac  # noqa: E402
 
 CTL = [None]
+BLANK = [None]
 CHROME = "/Applications/Google Chrome.app"
 SCROLL_JS = """new Promise(r=>{const g=[];let l=performance.now(),t0=l;function f(t){g.push(t-l);l=t;
 window.scrollBy(0,40);if(t-t0<5000)requestAnimationFrame(f);else r(JSON.stringify(g));}requestAnimationFrame(f);})"""
@@ -73,7 +74,8 @@ def launch(kind, run, tag):
         port, token = ac.connection(str(perf.automation_record_dir(home)))
         CTL[0] = ac.Control(pid)
         CTL[0].wait(60)
-        CTL[0].open("data:text/html,<title>blank</title>")
+        BLANK[0] = perf.start_page_server()
+        CTL[0].open(BLANK[0].url("blank"))
         for _ in range(60):
             if pages(port, token):
                 break
