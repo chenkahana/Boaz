@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Tools/perf/compare.py: Boaz vs Google Chrome on the same heavy sites, same machine, same network, same steps.
+
+Both browsers get a throwaway profile, one first tab, then N more tabs of the same site, and are measured
+through the same DevTools calls: load timing (navigation timing, first contentful paint), scroll frame gaps
+(requestAnimationFrame during 5 s of scrolling), process count, memory footprint, CPU seconds, tab switch.
+Boaz = the isolated perf copy staged by perf.py (throwaway HOME, dev identity). Chrome = --user-data-dir under the
+run dir. Never touches a real profile. Hosted/disposable Mac only.
+"""
+import argparse, json, os, statistics, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "chromium"))
+import perf  # noqa: E402
+import automation_client as ac  # noqa: E402
+
+CHROME = "/Applications/Google Chrome.app"
+SCROLL_JS = """new Promise(r=>{const g=[];let l=performance.now(),t0=l;function f(t){g.push(t-l);l=t;
+window.scrollBy(0,40);if(t-t0<5000)requestAnimationFrame(f);else r(JSON.stringify(g));}requestAnimationFrame(f);})"""
+TIMING_JS = """JSON.stringify((()=>{const n=performance.getEntriesByType('navigation')[0]||{};
+const p=performance.getEntriesByName('first-contentful-paint')[0];return {title:document.title,url:location.href,
+dcl:n.domContentLoadedEventEnd,load:n.loadEventEnd,fcp:p&&p.startTime,
+bytes:performance.getEntriesByType('resource').reduce((a,r)=>a+(r.transferSize||0),0),
+resources:performance.getEntriesByType('resource').length,height:document.documentElement.scrollHeight}})())"""
+
+
+def tree(root):
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,cputime="], capture_output=True, text=True).stdout.split("\n")
+    rows = {}
+    for l in out:
+        p = l.split()
+        if len(p) == 3:
+            m, s = p[2].split(":")[-2:], 0
+            secs = sum(float(x) * k for x, k in zip(reversed(p[2].split(":")), (1, 60, 3600)))
+            rows[int(p[0])] = (int(p[1]), secs)
+    keep, changed = {root}, True
+    while changed:
+        changed = False
+        for pid, (pp, _) in rows.items():
+            if pp in keep and pid not in keep:
+                keep.add(pid)
+                changed = True
+    return sorted(keep & set(rows)), sum(rows[p][1] for p in keep if p in rows)
+
+
+def pages(port, token):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/json/list",
+                                 headers={"Authorization": f"Bearer {token}"} if token else {})
+    return [p for p in json.load(urllib.request.urlopen(req, timeout=10)) if p["type"] == "page"]
+
+
+def sock(port, token, page):
+    return ac.Socket(port, "/" + page["webSocketDebuggerUrl"].split("/", 3)[3], token)
+
+
+def ev(ws, js):
+    return ws.call("Runtime.evaluate", expression=js, awaitPromise=True, returnByValue=True)["result"]["value"]
+
+
+def launch(kind, run, tag):
+    home = run / "homes" / f"cmp-{tag}"
+    if kind == "boaz":
+        app = perf._require_app(run)
+        perf.seed_home(home, today_tabs=0)
+        pid = perf.launch_app(app, home, automation=True)
+        port, token = ac.connection(str(perf.automation_record_dir(home)))
+        return pid, port, token, app
+    udd = run / "chrome-profiles" / tag
+    udd.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["open", "-n", "-a", CHROME, "--args", f"--user-data-dir={udd}", "--remote-debugging-port=9333",
+                    "--no-first-run", "--no-default-browser-check", "--disable-sync", "about:blank"], check=True)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        pids = subprocess.run(["pgrep", "-f", f"user-data-dir={udd}"], capture_output=True, text=True).stdout.split()
+        try:
+            pages(9333, None)
+            break
+        except Exception:
+            time.sleep(0.5)
+    out = subprocess.run(["pgrep", "-f", f"Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir={udd}"],
+                         capture_output=True, text=True).stdout.split()
+    return int(out[0]), 9333, None, CHROME
+
+
+def measure(kind, run, url, extra_tabs, tag):
+    pid, port, token, app = launch(kind, run, tag)
+    res = {"browser": kind, "url": url}
+    try:
+        time.sleep(3)
+        ws = sock(port, token, pages(port, token)[0])
+        ws.call("Page.enable")
+        t0 = time.monotonic()
+        ws.call("Page.navigate", url=url)
+        loaded = None
+        while time.monotonic() - t0 < 60:
+            if ev(ws, "document.readyState") == "complete" and ev(ws, "location.href") != "about:blank":
+                loaded = time.monotonic() - t0
+                break
+            time.sleep(0.1)
+        res["wall_to_readyState_complete_s"] = round(loaded, 2) if loaded else None
+        time.sleep(8)
+        res["timing"] = json.loads(ev(ws, TIMING_JS))
+        _, cpu0 = tree(pid)
+        gaps = json.loads(ev(ws, SCROLL_JS))[1:]
+        _, cpu1 = tree(pid)
+        res["scroll"] = {"frames": len(gaps), "fps_avg": round(1000 * len(gaps) / sum(gaps), 1),
+                         "gap_ms_median": round(statistics.median(gaps), 1),
+                         "gap_ms_p95": round(sorted(gaps)[int(len(gaps) * .95)], 1),
+                         "over_33ms": sum(g > 33.4 for g in gaps), "over_100ms": sum(g > 100 for g in gaps),
+                         "cpu_seconds_during_scroll": round(cpu1 - cpu0, 2)}
+        p1, _ = tree(pid)
+        res["one_tab"] = {"processes": len(p1), **{k: v for k, v in
+                          perf.footprint_snapshot(p1).items() if k != "per_process"}}
+        for i in range(extra_tabs):
+            subprocess.run(["open", "-a", str(app), url], check=True)
+            time.sleep(2)
+        time.sleep(25)
+        p2, c2 = tree(pid)
+        time.sleep(10)
+        _, c3 = tree(pid)
+        snap = perf.footprint_snapshot(p2)
+        res["many_tabs"] = {"tabs_requested": extra_tabs + 1, "tabs_open": len(pages(port, token)),
+                            "processes": len(p2), "footprint_bytes": snap["current_bytes"],
+                            "idle_cpu_percent_10s": round((c3 - c2) / 10 * 100, 1)}
+        sw = []
+        for rnd in range(2):
+            for pg in pages(port, token):
+                s = sock(port, token, pg)
+                t0 = time.monotonic()
+                s.call("Page.bringToFront")
+                ev(s, "new Promise(r=>requestAnimationFrame(()=>r('1')))")
+                sw.append(time.monotonic() - t0)
+        sw.sort()
+        res["many_tabs"]["tab_switch_s"] = {"n": len(sw), "median": round(statistics.median(sw), 3),
+                                            "p95": round(sw[int(len(sw) * .95)], 3), "max": round(sw[-1], 3)}
+    except Exception as e:  # keep the other browser's numbers
+        res["error"] = repr(e)
+    finally:
+        subprocess.run(["pkill", "-f", str(app) if kind == "boaz" else f"chrome-profiles/{tag}"], capture_output=True)
+        time.sleep(3)
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--sites", default="https://www.yad2.co.il/")
+    ap.add_argument("--extra-tabs", type=int, default=9)
+    args = ap.parse_args()
+    run = Path(args.run_dir)
+    perf.guard_no_other_dev_instance_running()
+    results = []
+    for si, url in enumerate(args.sites.split(",")):
+        for kind in ("boaz", "chrome"):
+            results.append(measure(kind, run, url, args.extra_tabs, f"{kind}{si}"))
+            print(json.dumps(results[-1], indent=1), flush=True)
+    (run / "compare.json").write_text(json.dumps(results, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -8,11 +8,15 @@ on:
     paths:
       - .github/workflows/perf-baseline.yml
       - Tools/perf/interact.py
+      - Tools/perf/compare.py
   workflow_dispatch:
     inputs:
       dmg_run:
         description: Release dry-run id whose Boaz-0.5.0 DMG artifact to measure
         default: "47581163036"
+      sites:
+        description: Comma-separated heavy sites for the Boaz vs Chrome comparison
+        default: https://www.yad2.co.il/,https://www.cnn.com/
       samples:
         description: Samples per row after one discarded warm-up
         default: "7"
@@ -23,9 +27,10 @@ permissions:
 jobs:
   perf:
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 90
     env:
       DMG_RUN: ${{ inputs.dmg_run || '47581163036' }}
+      COMPARE_SITES: ${{ inputs.sites || 'https://www.yad2.co.il/,https://www.cnn.com/' }}
       SAMPLES: ${{ inputs.samples || '7' }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -53,6 +58,13 @@ jobs:
         if: always()
         run: python3 Tools/perf/interact.py --run-dir "$RUNNER_TEMP/perf-out" | tee "$RUNNER_TEMP/perf-out/interact.out"
 
+      - name: Boaz vs Chrome on heavy sites
+        if: always()
+        run: |
+          if [ ! -d "/Applications/Google Chrome.app" ]; then brew install --cask google-chrome || true; fi
+          ls -d "/Applications/Google Chrome.app" && "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+          python3 Tools/perf/compare.py --run-dir "$RUNNER_TEMP/perf-out" --sites "$COMPARE_SITES" --extra-tabs 9 | tee "$RUNNER_TEMP/perf-out/compare.out"
+
       - name: Profiles (launch and tab-open call trees, footprint, Time Profiler)
         if: always()
         run: python3 Tools/perf/profile.py --run-dir "$RUNNER_TEMP/perf-out" --tabs 30
@@ -67,5 +79,7 @@ jobs:
             ${{ runner.temp }}/perf-out/results.md
             ${{ runner.temp }}/perf-out/stdout.md
             ${{ runner.temp }}/perf-out/interact.json
+            ${{ runner.temp }}/perf-out/compare.json
+            ${{ runner.temp }}/perf-out/compare.out
             ${{ runner.temp }}/perf-out/profile
           retention-days: 14
