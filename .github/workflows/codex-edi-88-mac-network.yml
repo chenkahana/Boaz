@@ -1,0 +1,166 @@
+name: Boaz hosted Mac throttled page load
+on:
+  push:
+    branches: [codex/edi-88-mac-network]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  hosted-page-load:
+    if: github.repository == 'chenkahana/Boaz' && github.ref == 'refs/heads/codex/edi-88-mac-network'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run paired hosted browser page loads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          out="$RUNNER_TEMP/network-proof"
+          mkdir -p "$out" "$RUNNER_TEMP/network-dmg"
+          exec > >(tee -a "$out/run.log") 2>&1
+          xcode=$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          gh run download 47581163036 --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/network-dmg"
+          dmg="$RUNNER_TEMP/network-dmg/Boaz.dmg"
+          printf '96a963f036ad94ca620894e135587bc5840def07a7cfb7f855520576f85d8082  %s\n' "$dmg" | shasum -a 256 -c -
+          cat > "$out/network_probe.py" <<'PY'
+          import http.server, json, pathlib, re, statistics, subprocess, sys, threading, time
+          dmg, out = map(pathlib.Path, sys.argv[1:])
+          sys.path.insert(0, "Tools/perf")
+          import perf
+          data, samples, failures = {}, [], []
+          payload = b"/*" + b"x" * (256 * 1024 - 4) + b"*/"
+          lock = threading.Lock()
+          def mark(token, event, value=None):
+              with lock:
+                  data.setdefault(token, {})[event] = time.monotonic() if value is None else value
+
+          js = """
+          <script>
+          addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(() => {
+            const n = performance.getEntriesByType('navigation')[0];
+            const a = performance.getEntriesByName(new URL('/asset/TOKEN',location.origin).href)[0];
+            navigator.sendBeacon('/ready/TOKEN', JSON.stringify({
+              ready_ms:performance.now(), nav_ttfb_ms:n.responseStart-n.requestStart,
+              nav_body_ms:n.responseEnd-n.responseStart, dom_ms:n.domContentLoadedEventEnd,
+              load_ms:n.loadEventEnd, asset_ttfb_ms:a.responseStart-a.requestStart,
+              asset_body_ms:a.responseEnd-a.responseStart, asset_bytes:a.encodedBodySize
+            }));
+          })));
+          </script>
+          """
+          class Fixture(http.server.BaseHTTPRequestHandler):
+              def send_body(self, body, mime, token, lane):
+                  slow = token.startswith("slow")
+                  mark(token,lane+"_request")
+                  if slow: time.sleep(.65)
+                  self.send_response(200)
+                  self.send_header("Content-Type",mime)
+                  self.send_header("Content-Length",str(len(body)))
+                  self.send_header("Cache-Control","no-store")
+                  self.end_headers()
+                  self.wfile.flush()
+                  mark(token,lane+"_headers")
+                  if lane=="asset" and slow:
+                      started=time.monotonic()
+                      for off in range(0,len(body),8192):
+                          end=min(off+8192,len(body))
+                          time.sleep(max(0,started+end/98304-time.monotonic()))
+                          self.wfile.write(body[off:end]); self.wfile.flush()
+                  else:
+                      self.wfile.write(body); self.wfile.flush()
+                  mark(token,lane+"_done")
+
+              def do_GET(self):
+                  m=re.fullmatch(r"/(page|asset)/((?:fast|slow)(?:warm|[0-9]+))",self.path)
+                  if not m: return self.send_error(404)
+                  lane,token=m.groups()
+                  if lane=="asset":
+                      return self.send_body(payload,"text/javascript; charset=utf-8",token,lane)
+                  page=perf.page_template().replace("{{TITLE}}",f"Perf {token}").replace("{{LABEL}}",token)
+                  addition=js.replace("TOKEN",token)+f'<script src="/asset/{token}" defer></script>'
+                  body=page.replace("</body>",addition+"</body>") if "</body>" in page else page+addition
+                  self.send_body(body.encode(),"text/html; charset=utf-8",token,lane)
+
+              def do_POST(self):
+                  m=re.fullmatch(r"/ready/((?:fast|slow)(?:warm|[0-9]+))",self.path)
+                  if not m: return self.send_error(404)
+                  length=int(self.headers.get("Content-Length","0"))
+                  if not 0<length<4096: return self.send_error(400)
+                  mark(m.group(1),"browser",json.loads(self.rfile.read(length)))
+                  mark(m.group(1),"beacon")
+                  self.send_response(204); self.end_headers()
+
+          work=out.parent/"boaz-network-isolated"
+          work.mkdir()
+          app=perf.stage_isolated_copy(dmg,work/"stage")
+          info=perf.read_info_plist(app)
+          identity={k:info.get(k) for k in ("CFBundleShortVersionString","CFBundleVersion","BoazCommit","CFBundleIdentifier","BoazDistributionChannel")}
+          print("DMG identity:",json.dumps(identity),flush=True)
+          assert identity["CFBundleVersion"]=="202612052320",identity
+          home=work/"home"
+          seed=perf.seed_home(home,today_tabs=10)
+          before,prefs=perf.run_precheck_guards(app)
+          server=http.server.ThreadingHTTPServer(("127.0.0.1",0),Fixture)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          def trial(token):
+              t0=time.monotonic()
+              subprocess.run(["open","-a",str(app),f"http://127.0.0.1:{server.server_port}/page/{token}"],check=True,timeout=10)
+              title=perf._wait_for_title(home,f"Perf {token}",t0,timeout=24)
+              row={}
+              while time.monotonic()-t0<35:
+                  with lock: row=dict(data.get(token,{}))
+                  if "beacon" in row and "browser" in row: break
+                  time.sleep(.02)
+              else: raise RuntimeError(f"{token}: missing renderer-ready beacon; observed {sorted(row)}")
+              nav=row["browser"]
+              assert nav["asset_bytes"]==len(payload),(token,nav)
+              if token.startswith("slow"):
+                  assert nav["nav_ttfb_ms"]>=600 and nav["asset_body_ms"]>=2400,(token,nav)
+              converted={k+"_s":round(v-t0,5) for k,v in row.items() if k!="browser"}
+              result=dict(token=token,warmup="warm" in token,title_s=title,**converted,browser=nav)
+              samples.append(result)
+              print("SAMPLE",json.dumps(result),flush=True)
+          pid=None
+          try:
+              pid=perf.launch_app(app,home,automation=True)
+              for tok in ["fastwarm","slowwarm"]+[c+str(i) for i in range(1,6) for c in (("fast","slow") if i%2 else ("slow","fast"))]:
+                  try: trial(tok)
+                  except (Exception,perf.Abort) as err:
+                      failures.append(dict(sample=tok,error=str(err)))
+                      print("SAMPLE_ERROR",tok,err,flush=True)
+          finally:
+              server.shutdown();server.server_close()
+              if pid: perf.quit_app(app,pid)
+              perf.run_postcheck_guards(before,prefs)
+              summaries={}
+              for cond in ("fast","slow"):
+                  rows=[r for r in samples if r["token"].startswith(cond) and not r["warmup"]]
+                  summaries[cond]={"n":len(rows)}
+                  for key,fn in {"title_median_s":lambda r:r["title_s"],"ready_median_s":lambda r:r["beacon_s"],
+                    "nav_ttfb_median_ms":lambda r:r["browser"]["nav_ttfb_ms"],
+                    "asset_body_median_ms":lambda r:r["browser"]["asset_body_ms"]}.items():
+                      if rows: summaries[cond][key]=statistics.median(map(fn,rows))
+              (out/"results.json").write_text(json.dumps(dict(identity=identity,seed=seed,samples=samples,
+                  failures=failures,summary=summaries,
+                  throttle=dict(delay_ms_per_request=650,asset_bytes_per_second=98304,asset_bytes=len(payload))),indent=2)+"\n")
+              print("SUMMARY",json.dumps(summaries),flush=True)
+          if any(summaries[c]["n"]<3 for c in ("fast","slow")): sys.exit(1)
+          PY
+          python3 -m py_compile "$out/network_probe.py"
+          python3 "$out/network_probe.py" "$dmg" "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: boaz-edi-88-hosted-network-proof
+          path: ${{ runner.temp }}/network-proof
+          retention-days: 14
