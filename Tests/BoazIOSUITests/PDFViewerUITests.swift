@@ -74,7 +74,11 @@ final class PDFViewerUITests: XCTestCase {
     func testLinkedPDFOpensInViewer() throws {
         let link = app.links["Open PDF link"]
         XCTAssertTrue(link.waitForExistence(timeout: 60), "The test page never loaded")
+        // A tap sent while the page is still laying out can miss (CI showed the page unchanged, no toast): wait for
+        // the page to settle, and tap once more if nothing opened.
+        settle(2)
         link.tap()
+        if !app.buttons["Done"].firstMatch.waitForExistence(timeout: 10), link.exists { link.tap() }
         exerciseViewer("link")
     }
 
