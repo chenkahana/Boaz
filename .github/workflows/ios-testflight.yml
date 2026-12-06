@@ -1,0 +1,75 @@
+name: iPhone TestFlight
+
+# Archives the iPhone app on a hosted Mac and uploads the build to TestFlight (Chen, 2026-12-06: a Boaz TestFlight
+# lane for testing on his iPhone; this replaces the no-TestFlight rule of 2026-11-30). It never submits for App
+# Review. Run it by hand, choosing the branch in "Use workflow from".
+on:
+  workflow_dispatch:
+  push:
+    branches: ["ci/boaz-testflight"]
+    paths:
+      - ".github/workflows/ios-testflight.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    name: Archive and upload to TestFlight
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        env:
+          VERSION: "2.46.0"
+          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate the project
+        run: make project
+
+      - name: Write the App Store Connect API key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p build/private_keys "$HOME/private_keys"
+          printf '%s' "$ASC_KEY_P8" > "build/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          # Automatic signing during archive looks in ~/private_keys, not only at the -authenticationKeyPath flag.
+          cp "build/private_keys/AuthKey_${ASC_KEY_ID}.p8" "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+
+      - name: Archive and upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          KEY="$PWD/build/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          # A UTC timestamp, always above the last App Store build (10) and every earlier upload.
+          BUILD_NUMBER=$(date -u +%Y%m%d%H%M)
+          echo "Uploading build $BUILD_NUMBER from $GITHUB_SHA"
+          xcodebuild archive -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/archives/Boaz-iOS.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
+          xcodebuild -exportArchive -archivePath build/archives/Boaz-iOS.xcarchive \
+            -exportOptionsPlist Tools/ios/ExportOptions-TestFlight.plist -exportPath build/ipa \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "Uploaded Boaz iPhone build $BUILD_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f build/private_keys/AuthKey_*.p8 "$HOME"/private_keys/AuthKey_*.p8
