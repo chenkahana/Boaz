@@ -383,6 +383,7 @@ final class ChromiumRuntime {
     }
 
     func createPage(window: BoazHostWindow, url: URL, profile: EngineProfileIdentity, javaScriptDisabled: Bool = false) throws -> EnginePage {
+        LaunchTrace.mark("createPage")
         try requireRunning()
         guard let verified = windowProfiles[window], verified.identity == profile,
               preparedProfiles[verified.handle] == verified else { throw EnginePageError.invalidRequest }
@@ -485,6 +486,8 @@ final class ChromiumRuntime {
     }
 
     func prepareProfile(_ identity: EngineProfileIdentity) async throws -> ChromiumProfile {
+        LaunchTrace.mark("prepareProfile-begin")
+        defer { LaunchTrace.mark("prepareProfile-end") }
         try requireRunning()
         try Task.checkCancellation()
         guard !identity.id.isEmpty, !identity.id.contains("\0") else { throw EnginePageError.invalidRequest }
