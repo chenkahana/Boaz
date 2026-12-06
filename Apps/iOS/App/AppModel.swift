@@ -66,6 +66,8 @@ final class AppModel {
     var sheet: Sheet?
     /// A window a page opened as a pop-up, such as a sign-in (`PagePopups`).
     var popup: PagePopup?
+    /// The PDF Boaz's viewer is showing (see `handlePDF`).
+    var pdfDocument: PDFDocumentItem?
     var showOnboarding = false
     var toast: Toast?
     var hinge: DeviceHinge?
@@ -455,6 +457,9 @@ final class AppModel {
             onDownload: { [weak self] response in
                 self?.discardIfDownloadOnly(tab.id)
                 self?.handleDownload(response, dataStore: dataStore)
+            },
+            onPDF: { [weak self] response in
+                self?.handlePDF(response, tabID: tab.id, dataStore: dataStore)
             },
             onExternalLinkFailure: { [weak self] in
                 self?.showToast("No app is available to open this link.")
@@ -994,6 +999,52 @@ final class AppModel {
                 self?.showToast("Couldn't download the file. Try again.")
             }
         }
+    }
+
+    /// Opens a PDF the tab navigated to in Boaz's viewer (Save, Share, Print). An address on the web is fetched with the
+    /// page's cookies; a `blob:` or `data:` one only exists inside the page, so the page itself reads it.
+    private func handlePDF(_ response: URLResponse, tabID: String, dataStore: WKWebsiteDataStore) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                guard let url = response.url else { throw DownloadError.noFilename }
+                let data: Data
+                if let scheme = url.scheme?.lowercased(), scheme == "blob" || scheme == "data" {
+                    data = try await Self.pageData(at: url, in: pages[tabID])
+                } else {
+                    data = try await Downloads.fetchData(url, dataStore: dataStore)
+                }
+                guard data.starts(with: Data("%PDF".utf8)) else { throw DownloadError.saveFailed }
+                let name = PDFDocumentItem.displayName(suggested: response.suggestedFilename, url: url,
+                                                       pageTitle: pages[tabID]?.title)
+                let item = try PDFDocumentItem(data: data, name: name)
+                discardIfDownloadOnly(tabID)
+                pdfDocument = item
+            } catch {
+                Self.log.error("PDF open failed: \(String(describing: error))")
+                showToast("Couldn't open the PDF. Try again.")
+            }
+        }
+    }
+
+    private static func pageData(at url: URL, in page: WebPage?) async throws -> Data {
+        guard let page else { throw DownloadError.saveFailed }
+        let script = """
+            const blob = await (await fetch(address)).blob();
+            return await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(blob);
+            });
+            """
+        guard let text = try await page.callJavaScript(script, arguments: ["address": url.absoluteString],
+                                                       contentWorld: .defaultClient) as? String,
+              let comma = text.firstIndex(of: ","),
+              let data = Data(base64Encoded: String(text[text.index(after: comma)...])) else {
+            throw DownloadError.saveFailed
+        }
+        return data
     }
 
     /// Persists where a tab has navigated to. In history it only names the visit its load recorded (`didCommitLoad`).

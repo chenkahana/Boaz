@@ -13,6 +13,9 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
     /// its scripts run.
     let hostPopups: @MainActor () -> Void
     let onDownload: @MainActor (URLResponse) -> Void
+    /// A PDF for the tab itself (a link, a download button, a `blob:` URL): Boaz's own viewer shows it, because WebKit's
+    /// in-page one has no Save, Share or Print.
+    let onPDF: @MainActor (URLResponse) -> Void
     let onExternalLinkFailure: @MainActor () -> Void
     /// A script-opened window the site's settings blocked: reported so the block is never invisible.
     let onPopupBlocked: @MainActor (URL?) -> Void
@@ -58,6 +61,10 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
 
     @MainActor
     func decidePolicy(for response: WebPage.NavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.isForMainFrame, response.response.mimeType?.lowercased() == "application/pdf" {
+            onPDF(response.response)
+            return .cancel
+        }
         guard !response.canShowMimeType else { return .allow }
         onDownload(response.response)
         return .cancel
