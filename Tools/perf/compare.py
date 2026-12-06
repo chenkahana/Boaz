@@ -65,25 +65,45 @@ def launch(kind, run, tag):
         perf.seed_home(home, today_tabs=0)
         pid = perf.launch_app(app, home, automation=True)
         port, token = ac.connection(str(perf.automation_record_dir(home)))
+        subprocess.run(["open", "-a", str(app), "about:blank"], check=True)
+        for _ in range(60):
+            if pages(port, token):
+                break
+            time.sleep(0.5)
         return pid, port, token, app
     udd = run / "chrome-profiles" / tag
     udd.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["open", "-n", "-a", CHROME, "--args", f"--user-data-dir={udd}", "--remote-debugging-port=9333",
-                    "--no-first-run", "--no-default-browser-check", "--disable-sync", "about:blank"], check=True)
-    deadline = time.time() + 30
+    proc = subprocess.Popen([CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={udd}",
+                             "--remote-debugging-port=9333", "--no-first-run", "--no-default-browser-check",
+                             "--disable-sync", "about:blank"], stdout=open(run / f"chrome-{tag}.log", "w"),
+                            stderr=subprocess.STDOUT)
+    print(f"[compare] chrome pid {proc.pid}", flush=True)
+    deadline = time.time() + 40
     while time.time() < deadline:
-        pids = subprocess.run(["pgrep", "-f", f"user-data-dir={udd}"], capture_output=True, text=True).stdout.split()
         try:
-            pages(9333, None)
-            break
+            if pages(9333, None):
+                break
         except Exception:
-            time.sleep(0.5)
-    out = subprocess.run(["pgrep", "-f", f"Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir={udd}"],
-                         capture_output=True, text=True).stdout.split()
-    return int(out[0]), 9333, None, CHROME
+            pass
+        time.sleep(0.5)
+    else:
+        raise RuntimeError("chrome DevTools never came up")
+    return proc.pid, 9333, None, CHROME
 
 
 def measure(kind, run, url, extra_tabs, tag):
+    import signal
+    def _boom(*_):
+        raise TimeoutError("measure exceeded 8 minutes")
+    signal.signal(signal.SIGALRM, _boom)
+    signal.alarm(480)
+    try:
+        return _measure(kind, run, url, extra_tabs, tag)
+    finally:
+        signal.alarm(0)
+
+
+def _measure(kind, run, url, extra_tabs, tag):
     print(f'[compare] start {kind} {url}', flush=True)
     pid, port, token, app = launch(kind, run, tag)
     res = {"browser": kind, "url": url}
@@ -115,7 +135,7 @@ def measure(kind, run, url, extra_tabs, tag):
         res["one_tab"] = {"processes": len(p1), **{k: v for k, v in
                           perf.footprint_snapshot(p1).items() if k != "per_process"}}
         for i in range(extra_tabs):
-            subprocess.run(["open", "-a", str(app), url], check=True)
+            subprocess.run(["open", "-a", str(app), url], check=True) if kind == "boaz" else subprocess.run([CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={run / 'chrome-profiles' / tag}", url], check=True, timeout=20)
             time.sleep(2)
         time.sleep(25)
         p2, c2 = tree(pid)
