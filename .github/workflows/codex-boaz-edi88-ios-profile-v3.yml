@@ -1,0 +1,666 @@
+name: Boaz iPhone Instruments bounded v3
+on:
+  push:
+    branches: [codex/boaz-edi88-ios-trace-v3]
+permissions:
+  contents: read
+jobs:
+  trace:
+    name: ${{ matrix.kind }} iPhone profiles
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        kind: [time, alloc]
+    runs-on: xcode-27
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0
+          persist-credentials: false
+      - name: Build exact unsigned simulator app and UI probe
+        id: setup
+        timeout-minutes: 42
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = 6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0
+          out="$RUNNER_TEMP/boaz-ios-perf/build"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/build-driver.log") 2>&1
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
+          git log -1 --format='SOURCE %H %s'
+          sw_vers
+          spec="$(xcrun simctl list devices available -j | jq -r '.devices | to_entries | map(select(.key|contains("SimRuntime.iOS-27-"))) | sort_by(.key) | reverse | [.[] as $r | $r.value[] | select(.isAvailable and (.name|startswith("iPhone"))) | {runtime:$r.key,name,udid}] | (map(select(.name=="iPhone 18 Pro Max")) + map(select(.name=="iPhone 17 Pro")) + .) | first | [.runtime,.name,.udid] | @tsv')"
+          IFS=$'\t' read -r runtime model template <<< "$spec"
+          test -n "$template"
+          echo "$template" > "$RUNNER_TEMP/boaz-template"
+          echo "$runtime $model $template" | tee "$out/template-model.txt"
+          sim="$(xcrun simctl clone "$template" "Boaz build $GITHUB_RUN_ID")"
+          trap 'xcrun simctl shutdown "$sim" || true; xcrun simctl delete "$sim" || true' EXIT
+          xcrun simctl erase "$sim"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          xcrun xctrace list devices > "$out/devices.txt" 2>&1 || true
+          xcrun xctrace list templates > "$out/templates.txt" 2>&1 || true
+          grep -q 'boaz://open?url' Apps/iOS/Intents/DeepLink.swift
+          cp Apps/iOS/Intents/DeepLink.swift "$out/deeplink-source.swift"
+          curl -fsSL --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          (cd "$RUNNER_TEMP"; echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c; unzip -q xcodegen.zip)
+          cat > Tests/BoazIOSUITests/HostedProfileV3Tests.swift <<'SWIFT'
+          import Foundation
+          import XCTest
+          
+          final class HostedProfileV3Tests: XCTestCase {
+              @MainActor private lazy var app = XCUIApplication(bundleIdentifier: "com.chenkahana.boaz")
+              @MainActor private func signal(_ key: String) async throws {
+                  let url = URL(string: "http://127.0.0.1:18788/mark/" + key)!
+                  let (_, response) = try await URLSession.shared.data(from: url)
+                  guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                      throw NSError(domain: "HostedProfileV3", code: 1)
+                  }
+              }
+              @MainActor private func waitFlag(_ key: String) async throws {
+                  var req = URLRequest(url: URL(string: "http://127.0.0.1:18788/flag/" + key)!)
+                  req.cachePolicy = .reloadIgnoringLocalCacheData
+                  req.timeoutInterval = 2
+                  for _ in 0..<240 {
+                      if let (_, response) = try? await URLSession.shared.data(for: req),
+                         (response as? HTTPURLResponse)?.statusCode == 200 { return }
+                      try await Task.sleep(for: .milliseconds(250))
+                  }
+                  throw NSError(domain: "HostedProfileV3: flag " + key, code: 2)
+              }
+              @MainActor private func boot() async throws {
+                  app.launch()
+                  for label in ["Skip", "Not Now", "Get Started", "Continue", "Start Browsing"] {
+                      let b = app.buttons[label].firstMatch
+                      if b.exists && b.isHittable { b.tap() }
+                  }
+                  try await signal("boot")
+              }
+              @MainActor private func see(_ page: String, _ mark: String) async throws {
+                  let marker = app.webViews.firstMatch.staticTexts["Perf " + page]
+                  guard marker.waitForExistence(timeout: 15), marker.isHittable else {
+                      print("PROFILE_AX \(app.debugDescription)")
+                      throw NSError(domain: "HostedProfileV3: marker " + page, code: 3)
+                  }
+                  try await signal(mark)
+              }
+              @MainActor private func snap(_ label: String) {
+                  let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                  a.name = label
+                  a.lifetime = .keepAlways
+                  add(a)
+              }
+              @MainActor func testSwitch() async throws {
+                  try await boot()
+                  try await see("Alpha", "alpha")
+                  try await see("Beta", "beta")
+                  snap("Beta ready; switching to an already loaded Alpha")
+                  for (idx, page) in ["Alpha", "Beta", "Alpha", "Beta"].enumerated() {
+                      try await waitFlag("switch\(idx)")
+                      try await see(page, "round\(idx)")
+                  }
+                  snap("Original Beta returned")
+                  try await waitFlag("release")
+              }
+              @MainActor func testScroll() async throws {
+                  try await boot()
+                  try await see("Alpha", "alpha")
+                  snap("Before scroll")
+                  try await waitFlag("start")
+                  try await signal("action-start")
+                  let web = app.webViews.firstMatch
+                  XCTAssertTrue(web.exists && web.isHittable)
+                  for _ in 0..<6 { web.swipeUp() }
+                  for _ in 0..<2 { web.swipeDown() }
+                  try await signal("action-done")
+                  snap("After scroll")
+                  try await waitFlag("release")
+              }
+              @MainActor func testThrottle() async throws {
+                  try await boot()
+                  try await waitFlag("start")
+                  try await see("Throttle", "slow-visible")
+                  try await waitFlag("loaded")
+                  snap("Throttled page after load")
+                  try await waitFlag("release")
+              }
+          }
+          SWIFT
+          cat > "$RUNNER_TEMP/boaz-trace.py" <<'PY'
+          import ctypes
+          import json
+          import os
+          import re
+          import signal
+          import subprocess as sp
+          import sys
+          import threading
+          import time
+          import urllib.parse as url
+          import xml.etree.ElementTree as ET
+          from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+          from pathlib import Path
+          
+          scenario, kind, sim, app, out, derived = sys.argv[1:]
+          out = Path(out).resolve()
+          out.mkdir(parents=True, exist_ok=True)
+          bundle = "com.chenkahana.boaz"
+          instrument = {"time": "Time Profiler", "alloc": "Allocations"}[kind]
+          flags, marks, network = {}, {}, []
+          base = "http://127.0.0.1:18788"
+          lock = threading.Lock()
+          
+          def event(name, **fields):
+              with lock:
+                  with (out / "events.jsonl").open("a") as f:
+                      f.write(json.dumps({"event": name, "wall": time.time(), **fields}) + "\n")
+              print(name, fields, flush=True)
+          
+          def command(args, **kw):
+              return sp.run(args, text=True, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=kw.pop("timeout", 12), **kw)
+          
+          def group(args, log):
+              f = open(out / log, "a")
+              try:
+                  return sp.Popen(args, stdout=f, stderr=sp.STDOUT, stdin=sp.DEVNULL, start_new_session=True)
+              finally:
+                  f.close()
+          
+          def stop(p, sig=signal.SIGINT, grace=42):
+              if p is None or p.poll() is not None:
+                  return None if p is None else p.returncode
+              for s, timeout in [(sig, grace), (signal.SIGTERM, 6), (signal.SIGKILL, 3)]:
+                  try:
+                      os.killpg(p.pid, s)
+                      event("signal", pid=p.pid, signal=s.name, grace=timeout)
+                  except ProcessLookupError:
+                      pass
+                  try:
+                      return p.wait(timeout=timeout)
+                  except sp.TimeoutExpired:
+                      pass
+              return None
+          
+          class Notice:
+              def __init__(self, name):
+                  self.token = ctypes.c_int()
+                  self.lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+                  self.lib.notify_register_check.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)]
+                  self.lib.notify_check.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+                  if self.lib.notify_register_check(name.encode(), ctypes.byref(self.token)) != 0:
+                      raise RuntimeError("Darwin notification registration failed")
+                  self.fired()  # Initial notify_check is true by contract, not a recorder event.
+          
+              def fired(self):
+                  value = ctypes.c_int()
+                  return self.lib.notify_check(self.token, ctypes.byref(value)) == 0 and bool(value.value)
+          
+              def close(self):
+                  self.lib.notify_cancel(self.token)
+          
+          class Trace:
+              def __init__(self, label, target, seconds):
+                  self.path = out / (label + ".trace")
+                  self.label = label
+                  self.seconds = seconds
+                  self.start = None
+                  name = "com.chenkahana.boaz.edi88." + os.urandom(12).hex()
+                  self.note = Notice(name)
+                  cmd = ["xcrun", "xctrace", "record", "--device", sim, "--template", instrument,
+                         "--time-limit", f"{seconds}s", "--no-prompt", "--notify-tracing-started", name,
+                         "--output", str(self.path), *target]
+                  self.proc = group(cmd, label + ".recorder.log")
+                  event("recorder-spawn", label=label, pid=self.proc.pid, target=target, output=str(self.path))
+          
+              def wait_start(self, seconds=30):
+                  deadline = time.monotonic() + seconds
+                  while time.monotonic() < deadline:
+                      if self.note.fired():
+                          self.start = time.time()
+                          event("recorder-start-notified", label=self.label)
+                          return True
+                      if self.proc.poll() is not None:
+                          break
+                      time.sleep(.1)
+                  event("recorder-start-not-observed", label=self.label, rc=self.proc.poll())
+                  return False
+          
+              def finish(self):
+                  if self.start is not None:
+                      # The CLI normally saves on its own. If it misses the requested limit,
+                      # ask for a clean stop and allow up to 42 s for the trace bundle to finalize.
+                      remaining = max(0, self.start + self.seconds + 4 - time.time())
+                      try:
+                          self.proc.wait(timeout=remaining)
+                      except sp.TimeoutExpired:
+                          pass
+                  else:
+                      event("recorder-start-deadline", label=self.label)
+                  rc = stop(self.proc)
+                  self.note.close()
+                  event("recorder-exit", label=self.label, rc=rc)
+                  return rc
+          
+          def export(trace):
+              if not trace.path.is_dir():
+                  event("trace-path-missing", label=trace.label)
+                  return {}
+              toc = out / (trace.label + ".toc.xml")
+              try:
+                  c = command(["xcrun", "xctrace", "export", "--input", str(trace.path), "--toc", "--output", str(toc)], timeout=30)
+                  (out / (trace.label + ".toc.log")).write_text(c.stdout)
+                  if c.returncode != 0:
+                      return {}
+                  root = ET.parse(toc).getroot()
+                  tables = sorted({t.attrib.get("schema", "") for t in root.iter("table")})
+                  wanted = [s for s in tables if (s == "time-profile" if kind == "time" else re.search(r"alloc|malloc", s, re.I))]
+                  event("trace-tables", label=trace.label, all=tables, exported=wanted)
+                  counts = {}
+                  for scheme in wanted[:5]:
+                      if not re.fullmatch(r"[A-Za-z0-9_-]+", scheme):
+                          continue
+                      file = out / f"{trace.label}.{scheme}.sample.xml"
+                      xpath = '/trace-toc/run/data/table[@schema="' + scheme + '"]'
+                      c = command(["xcrun", "xctrace", "export", "--input", str(trace.path), "--xpath", xpath,
+                                   "--output", str(file)], timeout=25)
+                      (out / (trace.label + "." + scheme + ".export.log")).write_text(c.stdout)
+                      if c.returncode == 0:
+                          count = 0
+                          for _, node in ET.iterparse(file, events=("end",)):
+                              count += node.tag == "row"
+                              node.clear()
+                          counts[scheme] = count
+                  return counts
+              except (OSError, ValueError, ET.ParseError, sp.TimeoutExpired) as error:
+                  event("trace-export-error", label=trace.label, error=str(error))
+                  return {}
+          
+          html_head = '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+          def page(title):
+              if title == "Throttle":
+                  return (html_head + '<title>Perf Throttle</title><h1>Perf Throttle</h1>'
+                          '<img src="/slow.svg" width="256" height="75" alt="Slow fixture">'
+                          '<script>addEventListener("load",()=>setTimeout(()=>{const n=performance.getEntriesByType("navigation")[0];'
+                          'const r=performance.getEntriesByName(location.origin+"/slow.svg")[0];'
+                          'navigator.sendBeacon("/beacon",JSON.stringify({load:n?.loadEventEnd,dcl:n?.domContentLoadedEventEnd,'
+                          'ttfb:n?.responseStart,body:r?(r.responseEnd-r.responseStart):null,'
+                          'transfer:r?.transferSize,paint:performance.getEntriesByType("paint").map(e=>[e.name,e.startTime])}));},50))'
+                          '</script>').encode()
+              return (html_head + f'<title>Perf {title}</title><style>article{{height:170px;margin:8px;'
+                      f'background:linear-gradient(30deg,#e8eafd,#ddeee5);font:24px system-ui}}</style><h1>Perf {title}</h1>'
+                      + "".join(f"<article>{title} fixture card {i}</article>" for i in range(1,161))).encode()
+          svg0 = b'<svg xmlns="http://www.w3.org/2000/svg" width="256" height="75"><rect width="256" height="75" fill="#5566cc"/><!--'
+          svg = svg0 + b"x" * (256*1024-len(svg0)-len(b"--></svg>")) + b"--></svg>"
+          
+          class Fixture(BaseHTTPRequestHandler):
+              def log_message(self, *_):
+                  pass
+              def reply(self, status, payload=b"", content_type="text/plain", slow=False):
+                  if slow:
+                      time.sleep(.650)
+                  self.send_response(status)
+                  self.send_header("Content-Type", content_type)
+                  self.send_header("Content-Length", str(len(payload)))
+                  self.send_header("Cache-Control", "no-store")
+                  self.end_headers()
+                  if slow:
+                      chunks = 4096
+                      for off in range(0,len(payload),chunks):
+                          part = payload[off:off+chunks]
+                          self.wfile.write(part)
+                          self.wfile.flush()
+                          time.sleep(len(part)/(96*1024))
+                  else:
+                      self.wfile.write(payload)
+          
+              def do_GET(self):
+                  path = url.urlsplit(self.path).path
+                  if path.startswith("/mark/"):
+                      key = path.rsplit("/", 1)[-1]
+                      marks[key] = time.time()
+                      event("xctest-marker", key=key)
+                      self.reply(200, b"ok")
+                  elif path.startswith("/flag/"):
+                      self.reply(200 if path.rsplit("/",1)[-1] in flags else 404)
+                  elif path in ["/Alpha", "/Beta", "/Throttle", "/slow.svg"]:
+                      start = time.time()
+                      network.append(path)
+                      payload = svg if path == "/slow.svg" else page(path[1:])
+                      ctype = "image/svg+xml" if path == "/slow.svg" else "text/html; charset=utf-8"
+                      slow = path in ["/Throttle", "/slow.svg"]
+                      event("fixture-request", path=path, bytes=len(payload), latency_ms=650 if slow else 0,
+                            cap_KiBps=96 if slow else None)
+                      try:
+                          self.reply(200, payload, ctype, slow)
+                          event("fixture-complete", path=path, duration=time.time()-start)
+                      except (ConnectionResetError, BrokenPipeError):
+                          event("fixture-disconnected", path=path)
+                  else:
+                      self.reply(404)
+          
+              def do_POST(self):
+                  if self.path == "/beacon":
+                      data = self.rfile.read(min(8192,int(self.headers.get("Content-Length","0"))))
+                      try:
+                          proof = json.loads(data)
+                          (out / "throttle-web-timings.json").write_text(json.dumps(proof,indent=2))
+                          marks["beacon"] = time.time()
+                          event("throttle-beacon", measurements=proof)
+                          self.reply(200)
+                      except (ValueError, OSError):
+                          self.reply(400)
+                  else:
+                      self.reply(404)
+          
+          def wait(key, seconds, proc=None):
+              deadline = time.monotonic()+seconds
+              while time.monotonic()<deadline:
+                  if key in marks:
+                      return marks[key]
+                  if proc and proc.poll() is not None:
+                      break
+                  time.sleep(.15)
+              raise RuntimeError(f"marker {key} not received within {seconds}s; tester status={proc.poll() if proc else None}")
+          
+          def flag(key):
+              flags[key] = time.time()
+              event("flag", key=key)
+          
+          def deeplink(page):
+              link = "boaz://open?" + url.urlencode({"url": base + "/" + page})
+              event("openurl", page=page)
+              r = command(["xcrun","simctl","openurl",sim,link])
+              if r.returncode != 0:
+                  raise RuntimeError(r.stdout)
+          
+          def app_pid():
+              status = command(["xcrun","simctl","spawn",sim,"launchctl","list"]).stdout
+              found = re.search(r"(?m)^(\d+)\s+\S+\s+UIKitApplication:"+re.escape(bundle)+r"\[",status)
+              return int(found.group(1)) if found else None
+          
+          def screenshot(name):
+              try:
+                  c=command(["xcrun","simctl","io",sim,"screenshot",str(out/(name+".png"))])
+                  if c.returncode:
+                      event("screenshot-failed", error=c.stdout)
+              except sp.TimeoutExpired:
+                  event("screenshot-timed-out", name=name)
+          
+          def cold():
+              installed = command(["xcrun","simctl","get_app_container",sim,bundle,"app"],check=True).stdout.strip()
+              executable = str(Path(installed)/"Boaz")
+              if not executable.startswith("/") or not Path(executable).is_file():
+                  raise RuntimeError("exact installed simulator executable missing")
+              choices = [bundle, executable] if kind == "time" else [executable, bundle]
+              for i, choice in enumerate(choices,1):
+                  if i > 1:
+                      command(["xcrun","simctl","terminate",sim,bundle])
+                      command(["xcrun","simctl","uninstall",sim,bundle],check=True)
+                      command(["xcrun","simctl","install",sim,app],timeout=35,check=True)
+                      installed = command(["xcrun","simctl","get_app_container",sim,bundle,"app"],check=True).stdout.strip()
+                      if choice != bundle:
+                          choice = str(Path(installed)/"Boaz")
+                  before = app_pid()
+                  event("cold-target-state", pid_before=before, choice=choice)
+                  if before is not None:
+                      raise RuntimeError("cold target already running")
+                  t=Trace(f"cold-{kind}-attempt{i}",["--launch","--",choice],16)
+                  try:
+                      if t.wait_start():
+                          time.sleep(2)
+                          event("cold-target-after-start", pid_after=app_pid())
+                          screenshot(f"cold-after-start-{i}")
+                  finally:
+                      t.finish()
+                  samples=export(t)
+                  event("samples", case=scenario, counts=samples)
+                  if t.start is not None and any(v > 0 for v in samples.values()):
+                      return True
+              return False
+          
+          def exercise():
+              server = ThreadingHTTPServer(("127.0.0.1",18788), Fixture)
+              threading.Thread(target=server.serve_forever,daemon=True).start()
+              test = {"switch":"testSwitch","scroll":"testScroll","throttle":"testThrottle"}[scenario]
+              p = group(["xcodebuild","-project","Boaz.xcodeproj","-scheme","Boaz-iOS","-configuration","Release",
+                         "-destination",f"id={sim}","-derivedDataPath",derived,"-parallel-testing-enabled","NO",
+                         "-resultBundlePath",str(out/"test.xcresult"),
+                         f"-only-testing:BoazIOSUITests/HostedProfileV3Tests/{test}",
+                         "CODE_SIGNING_ALLOWED=NO","CODE_SIGNING_REQUIRED=NO","test-without-building"],"xctest.log")
+              t = None
+              verified = False
+              try:
+                  wait("boot",90,p)
+                  if scenario in ["switch","scroll"]:
+                      deeplink("Alpha")
+                      wait("alpha",28,p)
+                  if scenario == "switch":
+                      deeplink("Beta")
+                      wait("beta",28,p)
+                  pid = app_pid()
+                  if not pid:
+                      raise RuntimeError("Boaz PID missing from simulator")
+                  duration = {"switch":65,"scroll":50,"throttle":24}[scenario]
+                  t=Trace(f"{scenario}-{kind}",["--attach",str(pid)],duration)
+                  started=t.wait_start(30)
+                  action_wall=time.time()
+                  if scenario == "switch":
+                      for i,page_name in enumerate(["Alpha","Beta","Alpha","Beta"]):
+                          deeplink(page_name)
+                          flag(f"switch{i}")
+                          wait(f"round{i}",14,p)
+                      if network.count("/Alpha") != 1 or network.count("/Beta") != 1:
+                          event("switch-network-reload", requests=network)
+                      verified=True
+                  elif scenario == "scroll":
+                      flag("start")
+                      wait("action-start",12,p)
+                      action_wall=marks["action-start"]
+                      wait("action-done",42,p)
+                      verified=True
+                  else:
+                      flag("start")
+                      deeplink("Throttle")
+                      wait("slow-visible",22,p)
+                      wait("beacon",12,p)
+                      flag("loaded")
+                      verified=True
+                  if app_pid() != pid:
+                      raise RuntimeError("Boaz PID changed during action")
+                  event("action-overlap", scenario=scenario, started=started, profile_wall=t.start,
+                        action_wall=action_wall, completed_wall=time.time(), app_pid=pid,
+                        within_requested_window=bool(t.start and time.time() <= t.start+duration))
+                  verified = bool(verified and t.start and time.time() <= t.start+duration)
+                  flag("release")
+                  try:
+                      rc=p.wait(timeout=18)
+                      event("xctest-exit", rc=rc)
+                      verified=verified and rc == 0
+                  except sp.TimeoutExpired:
+                      event("xctest-finish-timeout")
+                      verified=False
+              except (RuntimeError, sp.TimeoutExpired, OSError) as error:
+                  event("exercise-error", error=str(error))
+                  verified=False
+              finally:
+                  flag("release")
+                  if t:
+                      t.finish()
+                  stop(p,grace=5)
+                  server.shutdown()
+                  if (out/"test.xcresult").exists():
+                      try:
+                          c=command(["xcrun","xcresulttool","export","attachments","--path",str(out/"test.xcresult"),
+                                     "--output-path",str(out/"screens")],timeout=22)
+                          (out/"attachments.log").write_text(c.stdout)
+                      except sp.TimeoutExpired:
+                          event("attachments-export-timeout")
+              if t:
+                  counts=export(t)
+                  event("samples",case=scenario,counts=counts)
+                  return bool(verified and any(v > 0 for v in counts.values()))
+              return False
+          
+          ok=False
+          try:
+              ok=cold() if scenario == "cold" else exercise()
+          except Exception as error:
+              event("capture-error",type=type(error).__name__,error=str(error))
+          finally:
+              (out/"result.json").write_text(json.dumps({"case":scenario,"instrument":instrument,"verified":ok},indent=2))
+          sys.exit(0 if ok else 2)
+          PY
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+          derived="$RUNNER_TEMP/dd"
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release -destination "id=$sim" \
+            -derivedDataPath "$derived" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build-for-testing > "$out/build.log" 2>&1 || { tail -130 "$out/build.log"; exit 1; }
+          app="$(find "$derived/Build/Products/Release-iphonesimulator" -maxdepth 1 -name Boaz.app -print -quit)"
+          test -d "$app"
+          shasum -a 256 "$app/Boaz" > "$out/executable.sha256"
+          /usr/libexec/PlistBuddy -c 'Print :BoazCommit' "$app/Info.plist"
+          echo "$app" > "$RUNNER_TEMP/boaz-app"
+          cp Tests/BoazIOSUITests/HostedProfileV3Tests.swift "$RUNNER_TEMP/boaz-trace.py" "$out/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: boaz-edi88-v3-${{ matrix.kind }}-build
+          path: ${{ runner.temp }}/boaz-ios-perf/build
+          retention-days: 14
+      - name: Capture cold independently
+        if: steps.setup.outcome == 'success' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        env:
+          CAPTURE: cold
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          template="$(cat "$RUNNER_TEMP/boaz-template")"
+          app="$(cat "$RUNNER_TEMP/boaz-app")"
+          out="$RUNNER_TEMP/boaz-ios-perf/$CAPTURE"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/driver.log") 2>&1
+          sim="$(xcrun simctl clone "$template" "Boaz EDI88 $KIND $CAPTURE $GITHUB_RUN_ID")"
+          trap 'xcrun simctl shutdown "$sim" || true; xcrun simctl delete "$sim" || true' EXIT
+          xcrun simctl erase "$sim"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          echo "$sim" > "$out/sim-udid.txt"
+          xcrun simctl install "$sim" "$app"
+          python3 -u "$RUNNER_TEMP/boaz-trace.py" "$CAPTURE" "$KIND" "$sim" "$app" "$out" "$RUNNER_TEMP/dd"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.setup.outcome == 'success'
+        with:
+          name: boaz-edi88-v3-${{ matrix.kind }}-cold
+          path: ${{ runner.temp }}/boaz-ios-perf/cold
+          retention-days: 14
+      - name: Capture switch independently
+        if: steps.setup.outcome == 'success' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        env:
+          CAPTURE: switch
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          template="$(cat "$RUNNER_TEMP/boaz-template")"
+          app="$(cat "$RUNNER_TEMP/boaz-app")"
+          out="$RUNNER_TEMP/boaz-ios-perf/$CAPTURE"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/driver.log") 2>&1
+          sim="$(xcrun simctl clone "$template" "Boaz EDI88 $KIND $CAPTURE $GITHUB_RUN_ID")"
+          trap 'xcrun simctl shutdown "$sim" || true; xcrun simctl delete "$sim" || true' EXIT
+          xcrun simctl erase "$sim"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          echo "$sim" > "$out/sim-udid.txt"
+          xcrun simctl install "$sim" "$app"
+          python3 -u "$RUNNER_TEMP/boaz-trace.py" "$CAPTURE" "$KIND" "$sim" "$app" "$out" "$RUNNER_TEMP/dd"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.setup.outcome == 'success'
+        with:
+          name: boaz-edi88-v3-${{ matrix.kind }}-switch
+          path: ${{ runner.temp }}/boaz-ios-perf/switch
+          retention-days: 14
+      - name: Capture scroll independently
+        if: steps.setup.outcome == 'success' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        env:
+          CAPTURE: scroll
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          template="$(cat "$RUNNER_TEMP/boaz-template")"
+          app="$(cat "$RUNNER_TEMP/boaz-app")"
+          out="$RUNNER_TEMP/boaz-ios-perf/$CAPTURE"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/driver.log") 2>&1
+          sim="$(xcrun simctl clone "$template" "Boaz EDI88 $KIND $CAPTURE $GITHUB_RUN_ID")"
+          trap 'xcrun simctl shutdown "$sim" || true; xcrun simctl delete "$sim" || true' EXIT
+          xcrun simctl erase "$sim"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          echo "$sim" > "$out/sim-udid.txt"
+          xcrun simctl install "$sim" "$app"
+          python3 -u "$RUNNER_TEMP/boaz-trace.py" "$CAPTURE" "$KIND" "$sim" "$app" "$out" "$RUNNER_TEMP/dd"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.setup.outcome == 'success'
+        with:
+          name: boaz-edi88-v3-${{ matrix.kind }}-scroll
+          path: ${{ runner.temp }}/boaz-ios-perf/scroll
+          retention-days: 14
+      - name: Capture throttle independently
+        if: steps.setup.outcome == 'success' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: bash
+        env:
+          CAPTURE: throttle
+          KIND: ${{ matrix.kind }}
+        run: |
+          set -euo pipefail
+          template="$(cat "$RUNNER_TEMP/boaz-template")"
+          app="$(cat "$RUNNER_TEMP/boaz-app")"
+          out="$RUNNER_TEMP/boaz-ios-perf/$CAPTURE"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/driver.log") 2>&1
+          sim="$(xcrun simctl clone "$template" "Boaz EDI88 $KIND $CAPTURE $GITHUB_RUN_ID")"
+          trap 'xcrun simctl shutdown "$sim" || true; xcrun simctl delete "$sim" || true' EXIT
+          xcrun simctl erase "$sim"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          echo "$sim" > "$out/sim-udid.txt"
+          xcrun simctl install "$sim" "$app"
+          python3 -u "$RUNNER_TEMP/boaz-trace.py" "$CAPTURE" "$KIND" "$sim" "$app" "$out" "$RUNNER_TEMP/dd"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.setup.outcome == 'success'
+        with:
+          name: boaz-edi88-v3-${{ matrix.kind }}-throttle
+          path: ${{ runner.temp }}/boaz-ios-perf/throttle
+          retention-days: 14
+      - name: Report which captures actually verified
+        if: always() && steps.setup.outcome == 'success'
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/boaz-ios-perf" <<'PY'
+          import json, pathlib, sys
+          root=pathlib.Path(sys.argv[1])
+          ok=True
+          for case in ("cold","switch","scroll","throttle"):
+              f=root/case/"result.json"
+              verdict=json.loads(f.read_text()) if f.exists() else {"case":case,"verified":False,"reason":"no result (step or setup deadline)"}
+              print(json.dumps(verdict))
+              ok=ok and verdict["verified"]
+          sys.exit(0 if ok else 1)
+          PY
