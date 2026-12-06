@@ -90,6 +90,7 @@ struct RootView: View {
         }
         .tidyAISheets()
         .sheet(item: $model.popup) { PopupSheet(popup: $0) }
+        .sheet(item: $model.pdfDocument) { PDFViewerSheet(item: $0) }
         .fullScreenCover(isPresented: $model.showOnboarding) { OnboardingView() }
         .onChange(of: scenePhase) { _, phase in
             // Inactive, not background: Picture in Picture can only start while the app is still on screen.
