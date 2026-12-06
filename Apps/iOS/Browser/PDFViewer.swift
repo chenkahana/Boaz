@@ -1,4 +1,5 @@
 import PDFKit
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -36,60 +37,35 @@ struct PDFDocumentItem: Identifiable {
     }
 }
 
-/// Boaz's PDF viewer: PDFKit's pages, with Save (to Files), Share and Print along the bottom. Print sends the PDF
-/// itself, so it comes out as the document's pages, not as a rendering of a web page.
+/// Boaz's PDF viewer: the system's own Quick Look preview of the PDF, so Share (which carries Save to Files, AirDrop,
+/// Copy and Print), Markup and the page thumbnails are the native iOS ones, not our own buttons and file browser.
 struct PDFViewerSheet: View {
     let item: PDFDocumentItem
-    @Environment(\.dismiss) private var dismiss
-    @State private var exporting = false
 
     var body: some View {
-        NavigationStack {
-            PDFKitView(data: item.data)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(item.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button { exporting = true } label: { Label("Save", systemImage: "square.and.arrow.down") }
-                            .accessibilityIdentifier("Save PDF")
-                        Spacer()
-                        ShareLink(item: item.fileURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                            .accessibilityIdentifier("Share PDF")
-                        Spacer()
-                        Button { PDFPrint.present(item) } label: { Label("Print", systemImage: "printer") }
-                            .accessibilityIdentifier("Print PDF")
-                    }
-                }
-                .fileExporter(isPresented: $exporting, document: PDFFile(data: item.data), contentType: .pdf,
-                              defaultFilename: (item.name as NSString).deletingPathExtension) { _ in }
-        }
+        QuickLookPDF(url: item.fileURL).ignoresSafeArea()
     }
 }
 
-private struct PDFKitView: UIViewRepresentable {
-    let data: Data
+private struct QuickLookPDF: UIViewControllerRepresentable {
+    let url: URL
 
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
-        view.document = PDFDocument(data: data)
-        return view
+    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+
+    func makeUIViewController(context: Context) -> QLPreviewController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        return controller
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {}
-}
+    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
 
-private struct PDFFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.pdf] }
-    let data: Data
-
-    init(data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(url: URL) { self.url = url }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+    }
 }
 
 enum PDFPrint {
