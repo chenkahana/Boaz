@@ -50,7 +50,9 @@ final class PDFViewerUITests: XCTestCase {
 
     private func exerciseViewer(_ label: String) {
         let save = app.buttons["Save PDF"]
-        XCTAssertTrue(save.waitForExistence(timeout: 30), "\(label): Boaz's PDF viewer never opened")
+        let opened = save.waitForExistence(timeout: 30)
+        if !opened { attach("\(label) 0 viewer did not open") }
+        XCTAssertTrue(opened, "\(label): Boaz's PDF viewer never opened")
         XCTAssertTrue(app.buttons["Share PDF"].exists, "\(label): no Share")
         XCTAssertTrue(app.buttons["Print PDF"].exists, "\(label): no Print")
         settle(2)
@@ -95,6 +97,8 @@ final class PDFViewerUITests: XCTestCase {
         let button = app.webViews.buttons["Open blob PDF"]
         XCTAssertTrue(button.waitForExistence(timeout: 60), "The test page never loaded")
         button.tap()
+        settle(2)
+        attach("blob 00 right after tap")
         exerciseViewer("blob")
     }
 }
