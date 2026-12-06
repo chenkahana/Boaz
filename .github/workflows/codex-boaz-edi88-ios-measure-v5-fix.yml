@@ -1,0 +1,140 @@
+name: EDI-88 Boaz visible launch and switch recorder correction
+on:
+  push:
+    branches: [codex/boaz-edi88-ios-measure-v5-fix]
+permissions:
+  contents: read
+jobs:
+  capture:
+    name: ${{ matrix.kind }} direct hosted capture
+    runs-on: xcode-27
+    timeout-minutes: 72
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        kind: [launch, switch]
+    env:
+      KIND: ${{ matrix.kind }}
+      PIN: 6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+          path: product
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: harness
+      - name: Boot disposable simulator and build pinned product or scratch fixture
+        id: build
+        timeout-minutes: 46
+        shell: bash
+        working-directory: product
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$PIN"
+          out="$RUNNER_TEMP/edi88/build"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/setup.log") 2>&1
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
+          sw_vers
+          spec="$(xcrun simctl list devices available -j | jq -er '.devices | to_entries | map(select(.key|contains("SimRuntime.iOS-27-"))) | sort_by(.key) | reverse | [.[] as $r | $r.value[] | select(.isAvailable and (.name|startswith("iPhone"))) | {runtime:$r.key,name,udid}] | (map(select(.name=="iPhone 18 Pro Max")) + map(select(.name=="iPhone 17 Pro")) + .) | first | [.runtime,.name,.udid] | @tsv')"
+          IFS=$'\t' read -r runtime model template <<< "$spec"
+          echo "SIMULATOR: $runtime $model $template"
+          sim="$(xcrun simctl clone "$template" "Boaz direct perf $GITHUB_RUN_ID $KIND")"
+          printf 'SIM=%s\n' "$sim" >> "$GITHUB_ENV"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          xcrun xctrace list templates > "$out/templates.txt" 2>&1
+          curl -fsSL --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          (cd "$RUNNER_TEMP"; echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c; unzip -q xcodegen.zip)
+          h="../harness/Tools/perf/edi88-hosted-v5"
+          probe="$RUNNER_TEMP/edi88-probes"
+          mkdir -p "$probe"
+          xcrun swiftc -O "$h/screen.swift" -o "$probe/screen"
+          xcrun clang -O2 "$h/process-start.c" -o "$probe/process-start"
+          if [ "$KIND" != launch ]; then
+            cp "$h/EDI88Hosted.swift" Apps/iOS/App/
+            python3 "$h/patch.py"
+            git diff -- Apps/iOS/App/BoazApp.swift > "$out/fixture.patch"
+            cp Apps/iOS/App/EDI88Hosted.swift "$out/"
+          fi
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release -destination "id=$sim" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build > "$out/build.log" 2>&1 || { tail -125 "$out/build.log"; exit 1; }
+          app="$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator/Boaz.app"
+          test -x "$app/Boaz"
+          if [ "$KIND" = launch ]; then git diff --exit-code -- Apps/iOS/App Apps/iOS/Views; fi
+          shasum -a 256 "$app/Boaz" > "$out/executable.sha256"
+          echo "BOAZ_APP=$app" >> "$GITHUB_ENV"
+          echo "EDI88_PROBE_BIN=$probe" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: edi88-v5-${{ matrix.kind }}-build
+          path: ${{ runner.temp }}/edi88/build
+          retention-days: 14
+      - name: Capture cold-frame independently
+        if: always() && !cancelled() && steps.build.outcome == 'success' && matrix.kind == 'launch'
+        timeout-minutes: 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/edi88/cold-frame"
+          mkdir -p "$out"
+          cp harness/Tools/perf/edi88-hosted-v5/capture.py "$out/"
+          python3 -u "$out/capture.py" cold-frame time "$SIM" "$BOAZ_APP" "$out" 2>&1 | tee "$out/capture.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.kind == 'launch'
+        with:
+          name: edi88-v5-cold-frame
+          path: ${{ runner.temp }}/edi88/cold-frame
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Capture switch independently
+        if: always() && !cancelled() && steps.build.outcome == 'success' && matrix.kind == 'switch'
+        timeout-minutes: 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/edi88/switch"
+          mkdir -p "$out"
+          cp harness/Tools/perf/edi88-hosted-v5/capture.py "$out/"
+          python3 -u "$out/capture.py" switch time "$SIM" "$BOAZ_APP" "$out" 2>&1 | tee "$out/capture.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && matrix.kind == 'switch'
+        with:
+          name: edi88-v5-switch
+          path: ${{ runner.temp }}/edi88/switch
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Dispose of simulator
+        if: always()
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          if [ -n "${SIM:-}" ]; then
+            xcrun simctl shutdown "$SIM" || true
+            xcrun simctl delete "$SIM" || true
+          fi
+      - name: Print evidence dispositions
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/edi88" "$KIND" <<'PY'
+          import json, pathlib, sys
+          root=pathlib.Path(sys.argv[1])
+          kinds={"launch":["cold-frame"],"switch":["switch"]}
+          evidence={}
+          for case in kinds[sys.argv[2]]:
+              p=root/case/"result.json"
+              evidence[case]=json.loads(p.read_text()) if p.exists() else {"verified":False,"error":"No capture result"}
+              print(json.dumps(evidence[case],sort_keys=True))
+          required="cold-frame" if sys.argv[2]=="launch" else sys.argv[2]
+          sys.exit(0 if evidence[required]["verified"] else 1)
+          PY
