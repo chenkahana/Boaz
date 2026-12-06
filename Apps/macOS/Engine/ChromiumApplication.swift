@@ -233,6 +233,12 @@ private final class ChromiumApplication: NSObject {
         }
         try runtime.startCallbacks()
         LaunchTrace.mark("callbacks-started")
+        // Content-blocking assets take ~100-200 ms to prepare; every window waits for them, so start now, while the
+        // library loads, instead of after it. Later callers join this same request.
+        Task { @MainActor [runtime] in
+            try? await runtime.prepareBlockingAssets()
+            LaunchTrace.mark("blocking-assets-ready")
+        }
         try applyAutomaticPiPPreference()
         applyPageAssistantPreference()
         applyMenuShortcuts()
@@ -498,6 +504,7 @@ private final class ChromiumApplication: NSObject {
                 if !isPrivate, model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) {
                     await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
                 }
+                LaunchTrace.mark("cookies-imported")
                 guard !finished else {
                     releaseProfileIfUnused(profile)
                     if let parentProfile { releaseProfileIfUnused(parentProfile) }
@@ -514,6 +521,7 @@ private final class ChromiumApplication: NSObject {
                 do {
                     let window = try ChromiumAppWindow(runtime: runtime, profile: profile, model: model,
                                                         restoration: restoration, initialTabID: tabID)
+                    LaunchTrace.mark("app-window-created")
                     windows.append(window)
                     adopt(window)
                     created = true
