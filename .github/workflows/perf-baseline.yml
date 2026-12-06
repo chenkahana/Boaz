@@ -82,5 +82,6 @@ jobs:
             ${{ runner.temp }}/perf-out/interact.json
             ${{ runner.temp }}/perf-out/compare.json
             ${{ runner.temp }}/perf-out/compare.out
+            ${{ runner.temp }}/perf-out/mapprofile
             ${{ runner.temp }}/perf-out/profile
           retention-days: 14

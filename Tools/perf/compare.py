@@ -121,6 +121,7 @@ def _measure(kind, run, url, extra_tabs, tag):
         time.sleep(3)
         ws = sock(port, token, pages(port, token)[0])
         ws.call("Page.enable")
+        ws.call("Performance.enable")
         t0 = time.monotonic()
         ws.call("Page.navigate", url=url)
         loaded = None
@@ -133,8 +134,27 @@ def _measure(kind, run, url, extra_tabs, tag):
         res["wall_to_readyState_complete_s"] = round(loaded, 2) if loaded else None
         time.sleep(8)
         res["timing"] = json.loads(ev(ws, TIMING_JS))
+        def metrics():
+            r = ws.call("Performance.getMetrics")
+            return {m["name"]: m["value"] for m in r.get("metrics", [])}
+        res["page_metrics_after_load"] = metrics()
         _, cpu0 = tree(pid)
+        m0 = metrics()
+        # sample the busiest processes while the scroll runs
+        procs, _ = tree(pid)
+        ps = subprocess.run(["ps", "-o", "pid=,%cpu=,command=", "-p", ",".join(map(str, procs))], capture_output=True, text=True).stdout.splitlines()
+        top = sorted((l.split(None, 2) for l in ps if len(l.split(None, 2)) == 3), key=lambda r: -float(r[1]))[:3]
+        outdir = Path(run) / "mapprofile"
+        outdir.mkdir(exist_ok=True)
+        samplers = [subprocess.Popen(["sample", r[0], "5", "-file", str(outdir / f"{kind}-{r[0]}.sample.txt")],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for r in top]
+        res["sampled"] = [{"pid": r[0], "cpu_pct_at_start": r[1], "cmd": r[2][:140]} for r in top]
         gaps = json.loads(ev(ws, SCROLL_JS))[1:]
+        for sp in samplers:
+            try: sp.wait(timeout=30)
+            except Exception: pass
+        m1 = metrics()
+        res["page_metrics_scroll_delta"] = {k: round(m1[k] - m0.get(k, 0), 3) for k in m1 if k.endswith("Duration") or k in ("Nodes", "JSHeapUsedSize")}
         _, cpu1 = tree(pid)
         res["scroll"] = {"frames": len(gaps), "fps_avg": round(1000 * len(gaps) / sum(gaps), 1),
                          "gap_ms_median": round(statistics.median(gaps), 1),
