@@ -145,10 +145,17 @@ iPad screenshots aren't needed for an iPhone-only app.
 4. Fill the listing from this file, upload the screenshots, answer App Privacy and Age Rating as above.
 5. Add the build to the version and **Submit for Review**.
 
-## Xcode Cloud
+## TestFlight
 
-Not used: builds go from `make archive` straight to App Store review, with no TestFlight or beta step (Chen,
-2026-11-30). The `Boaz-iOS` Xcode Cloud workflow stays off. `ci_scripts/` is left in the repo unused.
+Boaz has been on TestFlight since 2026-12-02 (1.5.0 build 10), and the 2026-11-30 no-TestFlight note no longer applies. An earlier upload workflow lived only on the branch `work/ios-upload` (run 2026-12-04, build 202612042008); the lane below is the same steps on the release branch, so it is the one to use. The lane is
+`.github/workflows/ios-testflight.yml` (iPhone TestFlight): run it from Actions, choosing the branch in "Use workflow
+from". It archives `Boaz-iOS` on a hosted Mac, signs automatically with the App Store Connect API key in the repo
+secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`) and uploads the build to TestFlight. The build number is the UTC
+timestamp (`YYYYMMDDHHMM`), always above build 10 and every earlier upload; `MARKETING_VERSION` stays as in
+`project.yml`. The lane never submits for App Review: that step stays Chen's word (the owner checklist above). Builds appear in the TestFlight app for the testers listed in App Store
+Connect after Apple finishes processing, usually within about 15 minutes.
+
+The `Boaz-iOS` Xcode Cloud workflow stays off. `ci_scripts/` is left in the repo unused.
 
 ## Crash review
 
