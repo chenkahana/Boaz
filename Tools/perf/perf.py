@@ -841,7 +841,14 @@ def measure_memory(app_path: Path, run_root: Path) -> dict:
 def cmd_prepare(args: argparse.Namespace) -> None:
     run_root = Path(args.run_dir)
     run_root.mkdir(parents=True, exist_ok=True)
-    dmg_path = download_dmg(args.dmg_tag, DEFAULT_RUN_ROOT / ".cache")
+    if getattr(args, "dmg_path", None):
+        dmg_path = Path(args.dmg_path).resolve()
+        verify = subprocess.run(["shasum", "-a", "256", "-c", "Boaz.dmg.sha256"], cwd=dmg_path.parent,
+                                capture_output=True, text=True)
+        if verify.returncode != 0:
+            raise Abort(f"{dmg_path} failed shasum -c:\n{verify.stdout}{verify.stderr}")
+    else:
+        dmg_path = download_dmg(args.dmg_tag, DEFAULT_RUN_ROOT / ".cache")
     app_path = stage_isolated_copy(dmg_path, run_root)
     build_seed_tool()
     guard_no_other_dev_instance_running()
@@ -970,6 +977,7 @@ def main() -> None:
 
     prep = add("prepare", cmd_prepare)
     prep.add_argument("--dmg-tag", default="v0.4.48")
+    prep.add_argument("--dmg-path", default=None, help="measure this local DMG (Boaz.dmg.sha256 beside it) instead of a release")
 
     check = add("guard-check", cmd_guard_check)
     check.add_argument("--app", default=None, help="optional staged .app to also check for empty entitlements")
@@ -984,6 +992,7 @@ def main() -> None:
 
     all_p = add("all", cmd_all, needs_n=True)
     all_p.add_argument("--dmg-tag", default="v0.4.48")
+    all_p.add_argument("--dmg-path", default=None, help="measure this local DMG (Boaz.dmg.sha256 beside it) instead of a release")
     all_p.add_argument("--local-only", action="store_true")
     all_p.add_argument("--include-accessibility-rows", action="store_true",
                         help=f"also run typing/archive (needs an Accessibility grant for this host; "

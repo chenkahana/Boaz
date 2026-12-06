@@ -1,0 +1,65 @@
+name: Perf baseline
+
+# Measurement only (EDI-68 epic): runs Tools/perf against a Release dry-run DMG on a throwaway hosted Mac and keeps
+# the numbers and profiles as an artifact. It never builds, signs, publishes or touches any real library.
+on:
+  push:
+    branches: ["perf/**"]
+    paths:
+      - .github/workflows/perf-baseline.yml
+  workflow_dispatch:
+    inputs:
+      dmg_run:
+        description: Release dry-run id whose Boaz-0.5.0 DMG artifact to measure
+        default: "47581163036"
+      samples:
+        description: Samples per row after one discarded warm-up
+        default: "7"
+
+permissions:
+  contents: read
+
+jobs:
+  perf:
+    runs-on: xcode-27
+    timeout-minutes: 50
+    env:
+      DMG_RUN: ${{ inputs.dmg_run || '47581163036' }}
+      SAMPLES: ${{ inputs.samples || '7' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          sw_vers
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+
+      - name: Download the DMG
+        run: |
+          gh run download "$DMG_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/dmg"
+          (cd "$RUNNER_TEMP/dmg" && shasum -a 256 -c Boaz.dmg.sha256)
+
+      - name: Table rows (launch, new tab, many tabs, memory)
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-out"
+          python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" all --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg" -N "$SAMPLES" | tee "$RUNNER_TEMP/perf-out/stdout.md"
+
+      - name: Profiles (launch and tab-open call trees, footprint, Time Profiler)
+        if: always()
+        run: python3 Tools/perf/profile.py --run-dir "$RUNNER_TEMP/perf-out" --tabs 30
+
+      - name: Upload numbers and profiles
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: boaz-perf-baseline
+          path: |
+            ${{ runner.temp }}/perf-out/results.json
+            ${{ runner.temp }}/perf-out/results.md
+            ${{ runner.temp }}/perf-out/stdout.md
+            ${{ runner.temp }}/perf-out/profile
+          retention-days: 14
