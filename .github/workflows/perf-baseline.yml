@@ -7,6 +7,7 @@ on:
     branches: ["perf/**"]
     paths:
       - .github/workflows/perf-baseline.yml
+      - Tools/perf/interact.py
   workflow_dispatch:
     inputs:
       dmg_run:
@@ -48,6 +49,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/perf-out"
           python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" all --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg" -N "$SAMPLES" | tee "$RUNNER_TEMP/perf-out/stdout.md"
 
+      - name: Interaction rows (tab switch, scroll, throttled page load)
+        if: always()
+        run: python3 Tools/perf/interact.py --run-dir "$RUNNER_TEMP/perf-out" | tee "$RUNNER_TEMP/perf-out/interact.out"
+
       - name: Profiles (launch and tab-open call trees, footprint, Time Profiler)
         if: always()
         run: python3 Tools/perf/profile.py --run-dir "$RUNNER_TEMP/perf-out" --tabs 30
@@ -61,5 +66,6 @@ jobs:
             ${{ runner.temp }}/perf-out/results.json
             ${{ runner.temp }}/perf-out/results.md
             ${{ runner.temp }}/perf-out/stdout.md
+            ${{ runner.temp }}/perf-out/interact.json
             ${{ runner.temp }}/perf-out/profile
           retention-days: 14
