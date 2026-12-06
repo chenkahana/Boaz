@@ -152,8 +152,7 @@ Chen reversed the no-TestFlight rule on 2026-12-06 so he can test iPhone builds 
 from". It archives `Boaz-iOS` on a hosted Mac, signs automatically with the App Store Connect API key in the repo
 secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`) and uploads the build to TestFlight. The build number is the UTC
 timestamp (`YYYYMMDDHHMM`), always above build 10 and every earlier upload; `MARKETING_VERSION` stays as in
-`project.yml`. The lane never submits for App Review: that step stays Chen's word (see
-[Submit](#submit-for-review) and the 0.5.0 rules). Builds appear in the TestFlight app for the testers listed in App Store
+`project.yml`. The lane never submits for App Review: that step stays Chen's word (the owner checklist above). Builds appear in the TestFlight app for the testers listed in App Store
 Connect after Apple finishes processing, usually within about 15 minutes.
 
 The `Boaz-iOS` Xcode Cloud workflow stays off. `ci_scripts/` is left in the repo unused.
