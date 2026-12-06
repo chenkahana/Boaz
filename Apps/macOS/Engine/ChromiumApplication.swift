@@ -232,6 +232,7 @@ private final class ChromiumApplication: NSObject {
             drainExternalURLs()
         }
         try runtime.startCallbacks()
+        LaunchTrace.mark("callbacks-started")
         try applyAutomaticPiPPreference()
         applyPageAssistantPreference()
         applyMenuShortcuts()
@@ -252,8 +253,10 @@ private final class ChromiumApplication: NSObject {
         }, openTab: { [weak self] tabID in
             Task { @MainActor in await self?.openScene("main", url: nil, tabID: tabID) }
         })
+        LaunchTrace.mark("menu-and-automation-ready")
         legacyDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-        Task { @MainActor in _ = await ensureMainWindow() }
+        LaunchTrace.mark("legacy-delegate-done")
+        Task { @MainActor in _ = await ensureMainWindow(); LaunchTrace.mark("main-window-ready") }
     }
 
     /// `profileID`'s `ChromiumBackgroundWindow`, opened at `url` on first use.
@@ -422,11 +425,14 @@ private final class ChromiumApplication: NSObject {
             }
             explicitProfileID = tab.profileID ?? "default"
         }
+        LaunchTrace.mark("model-start-begin")
         await model.start()
+        LaunchTrace.mark("model-start-done")
         while model.sidebar.spaces.isEmpty && model.loadError == nil {
             guard !finished else { return }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        LaunchTrace.mark("library-loaded")
         guard !finished else { return }
         if let error = model.loadError { showError(error); return }
         switch id {
@@ -738,11 +744,16 @@ public func boazApplicationStart(_ api: UnsafePointer<BoazHostAPI>?) -> BoazHost
     return MainActor.assumeIsolated {
         guard chromiumApplication == nil else { return BOAZ_HOST_UNAVAILABLE }
         do {
+            LaunchTrace.mark("host-start")
             try ChromiumLegacyStore.importMissingPreferences()
+            LaunchTrace.mark("imported-preferences")
             try ChromiumLegacyStore.importWebKitData()
+            LaunchTrace.mark("imported-webkit-data")
             let app = try ChromiumApplication(runtime: ChromiumRuntime(api: api))
+            LaunchTrace.mark("application-created")
             chromiumApplication = app
             try app.start()
+            LaunchTrace.mark("application-started")
             return BOAZ_HOST_OK
         } catch {
             let alert = NSAlert()
