@@ -1022,7 +1022,7 @@ final class AppModel {
                 pdfDocument = item
             } catch {
                 Self.log.error("PDF open failed: \(String(describing: error))")
-                showToast("Couldn't open the PDF. Try again. [debug: \(error)]")
+                showToast("Couldn't open the PDF. Try again.")
             }
         }
     }
