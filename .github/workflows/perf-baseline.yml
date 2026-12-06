@@ -1,6 +1,6 @@
 name: Perf baseline
 
-# Measurement only (EDI-68 epic): runs Tools/perf against a Release dry-run DMG on a throwaway hosted Mac and keeps
+# Measurement only (EDI-88 epic): runs Tools/perf against a Release dry-run DMG on a throwaway hosted Mac and keeps
 # the numbers and profiles as an artifact. It never builds, signs, publishes or touches any real library.
 on:
   push:
