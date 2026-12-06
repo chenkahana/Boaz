@@ -13,7 +13,7 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
     /// its scripts run.
     let hostPopups: @MainActor () -> Void
     let onDownload: @MainActor (URLResponse) -> Void
-    /// A PDF for the tab itself (a link, a download button, a `blob:` URL): Boaz's own viewer shows it, because WebKit's
+    /// A PDF the page opened (a link, a download button, a `blob:` URL; the response doesn't say which frame, so a PDF in a frame opens here too): Boaz's own viewer shows it, because WebKit's
     /// in-page one has no Save, Share or Print.
     let onPDF: @MainActor (URLResponse) -> Void
     let onExternalLinkFailure: @MainActor () -> Void
@@ -61,7 +61,7 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
 
     @MainActor
     func decidePolicy(for response: WebPage.NavigationResponse) async -> WKNavigationResponsePolicy {
-        if response.isForMainFrame, response.response.mimeType?.lowercased() == "application/pdf" {
+        if response.response.mimeType?.lowercased() == "application/pdf" {
             onPDF(response.response)
             return .cancel
         }
