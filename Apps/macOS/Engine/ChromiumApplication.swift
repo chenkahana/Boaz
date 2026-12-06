@@ -232,6 +232,13 @@ private final class ChromiumApplication: NSObject {
             drainExternalURLs()
         }
         try runtime.startCallbacks()
+        LaunchTrace.mark("callbacks-started")
+        // Content-blocking assets take ~100-200 ms to prepare; every window waits for them, so start now, while the
+        // library loads, instead of after it. Later callers join this same request.
+        Task { @MainActor [runtime] in
+            try? await runtime.prepareBlockingAssets()
+            LaunchTrace.mark("blocking-assets-ready")
+        }
         try applyAutomaticPiPPreference()
         applyPageAssistantPreference()
         applyMenuShortcuts()
@@ -252,8 +259,10 @@ private final class ChromiumApplication: NSObject {
         }, openTab: { [weak self] tabID in
             Task { @MainActor in await self?.openScene("main", url: nil, tabID: tabID) }
         })
+        LaunchTrace.mark("menu-and-automation-ready")
         legacyDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-        Task { @MainActor in _ = await ensureMainWindow() }
+        LaunchTrace.mark("legacy-delegate-done")
+        Task { @MainActor in _ = await ensureMainWindow(); LaunchTrace.mark("main-window-ready") }
     }
 
     /// `profileID`'s `ChromiumBackgroundWindow`, opened at `url` on first use.
@@ -422,11 +431,14 @@ private final class ChromiumApplication: NSObject {
             }
             explicitProfileID = tab.profileID ?? "default"
         }
+        LaunchTrace.mark("model-start-begin")
         await model.start()
+        LaunchTrace.mark("model-start-done")
         while model.sidebar.spaces.isEmpty && model.loadError == nil {
             guard !finished else { return }
             try? await Task.sleep(for: .milliseconds(50))
         }
+        LaunchTrace.mark("library-loaded")
         guard !finished else { return }
         if let error = model.loadError { showError(error); return }
         switch id {
@@ -492,6 +504,7 @@ private final class ChromiumApplication: NSObject {
                 if !isPrivate, model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) {
                     await ChromiumLegacyStore.importWebKitCookies(runtime: runtime, profile: profile, model: model)
                 }
+                LaunchTrace.mark("cookies-imported")
                 guard !finished else {
                     releaseProfileIfUnused(profile)
                     if let parentProfile { releaseProfileIfUnused(parentProfile) }
@@ -508,6 +521,7 @@ private final class ChromiumApplication: NSObject {
                 do {
                     let window = try ChromiumAppWindow(runtime: runtime, profile: profile, model: model,
                                                         restoration: restoration, initialTabID: tabID)
+                    LaunchTrace.mark("app-window-created")
                     windows.append(window)
                     adopt(window)
                     created = true
@@ -738,11 +752,16 @@ public func boazApplicationStart(_ api: UnsafePointer<BoazHostAPI>?) -> BoazHost
     return MainActor.assumeIsolated {
         guard chromiumApplication == nil else { return BOAZ_HOST_UNAVAILABLE }
         do {
+            LaunchTrace.mark("host-start")
             try ChromiumLegacyStore.importMissingPreferences()
+            LaunchTrace.mark("imported-preferences")
             try ChromiumLegacyStore.importWebKitData()
+            LaunchTrace.mark("imported-webkit-data")
             let app = try ChromiumApplication(runtime: ChromiumRuntime(api: api))
+            LaunchTrace.mark("application-created")
             chromiumApplication = app
             try app.start()
+            LaunchTrace.mark("application-started")
             return BOAZ_HOST_OK
         } catch {
             let alert = NSAlert()
