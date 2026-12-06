@@ -37,6 +37,9 @@ jobs:
       CANDIDATE_COMMIT: ${{ inputs.candidate_commit || '6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0' }}
       CANDIDATE_BUILD: ${{ inputs.candidate_build || '202612052320' }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Verify and exercise the isolated update
         shell: bash
         run: |
@@ -52,7 +55,7 @@ jobs:
           exec > >(tee -a "$out/run.log") 2>&1
           app="$PWD/install/Boaz.app"
           key() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist"; }
-          port=17652
+          port=8765
           server=
           cleanup() {
             if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
@@ -113,6 +116,135 @@ jobs:
           enclosure.set('url', f'http://localhost:{sys.argv[1]}/Boaz.dmg')
           tree.write('feed/local.xml', encoding='utf-8', xml_declaration=True)
           PY
+          cat > "$PWD/sparkle-library.py" <<'PYTHON_FIXTURE'
+          """Synthetic profile only; invoked from the hosted Sparkle XCTest."""
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import plistlib
+          import sqlite3
+          import subprocess
+          import sys
+          import uuid
+
+          SUPPORT = Path.home() / "Library/Application Support/Boaz"
+          DB = SUPPORT / "boaz.sqlite"
+          DOMAIN = Path.home() / "Library/Preferences/com.chenkahana.boaz"
+          PREFS = {"searchEngine": ("-string", "bing"),
+                   "archiveAfter": ("-int", 2592000),
+                   "sidebarTextSize": ("-float", 19.0)}
+          BOOKMARKS = tuple(f"A0000000-0000-4000-8000-00000000000{i}" for i in range(1, 5))
+          HISTORY = tuple(f"C0000000-0000-4000-8000-00000000000{i}" for i in range(1, 6))
+
+
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+
+
+          def prepare(root, origin):
+              extension = root / "fixture-extension"
+              extension.mkdir()
+              token = uuid.uuid4().hex
+              (root / "fixture-token").write_text(token)
+              (extension / "manifest.json").write_text(json.dumps({
+                  "manifest_version": 3, "name": "Sparkle Library Fixture", "version": "1.0",
+                  "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["probe.js"]}],
+              }))
+              for phase in ("before", "after"):
+                  (root / f"feed/sparkle-probe-{phase}.html").write_text(
+                      f"<!doctype html><title>Sparkle fixture {phase}</title><p>Sparkle fixture</p>")
+                  (root / f"feed/sparkle-extension-{token}-{phase}.txt").write_text("ok\n")
+              (extension / "probe.js").write_text(f"""
+          const phase = location.pathname.match(/^\\/sparkle-probe-(before|after)\\.html$/)?.[1];
+          if (location.origin === {json.dumps(origin)} && phase)
+            fetch("/sparkle-extension-{token}-" + phase + ".txt", {{cache: "no-store"}});
+          """)
+
+
+          def seed(seeder):
+              require(DB.is_file() and DB.stat().st_size > 0, "SETUP: signed 0.4.48 did not create its library")
+              subprocess.run([sys.executable, seeder, "seed", DB], check=True)
+              for key, (flag, value) in PREFS.items():
+                  subprocess.run(["/usr/bin/defaults", "write", DOMAIN, key, flag, str(value)], check=True)
+
+
+          def rows(db, table, ids, columns, stage):
+              placeholders = ",".join("?" for _ in ids)
+              actual = [dict(row) for row in db.execute(
+                  f"SELECT id, {columns} FROM {table} WHERE id IN ({placeholders}) ORDER BY id", ids)]
+              require([row["id"] for row in actual] == list(ids),
+                      f"{stage}: missing seeded rows in {table}: {[row['id'] for row in actual]}")
+              return actual
+
+
+          def capture(stage, root):
+              require(DB.is_file() and DB.stat().st_size > 0, f"{stage}: library not found")
+              with sqlite3.connect(DB.as_uri() + "?mode=ro", uri=True) as db:
+                  db.row_factory = sqlite3.Row
+                  profiles = db.execute("SELECT id FROM profile WHERE isDefault=1 AND deletedAt IS NULL").fetchall()
+                  require(len(profiles) == 1, f"{stage}: expected one active default profile")
+                  profile = profiles[0]["id"]
+                  bookmarks = rows(db, "sidebarItem", BOOKMARKS,
+                                   "profileID, spaceID, parentID, kind, title, url, deletedAt", stage)
+                  history = rows(db, "historyVisit", HISTORY, "profileID, title, url, visitedAt", stage)
+                  require(all(r["profileID"] == profile for r in bookmarks + history), f"{stage}: wrong profile")
+                  require(all(r["deletedAt"] is None for r in bookmarks), f"{stage}: bookmark fixture is deleted")
+                  require([r["kind"] for r in bookmarks] == ["folder", "tab", "folder", "tab"]
+                          and [r["parentID"] for r in bookmarks[1:]] == [BOOKMARKS[0], BOOKMARKS[0], BOOKMARKS[2]],
+                          f"{stage}: nested bookmark tree is invalid")
+                  pinned = db.execute("SELECT containerKind FROM sidebarItem WHERE id=? AND deletedAt IS NULL",
+                                      (bookmarks[0]["parentID"],)).fetchone()
+                  require(pinned and pinned["containerKind"] == "pinned", f"{stage}: bookmarks not in pinned container")
+
+              with Path(str(DOMAIN) + ".plist").open("rb") as file:
+                  persisted = plistlib.load(file)
+              prefs = {key: persisted.get(key) for key in PREFS}
+              require(prefs == {k: v[1] for k, v in PREFS.items()}, f"{stage}: preferences differ: {prefs}")
+
+              extension = (root / "fixture-extension").resolve()
+              ext_hash = hashlib.sha256(os.fsencode(extension)).hexdigest()[:32]
+              ext_id = "".join(chr(ord("a") + int(c, 16)) for c in ext_hash)
+              chromium = SUPPORT / "Chromium" / ("Boaz-" + hashlib.sha256(profile.encode()).hexdigest().upper())
+              settings = {}
+              for name in ("Preferences", "Secure Preferences"):
+                  file = chromium / name
+                  if file.is_file():
+                      settings.update(json.loads(file.read_text()).get("extensions", {}).get("settings", {}))
+              entry = settings.get(ext_id, {})
+              require(entry.get("location") == 4 and entry.get("state", 1) == 1 and not entry.get("disable_reasons"),
+                      f"{stage}: fixture extension {ext_id} is missing or disabled in profile {profile}")
+              require(Path(entry.get("path", "")).resolve() == extension, f"{stage}: extension path changed")
+              token = (root / "fixture-token").read_text()
+              phase = {"before": "before", "after": "after"}[stage]
+              beacon = f'"GET /sparkle-extension-{token}-{phase}.txt HTTP/1.1" 200'
+              require(beacon in (root / "evidence/requests.log").read_text(),
+                      f"{stage}: no successful content-script beacon")
+              return dict(profile=profile, bookmarks=bookmarks, history=history, prefs=prefs,
+                          extension={"id": ext_id, "path": str(extension),
+                                     "location": entry["location"], "state": entry.get("state", 1)})
+
+
+          if __name__ == "__main__":
+              mode, *args = sys.argv[1:]
+              if mode == "prepare":
+                  prepare(Path(args[0]).resolve(), args[1])
+              elif mode == "seed":
+                  seed(args[0])
+              elif mode in ("before", "after"):
+                  root = Path(args[0]).resolve()
+                  current = capture(mode, root)
+                  (root / f"evidence/library-{mode}.json").write_text(json.dumps(current, indent=2, sort_keys=True))
+                  if mode == "after":
+                      before = json.loads((root / "evidence/library-before.json").read_text())
+                      changed = [k for k, v in before.items() if current.get(k) != v]
+                      require(not changed, f"PRESERVATION: changed fixture data after Sparkle: {changed}")
+                      print("SPARKLE_LIBRARY_PRESERVED: history=5 bookmarks=2 folders=2 extensions=1 preferences=3")
+              else:
+                  raise SystemExit(f"unknown fixture mode: {mode}")
+          PYTHON_FIXTURE
+          python3 "$PWD/sparkle-library.py" prepare "$PWD" "http://127.0.0.1:$port"
           python3 -u -m http.server "$port" --bind 127.0.0.1 --directory "$PWD/feed" >> "$out/requests.log" 2>&1 &
           server=$!
           ready=0
@@ -162,10 +294,83 @@ jobs:
           import AppKit
           import XCTest
           final class SparkleFlow: XCTestCase {
-              func testSignedInAppReplacementAndRelaunch() throws {
+                        func waitFor(_ seconds: TimeInterval, _ condition: () -> Bool) -> Bool {
+                            let deadline = Date().addingTimeInterval(seconds)
+                            while Date() < deadline {
+                                if condition() { return true }
+                                Thread.sleep(forTimeInterval: 0.25)
+                            }
+                            return condition()
+                        }
+
+                        func runningCopy(_ url: URL) -> NSRunningApplication? {
+                            NSRunningApplication.runningApplications(withBundleIdentifier: "com.chenkahana.boaz")
+                                .first { $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath()
+                                    == url.standardizedFileURL.resolvingSymlinksInPath() }
+                        }
+
+                        func quit(_ url: URL) throws {
+                            let running = try XCTUnwrap(runningCopy(url), "Expected isolated Boaz copy to be running")
+                            XCTAssertTrue(running.terminate(), "Could not request graceful quit of the isolated Boaz")
+                            XCTAssertTrue(waitFor(30) { runningCopy(url) == nil }, "Boaz did not quit to flush its profile")
+                        }
+
+                        func fixture(_ env: [String: String], _ arguments: [String]) throws {
+                            let process = Process()
+                            process.executableURL = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_PYTHON"]))
+                            process.arguments = [try XCTUnwrap(env["BOAZ_TEST_FIXTURE"])] + arguments
+                            try process.run()
+                            process.waitUntilExit()
+                            XCTAssertEqual(process.terminationStatus, 0, "Fixture step failed: \(arguments[0])")
+                        }
+
+                        func navigate(_ app: XCUIApplication, to url: String) {
+                            app.windows.firstMatch.typeKey("l", modifierFlags: .command)
+                            app.typeText(url + "\n")
+                        }
+
+                        func loadFixtureExtension(_ app: XCUIApplication, directory: String) {
+                            navigate(app, to: "chrome://extensions")
+                            let developer = app.descendants(matching: .any).matching(
+                                NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@", "Developer mode", "Developer mode")
+                            ).firstMatch
+                            let load = app.buttons.matching(
+                                NSPredicate(format: "label CONTAINS[c] %@ OR title CONTAINS[c] %@", "Load unpacked", "Load unpacked")
+                            ).firstMatch
+                            XCTAssertTrue(developer.waitForExistence(timeout: 20), "Setup: chrome://extensions did not open")
+                            if !load.waitForExistence(timeout: 3) { developer.click() }
+                            XCTAssertTrue(load.waitForExistence(timeout: 10), "Setup: no Load unpacked control")
+                            load.click()
+                            Thread.sleep(forTimeInterval: 2)
+                            app.typeKey("g", modifierFlags: [.command, .shift])
+                            Thread.sleep(forTimeInterval: 1)
+                            app.typeText(directory + "\n")
+                            Thread.sleep(forTimeInterval: 1)
+                            let select = app.buttons.matching(NSPredicate(format: "title IN %@ OR label IN %@",
+                                                                            ["Select", "Open"], ["Select", "Open"])).firstMatch
+                            XCTAssertTrue(select.waitForExistence(timeout: 10), "Setup: extension folder chooser missing")
+                            select.click()
+                        }
+
+                        func probe(_ app: XCUIApplication, root: URL, origin: String, phase: String) throws {
+                            let token = try String(contentsOf: root.appendingPathComponent("fixture-token"), encoding: .utf8)
+                            let log = root.appendingPathComponent("evidence/requests.log")
+                            let entry = "\"GET /sparkle-extension-\(token)-\(phase).txt HTTP/1.1\" 200"
+                            XCTAssertFalse((try? String(contentsOf: log, encoding: .utf8))?.contains(entry) == true,
+                                           "The phase beacon must be fresh")
+                            navigate(app, to: origin + "/sparkle-probe-\(phase).html")
+                            XCTAssertTrue(waitFor(25) {
+                                (try? String(contentsOf: log, encoding: .utf8))?.contains(entry) == true
+                            }, "\(phase): fixture extension did not execute in the old profile")
+                        }
+
+              func testPopulatedLibrarySurvivesSparkle() throws {
                   continueAfterFailure = false
                   let env = ProcessInfo.processInfo.environment
                   let expectedBuild = try XCTUnwrap(env["BOAZ_TEST_CANDIDATE_BUILD"])
+                  let root = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_ROOT"]))
+                  let origin = try XCTUnwrap(env["BOAZ_TEST_ORIGIN"])
+                  let seeder = try XCTUnwrap(env["BOAZ_TEST_SEEDER"])
                   let url = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_APP"]))
                   let out = URL(fileURLWithPath: try XCTUnwrap(env["BOAZ_TEST_EVIDENCE"]))
                   let app = XCUIApplication(url: url)
@@ -175,7 +380,21 @@ jobs:
                   func shot(_ name: String) throws {
                       try XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent(name + ".png"))
                   }
+                  let db = FileManager.default.homeDirectoryForCurrentUser
+                      .appendingPathComponent("Library/Application Support/Boaz/boaz.sqlite")
+                  XCTAssertTrue(waitFor(30) { FileManager.default.fileExists(atPath: db.path) },
+                                "Setup: no old library after bootstrapping")
+                  try quit(url)
+                  try fixture(env, ["seed", seeder])
+                  app.launch()
+                  XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 35), "Seeded old Boaz has a window")
+                  loadFixtureExtension(app, directory: root.appendingPathComponent("fixture-extension").path)
+                  try probe(app, root: root, origin: origin, phase: "before")
                   try shot("01-old")
+                  try quit(url)
+                  try fixture(env, ["before", root.path])
+                  app.launch()
+                  XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 35), "Seeded 0.4.48 relaunched before update")
                   let menu = app.menuBars.menuBarItems["Boaz"].firstMatch
                   XCTAssertTrue(menu.waitForExistence(timeout: 10), "Boaz app menu")
                   menu.click()
@@ -198,12 +417,15 @@ jobs:
                           relaunch.click()
                       }
                       if let dict = NSDictionary(contentsOf: p), dict["CFBundleVersion"] as? String == expectedBuild,
-                          NSRunningApplication.runningApplications(withBundleIdentifier: "com.chenkahana.boaz").contains(where: {
-                              $0.executableURL?.lastPathComponent == "Boaz Browser"
-                          }) {
-                          sleep(2)
+                          runningCopy(url)?.executableURL?.lastPathComponent == "Boaz Browser" {
+                          XCTAssertTrue(app.windows.firstMatch.waitForExistence(timeout: 35), "Updated app has no window")
                           try shot("04-relaunched")
                           print("SPARKLE_REPLACED_AND_RELAUNCHED build=\(expectedBuild)")
+                          // No seed, extension load, or explicit app.launch after Sparkle.
+                          try probe(app, root: root, origin: origin, phase: "after")
+                          try shot("05-library-after-update")
+                          try quit(url)
+                          try fixture(env, ["after", root.path])
                           return
                       }
                       sleep(1)
@@ -216,6 +438,10 @@ jobs:
           SWIFT
           ./xcodegen/bin/xcodegen generate --quiet
           export TEST_RUNNER_BOAZ_TEST_CANDIDATE_BUILD="$CANDIDATE_BUILD"
+          export TEST_RUNNER_BOAZ_TEST_ROOT="$PWD" TEST_RUNNER_BOAZ_TEST_ORIGIN="http://127.0.0.1:$port"
+          export TEST_RUNNER_BOAZ_TEST_FIXTURE="$PWD/sparkle-library.py"
+          export TEST_RUNNER_BOAZ_TEST_SEEDER="$GITHUB_WORKSPACE/Tools/acceptance/library.py"
+          export TEST_RUNNER_BOAZ_TEST_PYTHON="$(command -v python3)"
           export TEST_RUNNER_BOAZ_TEST_APP="$app" TEST_RUNNER_BOAZ_TEST_EVIDENCE="$out"
           xcodebuild -scheme SparkleHosted -project SparkleHosted.xcodeproj -destination "platform=macOS" \
             -parallel-testing-enabled NO -derivedDataPath "$PWD/derived" -resultBundlePath "$out/Sparkle.xcresult" \
@@ -225,7 +451,8 @@ jobs:
           test "$(key "$app" BoazCommit)" = "$bundle_commit"
           test "$(key "$app" CFBundleVersion)" = "$CANDIDATE_BUILD"
           codesign --verify --deep --strict "$app"
-          echo 'Verified in-app Sparkle update, replacement and relaunch; unchanged signed DMG on loopback only.' | tee "$out/result.txt"
+          cmp "$out/library-before.json" "$out/library-after.json"
+          echo 'Verified in-app Sparkle update, relaunch, and preserved history, bookmarks, extension and preferences.' | tee "$out/result.txt"
       - name: Preserve synthetic screenshots and log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
