@@ -147,7 +147,7 @@ iPad screenshots aren't needed for an iPhone-only app.
 
 ## TestFlight
 
-Chen reversed the no-TestFlight rule on 2026-12-06 so he can test iPhone builds before review. The lane is
+Boaz has been on TestFlight since 2026-12-02 (1.5.0 build 10), and the 2026-11-30 no-TestFlight note no longer applies. An earlier upload workflow lived only on the branch `work/ios-upload` (run 2026-12-04, build 202612042008); the lane below is the same steps on the release branch, so it is the one to use. The lane is
 `.github/workflows/ios-testflight.yml` (iPhone TestFlight): run it from Actions, choosing the branch in "Use workflow
 from". It archives `Boaz-iOS` on a hosted Mac, signs automatically with the App Store Connect API key in the repo
 secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`) and uploads the build to TestFlight. The build number is the UTC
