@@ -84,6 +84,7 @@ def launch(kind, run, tag):
 
 
 def measure(kind, run, url, extra_tabs, tag):
+    print(f'[compare] start {kind} {url}', flush=True)
     pid, port, token, app = launch(kind, run, tag)
     res = {"browser": kind, "url": url}
     try:
@@ -98,6 +99,7 @@ def measure(kind, run, url, extra_tabs, tag):
                 loaded = time.monotonic() - t0
                 break
             time.sleep(0.1)
+        print('[compare] navigated', flush=True)
         res["wall_to_readyState_complete_s"] = round(loaded, 2) if loaded else None
         time.sleep(8)
         res["timing"] = json.loads(ev(ws, TIMING_JS))

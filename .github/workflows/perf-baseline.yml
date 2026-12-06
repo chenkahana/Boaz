@@ -60,8 +60,9 @@ jobs:
 
       - name: Boaz vs Chrome on heavy sites
         if: always()
+        timeout-minutes: 25
         run: |
-          if [ ! -d "/Applications/Google Chrome.app" ]; then brew install --cask google-chrome || true; fi
+          if [ ! -d "/Applications/Google Chrome.app" ]; then timeout 300 brew install --cask google-chrome || true; fi
           ls -d "/Applications/Google Chrome.app" && "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
           python3 Tools/perf/compare.py --run-dir "$RUNNER_TEMP/perf-out" --sites "$COMPARE_SITES" --extra-tabs 9 | tee "$RUNNER_TEMP/perf-out/compare.out"
 
