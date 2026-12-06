@@ -349,7 +349,10 @@ jobs:
                             let select = app.buttons.matching(NSPredicate(format: "title IN %@ OR label IN %@",
                                                                             ["Select", "Open"], ["Select", "Open"])).firstMatch
                             XCTAssertTrue(select.waitForExistence(timeout: 10), "Setup: extension folder chooser missing")
-                            select.click()
+                            // On 0.4.48 XCTest can match the Touch Bar twin of the picker button.
+                  // Return accepts the actual open panel's default Select action.
+                  app.typeText("\n")
+                  Thread.sleep(forTimeInterval: 1)
                         }
 
                         func probe(_ app: XCUIApplication, root: URL, origin: String, phase: String) throws {
