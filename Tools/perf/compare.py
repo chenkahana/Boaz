@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "chromium"))
 import perf  # noqa: E402
 import automation_client as ac  # noqa: E402
 
+CTL = [None]
 CHROME = "/Applications/Google Chrome.app"
 SCROLL_JS = """new Promise(r=>{const g=[];let l=performance.now(),t0=l;function f(t){g.push(t-l);l=t;
 window.scrollBy(0,40);if(t-t0<5000)requestAnimationFrame(f);else r(JSON.stringify(g));}requestAnimationFrame(f);})"""
@@ -63,9 +64,16 @@ def launch(kind, run, tag):
     if kind == "boaz":
         app = perf._require_app(run)
         perf.seed_home(home, today_tabs=0)
-        pid = perf.launch_app(app, home, automation=True)
+        subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}",
+                        "--args", "--use-mock-keychain", "-onboardingCompleted", "YES",
+                        "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO", "--boaz-automation",
+                        "-BoazAutomationControl", "YES", "-boaz.chromium.automation.enabled", "YES"], check=True)
+        pid = perf.wait_for_pid(app)
+        perf.wait_for_automation_record(home)
         port, token = ac.connection(str(perf.automation_record_dir(home)))
-        subprocess.run(["open", "-a", str(app), "about:blank"], check=True)
+        CTL[0] = ac.Control(pid)
+        CTL[0].wait(60)
+        CTL[0].open("data:text/html,<title>blank</title>")
         for _ in range(60):
             if pages(port, token):
                 break
@@ -135,7 +143,7 @@ def _measure(kind, run, url, extra_tabs, tag):
         res["one_tab"] = {"processes": len(p1), **{k: v for k, v in
                           perf.footprint_snapshot(p1).items() if k != "per_process"}}
         for i in range(extra_tabs):
-            subprocess.run(["open", "-a", str(app), url], check=True) if kind == "boaz" else subprocess.run([CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={run / 'chrome-profiles' / tag}", url], check=True, timeout=20)
+            CTL[0].open(url) if kind == "boaz" else subprocess.run([CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={run / 'chrome-profiles' / tag}", url], check=True, timeout=20)
             time.sleep(2)
         time.sleep(25)
         p2, c2 = tree(pid)
