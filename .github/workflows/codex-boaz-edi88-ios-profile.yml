@@ -1,0 +1,190 @@
+name: Boaz iPhone Instruments
+on:
+  push:
+    branches: [codex/boaz-edi88-ios-profile]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: xcode-27
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0
+          persist-credentials: false
+      - name: Capture Instruments and test evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = 6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0
+          out="$RUNNER_TEMP/boaz-ios-perf"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/driver.log") 2>&1
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
+          git log -1 --format='SOURCE %H %s'
+          sw_vers
+          spec="$(xcrun simctl list devices available -j | jq -r '.devices | to_entries | map(select(.key|contains("SimRuntime.iOS-27-"))) | sort_by(.key) | reverse | [.[] as $r | $r.value[] | select(.isAvailable and (.name|startswith("iPhone"))) | {runtime:$r.key,name,udid}] | (map(select(.name=="iPhone 17 Pro")) + map(select(.name=="iPhone 18 Pro Max")) + .) | first | [.runtime,.name,.udid] | @tsv')"
+          IFS=$'\t' read -r runtime model template <<< "$spec"
+          sim="$(xcrun simctl clone "$template" "Boaz Perf $GITHUB_RUN_ID")"
+          server=
+          cleanup() {
+            if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+            xcrun simctl shutdown "$sim" || true
+            xcrun simctl delete "$sim" || true
+          }
+          trap cleanup EXIT
+          xcrun simctl erase "$sim"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          echo "$runtime $model $sim" | tee "$out/simulator.txt"
+          xcrun xctrace list devices > "$out/devices.txt" 2>&1 || true
+          xcrun xctrace list templates > "$out/templates.txt" 2>&1 || true
+          rg -n 'accessibilityIdentifier|accessibilityLabel' Apps/iOS | grep -Ei 'address|tab|search' | head -150 > "$out/selector-source.txt" || true
+          curl -fsSL --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          (cd "$RUNNER_TEMP"; echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c; unzip -q xcodegen.zip)
+          mkdir -p "$RUNNER_TEMP/pages/ready"
+          for page in Alpha Beta; do
+            { printf '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Perf %s</title><style>article{height:170px;margin:8px;background:linear-gradient(30deg,#e8eafd,#ddeee5);font:24px system-ui}</style><h1>Perf %s</h1>' "$page" "$page"; for i in {1..160}; do printf '<article>Fixture card %d</article>' "$i"; done; } > "$RUNNER_TEMP/pages/$page.html"
+          done
+          for k in scroll-time scroll-alloc switch-time switch-alloc; do echo ready > "$RUNNER_TEMP/pages/ready/$k"; done
+          python3 -m http.server 18788 --bind 127.0.0.1 --directory "$RUNNER_TEMP/pages" > "$out/fixture.log" 2>&1 &
+          server=$!
+          cat > Tests/BoazIOSUITests/HostedProfileTests.swift <<'SWIFT'
+          import Foundation
+          import UIKit
+          import XCTest
+          final class HostedProfileTests: XCTestCase {
+              @MainActor private lazy var app = XCUIApplication(bundleIdentifier:"com.chenkahana.boaz")
+              @MainActor private func snap(_ name:String) {
+                  let a = XCTAttachment(screenshot:XCUIScreen.main.screenshot()); a.name=name; a.lifetime = .keepAlways; add(a)
+                  print("PROFILE_AX \(name) \(app.debugDescription)")
+              }
+              @MainActor private func find(_ pattern:String) -> XCUIElement {
+                  app.buttons.matching(NSPredicate(format:"label MATCHES[c] %@ OR identifier MATCHES[c] %@",pattern,pattern)).firstMatch
+              }
+              @MainActor private func openPage(_ page:String) throws {
+                  let field = app.textFields.firstMatch
+                  if !field.exists || !field.isHittable {
+                      let b=find(".*(address|search|omnibox).*")
+                      try XCTUnwrap(b.exists && b.isHittable ? b : nil).tap()
+                  }
+                  guard field.waitForExistence(timeout:5),field.isHittable else { snap("address missing"); throw NSError(domain:"BoazProfile",code:1) }
+                  field.tap()
+                  if let value=field.value as? String, !value.isEmpty, value.contains("://") { field.press(forDuration:0.9); let select=app.menuItems["Select All"]; if select.exists { select.tap() } }
+                  field.typeText("http://127.0.0.1:18788/" + page + ".html\n")
+                  guard app.webViews.firstMatch.staticTexts["Perf " + page].waitForExistence(timeout:15) else { snap("fixture not visible " + page); throw NSError(domain:"BoazProfile",code:2) }
+              }
+              @MainActor private func testScenario(_ name:String,_ isSwitch:Bool) async throws {
+                  app.launch()
+                  for label in ["Skip","Not Now","Get Started","Continue","Start Browsing"] {
+                      let b=app.buttons[label].firstMatch
+                      if b.exists && b.isHittable { b.tap() }
+                  }
+                  snap("initial UI")
+                  try openPage("Alpha")
+                  if isSwitch {
+                      let sw=find(".*tabswitch.*|tabs|show tabs|[0-9]+ (open )?tabs?")
+                      guard sw.exists && sw.isHittable else { snap("switcher missing"); throw NSError(domain:"BoazProfile",code:3) }
+                      sw.tap()
+                      let plus=find(".*new.?tab.*|.*add.?tab.*")
+                      guard plus.waitForExistence(timeout:6),plus.isHittable else { snap("new tab missing"); throw NSError(domain:"BoazProfile",code:4) }
+                      plus.tap()
+                      try openPage("Beta")
+                  }
+                  snap("fixture ready " + name)
+                  _ = try await URLSession.shared.data(from:URL(string:"http://127.0.0.1:18788/ready/" + name)!)
+                  try await Task.sleep(for:.seconds(25))
+                  print("PROFILE_ACTION_START \(name) \(Date().timeIntervalSince1970)")
+                  if isSwitch {
+                      for page in ["Alpha","Beta","Alpha","Beta","Alpha","Beta"] {
+                          find(".*tabswitch.*|tabs|show tabs|[0-9]+ (open )?tabs?").tap()
+                          let d=app.descendants(matching:.any).matching(NSPredicate(format:"label CONTAINS[c] %@","Perf " + page)).allElementsBoundByIndex.first { $0.isHittable }
+                          guard let d else { snap("tab card missing " + page); throw NSError(domain:"BoazProfile",code:5) }
+                          d.tap()
+                          guard app.webViews.firstMatch.staticTexts["Perf " + page].waitForExistence(timeout:8) else { snap("tab not activated"); throw NSError(domain:"BoazProfile",code:6) }
+                          print("PROFILE_TAB_VISIBLE \(page) \(Date().timeIntervalSince1970)")
+                      }
+                  } else {
+                      for _ in 0..<9 { app.webViews.firstMatch.swipeUp() }
+                      for _ in 0..<4 { app.webViews.firstMatch.swipeDown() }
+                  }
+                  print("PROFILE_ACTION_END \(name) \(Date().timeIntervalSince1970)")
+                  snap("fixture after " + name)
+              }
+              @MainActor func testScrollTime() async throws { try await testScenario("scroll-time",false) }
+              @MainActor func testScrollAlloc() async throws { try await testScenario("scroll-alloc",false) }
+              @MainActor func testSwitchTime() async throws { try await testScenario("switch-time",true) }
+              @MainActor func testSwitchAlloc() async throws { try await testScenario("switch-alloc",true) }
+          }
+          SWIFT
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+          derived="$RUNNER_TEMP/dd"
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release -destination "id=$sim" \
+            -derivedDataPath "$derived" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build-for-testing > "$out/build.log" 2>&1 || { tail -130 "$out/build.log"; exit 1; }
+          app="$(find "$derived/Build/Products/Release-iphonesimulator" -maxdepth 1 -name Boaz.app -print -quit)"
+          test -d "$app"
+          shasum -a 256 "$app/Boaz" > "$out/executable.sha256"
+          /usr/libexec/PlistBuddy -c 'Print :BoazCommit' "$app/Info.plist"
+          bundle=com.chenkahana.boaz
+          trace() {
+            local name="$1" instrument="$2" duration="$3"; shift 3
+            local rc=0
+            echo "TRACE_START $name $(date -u +%FT%TZ)"
+            xcrun xctrace record --device "$sim" --template "$instrument" --time-limit "$duration" --no-prompt \
+              --output "$out/$name.trace" "$@" > "$out/$name.trace.log" 2>&1 || rc=$?
+            echo "TRACE_EXIT $name $rc $(date -u +%FT%TZ)" | tee -a "$out/results.txt"
+            if [ -d "$out/$name.trace" ]; then
+              xcrun xctrace export --input "$out/$name.trace" --toc --output "$out/$name.toc.xml" >> "$out/$name.trace.log" 2>&1 || true
+            fi
+          }
+          cold() {
+            xcrun simctl terminate "$sim" "$bundle" 2>/dev/null || true
+            xcrun simctl uninstall "$sim" "$bundle" 2>/dev/null || true
+            xcrun simctl install "$sim" "$app"
+            trace "$1" "$2" 15s --launch -- "$bundle"
+            if ! grep -q 'schema=' "$out/$1.toc.xml" 2>/dev/null; then
+              xcrun simctl terminate "$sim" "$bundle" 2>/dev/null || true
+              trace "$1-app-path" "$2" 15s --launch -- "$app"
+            fi
+          }
+          cold cold-time 'Time Profiler'
+          cold cold-alloc 'Allocations'
+          exercise() {
+            local name="$1" instrument="$2" case="$3" runner pid i
+            xcrun simctl uninstall "$sim" "$bundle" 2>/dev/null || true
+            xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release -destination "id=$sim" \
+              -derivedDataPath "$derived" -parallel-testing-enabled NO -resultBundlePath "$out/$name.xcresult" \
+              -only-testing:"BoazIOSUITests/HostedProfileTests/$case" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+              test-without-building > "$out/$name.xctest.log" 2>&1 &
+            runner=$!
+            for i in {1..150}; do
+              if ! kill -0 "$runner" 2>/dev/null; then break; fi
+              if grep -q "/ready/$name " "$out/fixture.log"; then
+                pid="$(xcrun simctl spawn "$sim" launchctl list | awk -v b="$bundle" '$1 ~ /^[0-9]+$/ && index($3,"UIKitApplication:" b "[")==1 {print $1; exit}')"
+                if [ -n "$pid" ]; then trace "$name" "$instrument" 55s --attach "$pid"; else echo "PROFILE_NOT_RUN $name no verified app PID" | tee -a "$out/results.txt"; fi
+                break
+              fi
+              sleep 1
+            done
+            if ! grep -q "/ready/$name " "$out/fixture.log"; then kill -INT "$runner" 2>/dev/null || true; fi
+            wait "$runner" || echo "XCTEST_NOT_PASSED $name" | tee -a "$out/results.txt"
+            if [ -d "$out/$name.xcresult" ]; then
+              mkdir -p "$out/$name-screens"
+              xcrun xcresulttool export attachments --path "$out/$name.xcresult" --output-path "$out/$name-screens" || true
+            fi
+          }
+          exercise scroll-time 'Time Profiler' testScrollTime
+          exercise scroll-alloc 'Allocations' testScrollAlloc
+          exercise switch-time 'Time Profiler' testSwitchTime
+          exercise switch-alloc 'Allocations' testSwitchAlloc
+          find "$out" -maxdepth 1 -name '*.toc.xml' -print
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: boaz-edi88-iphone-instruments
+          path: ${{ runner.temp }}/boaz-ios-perf
+          retention-days: 14
