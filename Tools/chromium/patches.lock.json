@@ -1020,6 +1020,33 @@
           "after": "83fe059434a89dc4312da3dc9b3f0463e425126dfdda4302edc1bfb72075ce99"
         }
       ]
+    },
+    {
+      "file": "patches/native-extension-post-install-brand.patch",
+      "sha256": "58cebfb5721a2edc896be505c797a01f7e838614e35f2563bc98c5d0cd6b9aba",
+      "files": [
+        {
+          "path": "chrome/browser/ui/extensions/extension_post_install_dialog.cc",
+          "before": "0aac70d848aafbefd764351d72b264d589c572f47288cdbfe938824b0c57b8c1",
+          "after": "21cdaff0867c394cd8f5cddd4737b51e95b31eb4c1571d91f6a12b336187471a"
+        },
+        {
+          "path": "chrome/browser/ui/extensions/BUILD.gn",
+          "before": "98a06877655e6487c8ae065d062a2a6134b63425d752e9af8d0f461789e51094",
+          "after": "e834cd12fc917c54d8d0c40678e100a84835468b04fdd42dd64e1527e2a37d60"
+        }
+      ]
+    },
+    {
+      "file": "patches/native-extension-uninstall-parent.patch",
+      "sha256": "675ccd27583dbb1224a4cb420eb7d2786773a7ec3dc581947f5a47f27affac62",
+      "files": [
+        {
+          "path": "chrome/browser/extensions/api/management/chrome_management_api_delegate.cc",
+          "before": "946eecd91bd88db59cdf11fc3e177ce51f8d9205474f5e68fc516e7441946962",
+          "after": "cfbbb821847b94ab9a94273c3d58e4b0c0ea8bd9b6622cf5b6a0ed45aa036ec1"
+        }
+      ]
     }
   ]
 }
