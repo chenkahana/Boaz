@@ -199,6 +199,11 @@ jobs:
             || { echo "::error::Gatekeeper does not accept Boaz.app as notarized Developer ID: $gatekeeper"; exit 1; }
           xcrun stapler validate "$app"
           codesign --verify --deep --strict "$app"
+          if codesign -d --entitlements - --xml "$app" 2>/dev/null | grep -q 'web-browser.public-key-credential'; then
+            echo "::notice::Boaz.app is signed with the browser passkey entitlement"
+          else
+            echo "::notice::Boaz.app is signed WITHOUT the browser passkey entitlement (the profile does not grant it yet)"
+          fi
           shown=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
           [ "$shown" = "$VERSION" ] || { echo "::error::Boaz.app is version $shown, not $VERSION"; exit 1; }
           # Without both entitlements and both usage strings, macOS never asks and calls (Google Meet) get no camera or microphone.

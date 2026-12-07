@@ -53,3 +53,14 @@ Use the real signed Boaz Chromium host with isolated test profiles and test acco
 | Relaunch, multiple tabs | Not run | Depends on Apple Passwords |
 
 Record version, procedure, result, and any hardware/account/approval dependency for each row. Full host build, native window focus/accessibility, signed app inspection and end-to-end site success are separate gates. Source compilation cannot mark any row passed. Apple approval blocks only dependent Apple Passwords work; continue unrelated migration work.
+
+## 2026-12-07: Apple assigned the entitlement
+
+Apple assigned `com.apple.developer.web-browser.public-key-credential` to App ID `com.chenkahana.boaz` (email 6:33 PM IST). The release workflow now picks it up with no new flag:
+
+- `ci-signing.py install` creates the run's Developer ID provisioning profile through the API key, then prints the App ID's capabilities and whether that profile grants the passkey entitlement (yes or no, nothing secret).
+- `sign-production-application.py` adds the entitlement to the browser's signed entitlements only when the profile grants it. The key is restricted: signed into an app whose profile lacks it, macOS refuses to launch the app. `--passkeys` (also on `release-mac.sh`, now for local signing too) turns "profile must grant it" into a hard failure.
+- The release workflow's Verify step records whether the finished `Boaz.app` carries the entitlement (a notice, not a failure).
+
+Portal side, only Chen's Apple sign-in: App ID `com.chenkahana.boaz` > Capabilities > Capability Requests > tick Web Browser Public Key Credential Requests > Save. Profiles are created fresh on each release run, so no manual profile download. Until the profile shows "yes", builds ship without the entitlement and Apple Passwords passkeys do not appear. Runtime acceptance (ten scenarios below) is still required on a signed build.
+
