@@ -65,7 +65,7 @@ enum BrowserCommand: String, CaseIterable {
         case .newSpace: nil
         case .pictureInPicture: KeyboardShortcut("p", modifiers: [.command, .option])
         case .responsiveDesignMode: KeyboardShortcut("r", modifiers: [.command, .option])
-        case .javaScriptConsole: KeyboardShortcut("c", modifiers: [.command, .option])
+        case .javaScriptConsole: KeyboardShortcut("j", modifiers: [.command, .option])
         case .viewSource: KeyboardShortcut("u", modifiers: [.command, .option])
         case .emptyCaches: KeyboardShortcut("e", modifiers: [.command, .option])
         case .addTabToNewGroup: KeyboardShortcut("g", modifiers: [.command, .option])
