@@ -25,8 +25,27 @@ def main():
     mark = 'menu item "Mark Freeze Now (Samples All Processes)" of menu 1 of menu bar item "Develop" of menu bar 1'
     out["mark_enabled_before"] = osa(q + f'get enabled of {mark}')
     out["rec_mark_before"] = osa(q + f'get value of attribute "AXMenuItemMarkChar" of {rec}')
+    def alive():
+        return subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode == 0
+    out["alive_before_click"] = alive()
+    marker = time.time()
     out["click_rec"] = osa(q + f'click {rec}')
-    time.sleep(3)
+    out["alive_after_click"] = []
+    for _ in range(6):
+        time.sleep(0.5)
+        out["alive_after_click"].append(alive())
+    time.sleep(1)
+    reports = []
+    for d in (Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")):
+        for f in sorted(d.glob("*")) if d.exists() else []:
+            if f.stat().st_mtime >= marker - 60:
+                reports.append(f)
+    out["crash_reports"] = [str(f) for f in reports]
+    for f in reports[:1]:
+        txt = f.read_text(errors="replace")
+        out["crash_head"] = txt[:6000]
+    if not alive():
+        print(json.dumps(out, indent=1)); (run / "menucheck.json").write_text(json.dumps(out, indent=1)); return
     out["rec_mark_after"] = osa(q + f'get value of attribute "AXMenuItemMarkChar" of {rec}')
     out["mark_enabled_after"] = osa(q + f'get enabled of {mark}')
     subprocess.run(["screencapture", "-x", str(run / "menucheck.png")])
