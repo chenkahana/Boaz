@@ -43,3 +43,10 @@ Same harness, same window, map element targeted, Chen's URL, 2 rounds:
 - Failed requests to any one tracker host stay under 10 per zoom run.
 - Blocked requests stay blocked: a test page requesting a known tracker URL still gets no network traffic (check with the existing blocking tests).
 - Chrome numbers recorded in the same run for reference.
+
+
+## Update 12:35 PM: map-targeted rerun (run 47798648608)
+
+The first runs did not hit the map (a promo modal covered it, the wheel scrolled the listing). With the map targeted (screenshots before and after differ in every browser), Boaz with blocking ON is the smoothest of the three: pan 49 to 51 fps, zoom 58, smooth wheel 57 to 59. Boaz with blocking OFF: pan 28 to 51, mix 39, 15 to 32 long tasks per run (ads load). Chrome: pan 23 to 35, zoom 44 to 52. The segment.io retry storm (119 to 139) came from scrolling the listing; on map input it is 12 to 14 per 10 s. The page's own map code dominates the CPU profile.
+
+Cause 1 (retry storm) is demoted. Fixes A and B are ON HOLD: no Chromium rebuild until a test shows the blocker is at fault. Not reproduced: Chen's "stuck". Untested: real GPU, Retina, many background tabs, his installed build and profile, a human trackpad. Next test: 9 extra Yad2 tabs open (run 47801778702).
