@@ -187,6 +187,11 @@ def run(kind, run_dir, url, tag, seconds):
         ws = C.sock(port, token, C.pages(port, token)[0])
         ws.call("Page.enable")
         ws.call("Emulation.setDeviceMetricsOverride", width=1000, height=640, deviceScaleFactor=2, mobile=False)
+        import os as _os
+        thr = next((float(kv.split("=")[1]) for kv in _os.environ.get("BOAZ_ENV", "").split() if kv.startswith("MAPSTRESS_THROTTLE=")), 0)
+        if thr > 1:
+            ws.call("Emulation.setCPUThrottlingRate", rate=thr); res["cpu_throttle"] = thr
+        res["gpu"] = subprocess.run(["bash", "-c", "system_profiler SPDisplaysDataType 2>/dev/null | grep -E 'Chipset|Metal|Resolution|Vendor|Cores|Refresh' | head -8"], capture_output=True, text=True).stdout
         ws.call("Page.navigate", url=url)
         t0 = time.monotonic()
         while time.monotonic() - t0 < 60:
