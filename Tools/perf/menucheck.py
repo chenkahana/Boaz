@@ -27,6 +27,12 @@ def main():
     out["rec_mark_before"] = osa(q + f'get value of attribute "AXMenuItemMarkChar" of {rec}')
     def alive():
         return subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode == 0
+    keys = {}
+    for title in ("Show Developer Tools", "Show JavaScript Console", "Inspect Element", "Responsive Viewport\u2026", "Mark Freeze Now (Samples All Processes)"):
+        it = f'menu item "{title}" of menu 1 of menu bar item "Develop" of menu bar 1'
+        keys[title] = [osa(q + f'get value of attribute "AXMenuItemCmdChar" of {it}')[0],
+                       osa(q + f'get value of attribute "AXMenuItemCmdModifiers" of {it}')[0]]
+    out["key_equivalents"] = keys
     out["alive_before_click"] = alive()
     marker = time.time()
     ctl = 'menu item "Disable JavaScript" of menu 1 of menu bar item "Develop" of menu bar 1'
