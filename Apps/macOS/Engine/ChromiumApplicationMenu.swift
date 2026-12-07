@@ -282,6 +282,14 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         }
         add(develop, "Disable JavaScript", enabled: { $0?.activeEnginePage?.state.lifecycle == .active },
             checked: { state($0).javaScriptDisabled }) { $0?.toggleJavaScript() }
+        develop.addItem(.separator())
+        // Hidden diagnostic (docs/devtools.md): writes freezes to ~/Library/Logs/Boaz only. Off at every launch.
+        add(develop, "Record Stalls and Hangs (Local File)", enabled: { _ in true },
+            checked: { _ in StallRecorder.shared.isOn }) { browser in
+            StallRecorder.shared.toggle { (browser?.activeTab?.url, nil) }
+        }
+        add(develop, "Mark Freeze Now (Samples All Processes)", enabled: { _ in StallRecorder.shared.isOn },
+            perform: { _ in StallRecorder.shared.markNow() }, key: "f", modifiers: [.command, .option, .control])
 
         let window = menu("Window")
         responder(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), key: "m")
