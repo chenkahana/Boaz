@@ -1,12 +1,16 @@
-name: EDI-88 Boaz first root draw without screenshots
+name: EDI-88 Boaz first root draw repeat trials
 on:
   push:
-    branches: [codex/boaz-edi88-ios-first-render]
+    branches: [codex/boaz-edi88-first-draw-repeats]
 permissions:
   contents: read
 jobs:
   capture:
-    name: Hosted first root draw
+    name: Hosted first root draw (trial ${{ matrix.trial }})
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [2, 3, 4]
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -39,7 +43,10 @@ jobs:
           spec="$(xcrun simctl list devices available -j | jq -er '.devices | to_entries | map(select(.key|contains("SimRuntime.iOS-27-"))) | sort_by(.key) | reverse | [.[] as $r | $r.value[] | select(.isAvailable and (.name|startswith("iPhone"))) | {runtime:$r.key,name,udid}] | (map(select(.name=="iPhone 18 Pro Max")) + map(select(.name=="iPhone 17 Pro")) + .) | first | [.runtime,.name,.udid] | @tsv')"
           IFS=$'\t' read -r runtime model template <<< "$spec"
           echo "SIMULATOR: $runtime $model $template"
-          sim="$(xcrun simctl clone "$template" "Boaz direct perf $GITHUB_RUN_ID first-draw")"
+          test "$runtime" = com.apple.CoreSimulator.SimRuntime.iOS-27-2
+          test "$model" = 'iPhone 18 Pro Max'
+          xcodebuild -version | grep -Fx 'Xcode 27.2'
+          sim="$(xcrun simctl clone "$template" "Boaz direct perf $GITHUB_RUN_ID first-draw trial ${{ matrix.trial }}")"
           printf 'SIM=%s\n' "$sim" >> "$GITHUB_ENV"
           xcrun simctl boot "$sim"
           xcrun simctl bootstatus "$sim" -b
@@ -74,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: edi88-ios-first-render
+          name: edi88-ios-first-render-trial-${{ matrix.trial }}
           path: ${{ runner.temp }}/edi88
           retention-days: 14
           if-no-files-found: warn
