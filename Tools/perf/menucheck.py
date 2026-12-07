@@ -17,6 +17,9 @@ def main():
     pid = perf.launch_app(app, home)
     time.sleep(12)
     out = {"pid": pid, "process": perf.read_cfbundle_executable(app)}
+    subprocess.run(["open", "-a", str(app), "https://example.com/"], check=False)
+    time.sleep(10)
+    out["helpers_before"] = subprocess.run(f"ps -axo pid,ppid,command | awk '$2=={pid}' | cut -c1-140", shell=True, capture_output=True, text=True).stdout.splitlines()
     out["processes"] = osa('tell application "System Events" to get name of every process whose background only is false')
     q = f'tell application "System Events" to tell (first process whose unix id is {pid}) to '
     out["menubar"] = osa(q + 'get name of every menu bar item of menu bar 1')
@@ -81,6 +84,12 @@ def main():
         for f in sorted(logs.glob("*.txt"))[:1] + sorted(logs.glob("*.jsonl"))[:1] + sorted(logs.glob("*.log"))[:1] if logs.exists() else []:
             out["head_" + label + "_" + f.name] = f.read_text(errors="replace").splitlines()[:6]
     out["alive_at_end"] = alive()
+    import re
+    names = out.get("files_at_87s", [])
+    out["sample_pids"] = sorted({re.search(r"-(\d+)\.txt$", n).group(1) for n in names if n.startswith("hang-") and re.search(r"-(\d+)\.txt$", n)})
+    out["sample_kinds"] = sorted({n.split("-", 2)[2].rsplit("-", 1)[0] for n in names if n.startswith("hang-")}) if names else []
+    sj = home / "Library/Logs/Boaz/stalls.jsonl"
+    out["stalls_jsonl"] = sj.read_text().splitlines()[:3] if sj.exists() else []
     print(json.dumps(out, indent=1))
     (run / "menucheck.json").write_text(json.dumps(out, indent=1))
     subprocess.run(["pkill", "-f", str(app)])
