@@ -1,0 +1,45 @@
+# Yad2 map zoom stall: plan (Dec 7, 2026)
+
+Chen, 10:37 AM: on the Yad2 map, fast zoom or pan makes Boaz get stuck. Chrome does not. "It makes the site unusable."
+Tool: `Tools/perf/mapstress.py` (workflow `perf-baseline.yml`, input `mapstress_url`). Hosted Mac only. Never Chen's Mac.
+
+## What the evidence says so far
+
+1. Blocking ON freezes, blocking OFF does not (run 47791768770, 47795644865). Same build, setting "Ads and trackers" off: 59 to 60 fps in every mode, no long tasks. On: 31 to 41 fps on zoom, freezes up to 480 ms, one run timed out (page stopped answering).
+2. Retry storm. With blocking on, the page sent 119 and 139 requests to api.segment.io during a 10 s zoom run, all failed (blocked by Boaz). With blocking off, about 3 total. A blocked analytics call returns an error, the analytics library queues it and retries, and every new zoom or scroll event adds more. That work runs on the page's main thread.
+3. The blocker itself is not the CPU cost. In the trace the browser-side blocker threads were under 50 ms busy in 8 s. The extra work (about 5x) is in the renderer main thread: page JS, message passing, image decode.
+4. Test caveat: in those runs the wheel hit the page, not the map (a promo modal covered the page in Chrome and in the blocking-off run, and the wheel landed on the listing in the blocking-on run). So the numbers show the retry storm on scroll, not yet on map zoom. The harness now targets the map element and clears the promo overlay (run 47798648608).
+
+## Candidate causes, ranked
+
+| # | Cause | Evidence | Confirming test |
+|---|-------|----------|-----------------|
+| 1 | Blocked analytics requests fail with an error, so the page retries without end | 119 to 139 failed segment.io requests per zoom run vs about 3 unblocked | Same harness on the map; per-mode failed-request counts and V8 CPU profile (cpuprofile-*.json) showing the analytics library in the top self time. Then block only segment.io on a copy of the setup and see if the stall returns |
+| 2 | Cosmetic CSS or scriptlets injected by Boaz slow the page | Not seen yet; injected once per document, not per zoom | CPU profile: injected scripts or style recalc in the top frames |
+| 3 | Per-request cost of the blocker (JSON round trip, one thread, no result cache) | Blocker threads under 50 ms busy; not the bottleneck | Per-request timing around Match in a debug build (build Mac) |
+| 4 | Our Chromium build is not optimized like Chrome (no PGO, no thin LTO, not official build) | Config read from Tools/chromium/development.json, not measured | A build with PGO/LTO, compared on the harness. Costs build time on the build Mac |
+
+## Fixes
+
+| Fix | Where | Needs build Mac (Claude)? |
+|-----|-------|---------------------------|
+| A. When a tracker request made by the page (fetch, XHR, beacon, ping) is blocked, answer immediately with an empty success (204 with matching CORS headers) instead of an error. Nothing leaves the device, so protection is unchanged, but the page thinks it was sent and does not queue retries. | Tools/chromium/host/adblock_url_loader_factory.cc | Yes |
+| B. Cache decisions per (URL, type, source site) and skip the engine for requests that can never match (same-origin, images). Replace the JSON round trip with a direct call. | host/adblock_engine.cc, adblock_profile_state.cc, adblock/src/lib.rs | Yes |
+| C. Cosmetic hiding always on (Chen's idea). Boaz already injects cosmetic hiding per page. Hiding ad elements does not stop the page's analytics code from calling the network, so it cannot fix a retry storm, and it adds style cost. Keep as is. | n/a | n/a |
+| D. Stopgap in the app: a per-site exception for the affected site (uses the existing exception list). Removes protection on that site. | Swift app | No, normal CI. Chen's choice |
+| E. PGO/LTO release build | development.json, build pipeline | Yes. Measure first |
+
+## Order
+
+1. Confirm with the fixed harness (run 47798648608): map zoom, failed-request counts, CPU profile. Cheapest, running now.
+2. If cause 1 holds: implement fix A, plus B if the profile shows engine cost. Hand to the build Mac. Build, then rerun the harness on that build.
+3. Meanwhile, ship nothing that weakens blocking without Chen's word. D is available as a stopgap if he wants it.
+4. Measure E only if the profile still shows slow JS after A.
+
+## Pass criteria
+
+Same harness, same window, map element targeted, Chen's URL, 2 rounds:
+- Blocking on matches blocking off: zoom, pan, mix, smooth wheel and pinch each within 5 fps of off, no frame over 100 ms more than once per run, no timeouts.
+- Failed requests to any one tracker host stay under 10 per zoom run.
+- Blocked requests stay blocked: a test page requesting a known tracker URL still gets no network traffic (check with the existing blocking tests).
+- Chrome numbers recorded in the same run for reference.
