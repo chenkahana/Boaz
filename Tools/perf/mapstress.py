@@ -266,6 +266,16 @@ def run(kind, run_dir, url, tag, seconds):
     return res
 
 
+BTN = """(()=>{const f=s=>{const e=document.querySelector(s);if(!e)return null;const r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]};
+return JSON.stringify({in:f('.mapboxgl-ctrl-zoom-in'),out:f('.mapboxgl-ctrl-zoom-out')})})()"""
+
+
+def mapsig(ws):
+    import base64, hashlib
+    r = ws.call("Page.captureScreenshot", format="jpeg", quality=30)
+    return hashlib.md5(base64.b64decode(r["data"])).hexdigest()[:8]
+
+
 HEAP = "(()=>{const m=performance.memory;return m?m.usedJSHeapSize:0})()"
 
 
@@ -380,13 +390,20 @@ def tour(kind, run_dir, url, tag, minutes):
             dx, dy = dirs[i % len(dirs)]
             C.ev(ws, RESET); net.take()
             t1 = time.monotonic()
-            for _ in range(3):                      # zoom in
-                for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=-240)
-                time.sleep(0.35)
-            for _ in range(3):                      # zoom out
-                for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=240)
-                time.sleep(0.35)
-            for _ in range(4):                      # pan far, outside what is loaded
+            btn = json.loads(C.ev(ws, BTN)); sig = [mapsig(ws)]
+
+            def zoom(sign, steps):
+                for _ in range(steps):
+                    for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=sign * 240)
+                    time.sleep(0.3)
+                    b = btn["in" if sign < 0 else "out"]
+                    if b:
+                        mouse(ws, "mousePressed", b[0], b[1], button="left", buttons=1, clickCount=1)
+                        mouse(ws, "mouseReleased", b[0], b[1], button="left", buttons=0, clickCount=1)
+                        time.sleep(0.3)
+            zoom(-1, 3); sig.append(mapsig(ws))      # zoom in
+            zoom(1, 3); sig.append(mapsig(ws))       # zoom out
+            for _ in range(4):                       # pan far, outside what is loaded
                 x, y = cx - dx * mw * 0.3, cy - dy * mh * 0.3
                 mouse(ws, "mousePressed", x, y, button="left", buttons=1, clickCount=1)
                 for k in range(1, 13):
@@ -394,9 +411,8 @@ def tour(kind, run_dir, url, tag, minutes):
                     time.sleep(0.012)
                 mouse(ws, "mouseReleased", x + dx * mw * 0.6, y + dy * mh * 0.6, button="left", buttons=0, clickCount=1)
                 time.sleep(0.4)
-            for _ in range(2):                      # zoom in again on the new area
-                for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=-240)
-                time.sleep(0.35)
+            sig.append(mapsig(ws))
+            zoom(-1, 2); sig.append(mapsig(ws))      # zoom in again on the new area
             time.sleep(0.6)
             wall = time.monotonic() - t1
             d = json.loads(C.ev(ws, READ))
@@ -409,7 +425,7 @@ def tour(kind, run_dir, url, tag, minutes):
                                   "over_100ms": st["over_100ms"], "over_500ms": st["over_500ms"], "frozen_ms": st["frozen_ms_total"],
                                   "longtasks": st["longtasks"], "longtask_max_ms": st["longtask_max_ms"],
                                   "next_frame_s": round(time.monotonic() - tf, 3), "net": net.take()["requests"],
-                                  "heap_mb": round(float(C.ev(ws, HEAP)) / 1048576, 1), "bbox": bb.group(1) if bb else None} | procs(kind, app, tag))
+                                  "heap_mb": round(float(C.ev(ws, HEAP)) / 1048576, 1), "bbox": bb.group(1) if bb else None, "map_sigs": sig, "zoom_moved": sig[1] != sig[0], "pan_moved": sig[3] != sig[2]} | procs(kind, app, tag))
             print(json.dumps(res["cycles"][-1]), flush=True)
             res["cycles"][-1]["gpu_pids"] = [pid for pid, a in hw.procs() if "gpu" in a.lower()]
             if i % 8 == 0: shot(ws, run_dir, f"{tag}-cycle{i}")
