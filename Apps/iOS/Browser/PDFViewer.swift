@@ -1,4 +1,5 @@
 import PDFKit
+import QuickLook
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -36,60 +37,50 @@ struct PDFDocumentItem: Identifiable {
     }
 }
 
-/// Boaz's PDF viewer: PDFKit's pages, with Save (to Files), Share and Print along the bottom. Print sends the PDF
-/// itself, so it comes out as the document's pages, not as a rendering of a web page.
+/// Boaz's PDF viewer: the system's own Quick Look preview of the PDF, so Share (which carries Save to Files, AirDrop,
+/// Copy and Print), Markup and the page thumbnails are the native iOS ones, not our own buttons and file browser.
 struct PDFViewerSheet: View {
     let item: PDFDocumentItem
     @Environment(\.dismiss) private var dismiss
-    @State private var exporting = false
 
     var body: some View {
-        NavigationStack {
-            PDFKitView(data: item.data)
-                .ignoresSafeArea(edges: .bottom)
-                .navigationTitle(item.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } }
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button { exporting = true } label: { Label("Save", systemImage: "square.and.arrow.down") }
-                            .accessibilityIdentifier("Save PDF")
-                        Spacer()
-                        ShareLink(item: item.fileURL) { Label("Share", systemImage: "square.and.arrow.up") }
-                            .accessibilityIdentifier("Share PDF")
-                        Spacer()
-                        Button { PDFPrint.present(item) } label: { Label("Print", systemImage: "printer") }
-                            .accessibilityIdentifier("Print PDF")
-                    }
-                }
-                .fileExporter(isPresented: $exporting, document: PDFFile(data: item.data), contentType: .pdf,
-                              defaultFilename: (item.name as NSString).deletingPathExtension) { _ in }
+        QuickLookPDF(url: item.fileURL, title: item.name, onDone: { dismiss() }).ignoresSafeArea()
+    }
+}
+
+/// Quick Look inside a navigation controller: that is what gives it the system bar (title, Share, Markup) when it is
+/// shown in a sheet, with our Done button to close.
+private struct QuickLookPDF: UIViewControllerRepresentable {
+    let url: URL
+    let title: String
+    let onDone: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, title: title, onDone: onDone) }
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let controller = QLPreviewController()
+        controller.dataSource = context.coordinator
+        controller.navigationItem.leftBarButtonItem = UIBarButtonItem(
+            systemItem: .done, primaryAction: UIAction { _ in context.coordinator.onDone() })
+        return UINavigationController(rootViewController: controller)
+    }
+
+    func updateUIViewController(_ controller: UINavigationController, context: Context) {}
+
+    final class Coordinator: NSObject, QLPreviewControllerDataSource {
+        let item: Item
+        let onDone: () -> Void
+        init(url: URL, title: String, onDone: @escaping () -> Void) { item = Item(url: url, title: title); self.onDone = onDone }
+        func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { item }
+
+        /// Names the document in the bar, so a PDF opened from a blob address reads as its file name, not "Unknown".
+        final class Item: NSObject, QLPreviewItem {
+            let previewItemURL: URL?
+            let previewItemTitle: String?
+            init(url: URL, title: String) { previewItemURL = url; previewItemTitle = title }
         }
     }
-}
-
-private struct PDFKitView: UIViewRepresentable {
-    let data: Data
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
-        view.document = PDFDocument(data: data)
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) {}
-}
-
-private struct PDFFile: FileDocument {
-    static var readableContentTypes: [UTType] { [.pdf] }
-    let data: Data
-
-    init(data: Data) { self.data = data }
-    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data() }
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
 enum PDFPrint {

@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 import XCTest
 
-/// PDFs on iPhone open in Boaz's viewer with Save, Share and Print (a normal link and a `blob:` address a page
+/// PDFs on iPhone open in Boaz's viewer in the system's own PDF viewer (a normal link and a `blob:` address a page
 /// builds in script), not in WebKit's bare in-page viewer. Real touches in the iOS Simulator against a page this
 /// test serves on 127.0.0.1.
 final class PDFViewerUITests: XCTestCase {
@@ -50,47 +50,36 @@ final class PDFViewerUITests: XCTestCase {
     private func settle(_ seconds: TimeInterval = 1.5) { RunLoop.current.run(until: Date().addingTimeInterval(seconds)) }
 
     private func exerciseViewer(_ label: String) {
-        let save = app.buttons["Save PDF"]
-        let opened = save.waitForExistence(timeout: 30)
+        // The system's own Quick Look viewer: a Done button and a Share button (Save to Files, Print live in Share).
+        let done = app.buttons["Done"].firstMatch
+        let opened = done.waitForExistence(timeout: 30)
         if !opened { attach("\(label) 0 viewer did not open") }
-        XCTAssertTrue(opened, "\(label): Boaz's PDF viewer never opened")
-        XCTAssertTrue(app.buttons["Share PDF"].exists, "\(label): no Share")
-        XCTAssertTrue(app.buttons["Print PDF"].exists, "\(label): no Print")
+        XCTAssertTrue(opened, "\(label): the native PDF viewer never opened")
         settle(2)
-        attach("\(label) 1 viewer with Save Share Print")
-
-        app.buttons["Print PDF"].tap()
-        settle(3)
-        attach("\(label) 2 print preview")
-        let cancel = app.buttons["Cancel"].firstMatch
-        if cancel.waitForExistence(timeout: 5) { cancel.tap() }
-        settle()
-
-        app.buttons["Share PDF"].tap()
-        settle(3)
-        attach("\(label) 3 share sheet")
-        app.tap()
+        attach("\(label) 1 native viewer")
+        let share = app.buttons["Share"].firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 10), "\(label): no Share button in the native viewer")
+        share.tap()
+        settle(6)
+        attach("\(label) 2 native share sheet")
+        let saveToFiles = app.cells["Save to Files"].firstMatch
+        let sheetHasSave = saveToFiles.exists || app.staticTexts["Save to Files"].firstMatch.exists
+        attach("\(label) 3 share sheet has Save to Files: \(sheetHasSave)")
+        let closeSheet = app.buttons["Close"].firstMatch
+        if closeSheet.exists { closeSheet.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap() }
         settle(2)
-        if app.buttons["Close"].firstMatch.exists, !app.buttons["Save PDF"].exists { app.buttons["Close"].firstMatch.tap() }
-        settle()
-
-        if app.buttons["Save PDF"].exists {
-            app.buttons["Save PDF"].tap()
-            settle(3)
-            attach("\(label) 4 save to Files")
-            let cancelSave = app.buttons["Cancel"].firstMatch
-            if cancelSave.exists { cancelSave.tap() }
-            settle()
-        }
-        let close = app.buttons["Close"].firstMatch
-        if close.exists { close.tap() }
+        if done.exists { done.tap() }
         settle()
     }
 
     func testLinkedPDFOpensInViewer() throws {
         let link = app.links["Open PDF link"]
         XCTAssertTrue(link.waitForExistence(timeout: 60), "The test page never loaded")
+        // A tap sent while the page is still laying out can miss (CI showed the page unchanged, no toast): wait for
+        // the page to settle, and tap once more if nothing opened.
+        settle(2)
         link.tap()
+        if !app.buttons["Done"].firstMatch.waitForExistence(timeout: 10), link.exists { link.tap() }
         exerciseViewer("link")
     }
 
