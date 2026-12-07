@@ -1,0 +1,232 @@
+import AppKit
+import BoazKit
+import Darwin
+import Observation
+
+/// Hidden diagnostic for "Boaz froze" reports (Develop > Record Stalls and Hangs). Off by default and off again at
+/// every launch. While on, a background timer asks the main thread to answer every 100 ms. If it does not answer in
+/// 250 ms it writes a line; if it is still silent after 2 s it also takes stack samples of Boaz and its helper
+/// processes (browser, GPU, renderers) while the hang is happening. Helpers that sit near a full core for 2 s are
+/// logged too. Files stay in ~/Library/Logs/Boaz, only the front tab's host is written, and nothing is sent anywhere.
+@MainActor @Observable
+final class StallRecorder {
+    static let shared = StallRecorder()
+
+    private(set) var isOn = false
+    @ObservationIgnored private var sampler: Sampler?
+
+    var logsDirectory: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Boaz", isDirectory: true)
+    }
+
+    /// `context` runs on the main actor each time the main thread answers: the front tab's address and the live page count.
+    func toggle(context: @escaping @MainActor () -> (url: URL?, liveTabs: Int?)) {
+        if isOn { stop() } else { start(context: context) }
+    }
+
+    func start(context: @escaping @MainActor () -> (url: URL?, liveTabs: Int?)) {
+        guard !isOn else { return }
+        try? FileManager.default.createDirectory(at: logsDirectory, withIntermediateDirectories: true)
+        let sampler = Sampler(directory: logsDirectory)
+        self.sampler = sampler
+        isOn = true
+        sampler.start { [weak self] in
+            // The main thread answering is what the sampler waits for; the answer carries what was last true.
+            let front = context()
+            let cursor = NSCursor.current
+            let state = Sampler.MainState(host: StallLog.host(of: front.url), liveTabs: front.liveTabs,
+                                          mouseDown: NSEvent.pressedMouseButtons != 0,
+                                          cursorGrabbing: cursor == NSCursor.closedHand)
+            _ = self
+            return state
+        }
+    }
+
+    func stop() {
+        sampler?.stop()
+        sampler = nil
+        isOn = false
+    }
+}
+
+/// Everything here runs off the main thread except the one closure that answers the ping.
+private final class Sampler: @unchecked Sendable {
+    struct MainState: Sendable {
+        var host: String?
+        var liveTabs: Int?
+        var mouseDown: Bool
+        var cursorGrabbing: Bool
+    }
+
+    private struct Reading { var kind: String; var ns: UInt64; var at: Date }
+
+    private let directory: URL
+    private let queue = DispatchQueue(label: "boaz.stall-recorder", qos: .utility)
+    private let lock = NSLock()
+    private var timer: DispatchSourceTimer?
+    private var watch = StallWatch()
+    private var busy = BusyWatch()
+    private var state = MainState(host: nil, liveTabs: nil, mouseDown: false, cursorGrabbing: false)
+    private var previous: [Int32: Reading] = [:]
+    private var window: [Int32: (kind: String, percent: Double)] = [:]
+    private var stallPeak: [Int32: (kind: String, percent: Double)] = [:]
+    private var hangSamples: [String] = []
+    private var hangStarted = false
+    private let timebase: (numer: UInt64, denom: UInt64) = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return (UInt64(info.numer), UInt64(max(info.denom, 1)))
+    }()
+
+    init(directory: URL) { self.directory = directory }
+
+    func start(answer: @escaping @MainActor @Sendable () -> MainState) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 0.1, repeating: 0.1)
+        timer.setEventHandler { [weak self] in self?.tick(answer: answer) }
+        self.timer = timer
+        timer.resume()
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+
+    private func tick(answer: @escaping @MainActor @Sendable () -> MainState) {
+        let now = Date()
+        readHelpers(at: now)
+        lock.lock()
+        if !watch.waitingForAnswer {
+            watch.send(at: now)
+            lock.unlock()
+            DispatchQueue.main.async { [weak self] in
+                let reply = MainActor.assumeIsolated { answer() }
+                self?.answered(reply)
+            }
+            return
+        }
+        for (pid, entry) in window where entry.percent > (stallPeak[pid]?.percent ?? 0) { stallPeak[pid] = entry }
+        let hanging = watch.isHanging(at: now) && !hangStarted
+        if hanging { hangStarted = true }
+        lock.unlock()
+        if hanging { takeSamples() }
+    }
+
+    private func answered(_ reply: MainState) {
+        let now = Date()
+        lock.lock()
+        state = reply
+        let delay = watch.answered(at: now)
+        let peak = stallPeak
+        let samples = hangSamples
+        stallPeak = [:]
+        hangSamples = []
+        hangStarted = false
+        let snapshot = state
+        lock.unlock()
+        guard let delay else { return }
+        let helpers = peak.map { StallHelper(kind: $0.value.kind, pid: $0.key, cpuPercent: ($0.value.percent * 10).rounded() / 10) }
+            .sorted { $0.cpuPercent > $1.cpuPercent }
+        write(StallRecord(kind: "ui-stall", at: now, durationMs: Int(delay * 1000), host: snapshot.host,
+                          liveTabs: snapshot.liveTabs, helpers: Array(helpers.prefix(6)), thermal: Self.thermal,
+                          lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, mouseDown: snapshot.mouseDown,
+                          cursorGrabbing: snapshot.cursorGrabbing, samples: samples))
+    }
+
+    private func readHelpers(at now: Date) {
+        var pids = [Int32](repeating: 0, count: 256)
+        let bytes = proc_listchildpids(getpid(), &pids, Int32(pids.count * MemoryLayout<Int32>.size))
+        let count = max(Int(bytes), 0) / MemoryLayout<Int32>.size
+        var live = Set<Int32>()
+        var fresh: [Int32: (kind: String, percent: Double)] = [:]
+        for pid in pids.prefix(count) where pid > 0 {
+            var info = proc_taskinfo()
+            guard proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, Int32(MemoryLayout<proc_taskinfo>.size)) > 0 else { continue }
+            live.insert(pid)
+            let ns = (info.pti_total_user &+ info.pti_total_system) &* timebase.numer / timebase.denom
+            let kind = Self.name(of: pid)
+            if let before = previous[pid] {
+                let percent = StallLog.cpuPercent(previousNs: before.ns, currentNs: ns, elapsed: now.timeIntervalSince(before.at))
+                fresh[pid] = (kind, percent)
+                lock.lock()
+                let busyFor = busy.feed(pid: pid, cpuPercent: percent, at: now)
+                let snapshot = state
+                lock.unlock()
+                if let busyFor {
+                    write(StallRecord(kind: "busy-helper", at: now, durationMs: Int(busyFor * 1000), host: snapshot.host,
+                                      liveTabs: snapshot.liveTabs,
+                                      helpers: [StallHelper(kind: kind, pid: pid, cpuPercent: (percent * 10).rounded() / 10)],
+                                      thermal: Self.thermal, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                      mouseDown: snapshot.mouseDown, cursorGrabbing: snapshot.cursorGrabbing))
+                }
+            }
+            previous[pid] = Reading(kind: kind, ns: ns, at: now)
+        }
+        lock.lock()
+        for pid in previous.keys where !live.contains(pid) { previous[pid] = nil; busy.forget(pid: pid) }
+        window = fresh
+        lock.unlock()
+    }
+
+    private static func name(of pid: Int32) -> String {
+        var buffer = [CChar](repeating: 0, count: 256)
+        proc_name(pid, &buffer, UInt32(buffer.count))
+        return String(cString: buffer)
+    }
+
+    private static var thermal: String {
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: "nominal"
+        case .fair: "fair"
+        case .serious: "serious"
+        case .critical: "critical"
+        @unknown default: "unknown"
+        }
+    }
+
+    /// Stack samples of Boaz and its busiest helpers, taken with the system `sample` tool while the hang lasts.
+    /// If macOS refuses (hardened process), the refusal is itself recorded so the gap is visible.
+    private func takeSamples() {
+        let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        lock.lock()
+        let targets = [(getpid(), "Boaz")] + window.sorted { $0.value.percent > $1.value.percent }.prefix(4).map { ($0.key, $0.value.kind) }
+        lock.unlock()
+        var names: [String] = []
+        for (pid, kind) in targets {
+            let file = "hang-\(stamp)-\(kind.replacingOccurrences(of: " ", with: "_"))-\(pid).txt"
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+            process.arguments = [String(pid), "2", "-file", directory.appendingPathComponent(file).path]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                names.append(process.terminationStatus == 0 ? file : file + " (sample refused: status \(process.terminationStatus))")
+            } catch {
+                names.append(file + " (sample could not start)")
+            }
+        }
+        lock.lock()
+        hangSamples = names
+        lock.unlock()
+    }
+
+    private func write(_ record: StallRecord) {
+        guard let line = StallLog.line(record) else { return }
+        let file = directory.appendingPathComponent("stalls.jsonl")
+        if let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int, size > 5_000_000 {
+            let old = directory.appendingPathComponent("stalls.1.jsonl")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: file, to: old)
+        }
+        if let handle = try? FileHandle(forWritingTo: file) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: line)
+        } else {
+            try? line.write(to: file)
+        }
+    }
+}

@@ -53,3 +53,12 @@ The shortcuts are rebindable like the others (`KeyBindings.swift`).
 - **Export as PDF…** The whole page as one PDF, saved where you choose.
 - **Empty Caches.** Clears the profile's disk, memory and fetch caches and reloads from the server. Cookies and site
   data stay; View › Reload Ignoring Cache and Cookies (⇧⌘R) is the one that forgets the site.
+
+## Record Stalls and Hangs (hidden diagnostic)
+
+Develop > Record Stalls and Hangs (Local File). Off by default and off again at every launch. While on, Boaz checks
+every 100 ms that its main thread answers. A silence over 250 ms is logged; over 2 s it also takes stack samples of
+Boaz and its helper processes (browser, GPU, renderers) while the hang is still going. A helper that stays near a full
+core for 2 s is logged too. Each line has the time, length, the front tab's host (never a path, query or title), helper
+CPU, thermal state, low-power mode, and whether a mouse button was down with the grabbing cursor showing. Files:
+`~/Library/Logs/Boaz/stalls.jsonl` and `hang-*.txt`. Nothing is uploaded; send them yourself if you want to share them.
