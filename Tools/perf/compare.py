@@ -65,7 +65,8 @@ def launch(kind, run, tag):
     if kind == "boaz":
         app = perf._require_app(run)
         perf.seed_home(home, today_tabs=0)
-        subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}",
+        extra_env = [x for kv in os.environ.get("BOAZ_ENV", "").split() for x in ("--env", kv)]
+        subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", *extra_env,
                         "--args", "--use-mock-keychain", "-onboardingCompleted", "YES",
                         "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO", "--boaz-automation",
                         "-BoazAutomationControl", "YES", "-boaz.chromium.automation.enabled", "YES"], check=True)

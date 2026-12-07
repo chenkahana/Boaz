@@ -20,6 +20,9 @@ on:
       samples:
         description: Samples per row after one discarded warm-up
         default: "7"
+      boaz_env:
+        description: Space-separated KEY=VALUE environment for the Boaz app in the comparison (empty for none)
+        default: ""
 
 permissions:
   contents: read
@@ -32,6 +35,7 @@ jobs:
       DMG_RUN: ${{ inputs.dmg_run || '47581163036' }}
       COMPARE_SITES: ${{ inputs.sites || 'https://www.yad2.co.il/,https://www.cnn.com/' }}
       SAMPLES: ${{ inputs.samples || '7' }}
+      BOAZ_ENV: ${{ inputs.boaz_env || '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
