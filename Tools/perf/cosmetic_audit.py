@@ -19,6 +19,10 @@ if found:
         s = l.split("##", 1)[1]
         return "procedural" if any(t in s for t in (":has(", ":xpath", ":-abp", ":matches-", ":upward", ":contains", ":style(")) else ("attribute" if "[" in s else "simple")
     out["generic_by_kind"] = {k: sum(1 for l in generic if kind(l) == k) for k in ("simple", "attribute", "procedural")}
+    css = lambda ls: sum(len(l.split("##", 1)[1]) + len("{display:none!important}") + 1 for l in ls if "##+js(" not in l)
+    out["generic_css_bytes_estimate"] = css(generic)
+    res = subprocess.run(["find", str(app), "-name", "resources.json"], capture_output=True, text=True).stdout.split()
+    if res: out["resources_json_bytes"] = Path(res[0]).stat().st_size
     for h in hosts:
         base = h.replace("www.", "")
         spec = [l for l in cos if not l.startswith("##") and any(base == d.lstrip("~") or base.endswith("." + d.lstrip("~")) for d in l.split("##", 1)[0].split(","))]

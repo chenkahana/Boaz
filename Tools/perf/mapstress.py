@@ -170,6 +170,15 @@ for(const n of [10,100,1000]){
  await new Promise(r=>setTimeout(r,1500));}}
 return JSON.stringify(out)})()"""
 
+RECALC = """(async()=>{const r=document.documentElement;const out={};
+const run=(label,fn,n)=>{const t=performance.now();for(let i=0;i<n;i++){fn(i);void document.body.offsetHeight}return Math.round((performance.now()-t)/n*100)/100};
+out.nodes=document.getElementsByTagName('*').length;
+out.attr_toggle_ms_per_recalc=run('a',i=>r.setAttribute('data-t',i),60);
+out.class_toggle_body_ms_per_recalc=run('c',i=>document.body.classList.toggle('bz-t'),60);
+const d=document.createElement('div');d.className='bz-probe';d.style.cssText='position:absolute;left:-9999px';document.body.appendChild(d);
+out.insert_remove_node_ms=run('n',i=>{const e=document.createElement('div');e.className='x'+i;e.id='y'+i;d.appendChild(e);d.removeChild(e)},200);
+d.remove();return JSON.stringify(out)})()"""
+
 def run(kind, run_dir, url, tag, seconds):
     pid, port, token, app = C.launch(kind, run_dir, tag)
     res = {"browser": kind, "url": url}
@@ -232,6 +241,15 @@ def run(kind, run_dir, url, tag, seconds):
             res["burst"] = json.loads(C.ev(ws, BURST))
         except Exception as e:
             res["burst"] = {"error": repr(e)}
+        try:
+            m0 = {x["name"]: x["value"] for x in ws.call("Performance.getMetrics")["metrics"]} if ws.call("Performance.enable") is not None else {}
+            res["recalc"] = json.loads(C.ev(ws, RECALC))
+            m1 = {x["name"]: x["value"] for x in ws.call("Performance.getMetrics")["metrics"]}
+            res["recalc"]["style_recalc_s_total"] = round(m1.get("RecalcStyleDuration", 0), 3)
+            res["recalc"]["style_recalc_count"] = m1.get("RecalcStyleCount")
+            res["recalc"]["layout_s_total"] = round(m1.get("LayoutDuration", 0), 3)
+        except Exception as e:
+            res["recalc"] = {"error": repr(e)}
         res["cpu_profile"] = cpu_profile(ws, run_dir, w, h, 8, tag)
         res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8, tag)
         res["url_after"] = C.ev(ws, "location.href")
