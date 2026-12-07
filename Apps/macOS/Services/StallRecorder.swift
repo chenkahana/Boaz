@@ -44,7 +44,8 @@ final class StallRecorder {
             let cursor = NSCursor.current
             let state = Sampler.MainState(host: StallLog.host(of: front.url), liveTabs: front.liveTabs,
                                           mouseDown: NSEvent.pressedMouseButtons != 0,
-                                          cursorGrabbing: cursor == NSCursor.closedHand, appActive: NSApp.isActive)
+                                          cursorGrabbing: cursor == NSCursor.closedHand, appActive: NSApp.isActive
+                                              && NSApp.windows.contains { $0.isVisible && $0.frame.contains(NSEvent.mouseLocation) })
             _ = self
             return state
         }
