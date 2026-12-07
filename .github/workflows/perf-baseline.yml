@@ -26,6 +26,9 @@ on:
       mapstress_url:
         description: When set, run ONLY the rapid pan and zoom stress (Boaz vs Chrome) on this URL
         default: ""
+      menucheck:
+        description: When set to yes, run ONLY the menu check (Develop menu items and the stall recorder)
+        default: ""
 
 permissions:
   contents: read
@@ -66,18 +69,25 @@ jobs:
           python3 Tools/perf/cosmetic_audit.py "$RUNNER_TEMP/perf-out/Boaz.app" www.yad2.co.il www.cnn.com | tee "$RUNNER_TEMP/perf-out/cosmetic-audit.json" || true
           python3 Tools/perf/mapstress.py --run-dir "$RUNNER_TEMP/perf-out" --url "${{ inputs.mapstress_url }}" --seconds 10 --rounds 2 | tee "$RUNNER_TEMP/perf-out/mapstress.out"
 
+      - name: Menu check (only when menucheck is yes)
+        if: ${{ inputs.menucheck == 'yes' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-out"
+          python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" prepare --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg"
+          python3 Tools/perf/menucheck.py "$RUNNER_TEMP/perf-out" | tee "$RUNNER_TEMP/perf-out/menucheck.out"
+
       - name: Table rows (launch, new tab, many tabs, memory)
-        if: ${{ inputs.mapstress_url == '' }}
+        if: ${{ inputs.mapstress_url == '' && inputs.menucheck == '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/perf-out"
           python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" all --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg" -N "$SAMPLES" | tee "$RUNNER_TEMP/perf-out/stdout.md"
 
       - name: Interaction rows (tab switch, scroll, throttled page load)
-        if: ${{ always() && inputs.mapstress_url == '' }}
+        if: ${{ always() && inputs.mapstress_url == '' && inputs.menucheck == '' }}
         run: python3 Tools/perf/interact.py --run-dir "$RUNNER_TEMP/perf-out" | tee "$RUNNER_TEMP/perf-out/interact.out"
 
       - name: Boaz vs Chrome on heavy sites
-        if: ${{ always() && inputs.mapstress_url == '' }}
+        if: ${{ always() && inputs.mapstress_url == '' && inputs.menucheck == '' }}
         timeout-minutes: 40
         run: |
           if [ ! -d "/Applications/Google Chrome.app" ]; then timeout 300 brew install --cask google-chrome || true; fi
@@ -85,7 +95,7 @@ jobs:
           python3 Tools/perf/compare.py --run-dir "$RUNNER_TEMP/perf-out" --sites "$COMPARE_SITES" --extra-tabs 9 | tee "$RUNNER_TEMP/perf-out/compare.out"
 
       - name: Profiles (launch and tab-open call trees, footprint, Time Profiler)
-        if: ${{ always() && inputs.mapstress_url == '' }}
+        if: ${{ always() && inputs.mapstress_url == '' && inputs.menucheck == '' }}
         run: python3 Tools/perf/profile.py --run-dir "$RUNNER_TEMP/perf-out" --tabs 30
 
       - name: Upload numbers and profiles
@@ -99,6 +109,8 @@ jobs:
             ${{ runner.temp }}/perf-out/hangs
             ${{ runner.temp }}/perf-out/mapprofile
             ${{ runner.temp }}/perf-out/mapstress.out
+            ${{ runner.temp }}/perf-out/menucheck.json
+            ${{ runner.temp }}/perf-out/menucheck.out
             ${{ runner.temp }}/perf-out/cosmetic-audit.json
             ${{ runner.temp }}/perf-out/results.json
             ${{ runner.temp }}/perf-out/results.md

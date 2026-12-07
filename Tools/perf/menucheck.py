@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Reads the real menu bar of the built app (System Events accessibility), turns the stall recorder on from the
+Develop menu, marks a freeze, and lists what landed in the throwaway home's Library/Logs/Boaz. Hosted Mac only."""
+import json, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+import perf
+
+def osa(script):
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=60)
+    return (r.stdout.strip(), r.stderr.strip())
+
+def main():
+    run = Path(sys.argv[1])
+    app = run / "Boaz.app"
+    home = run / "menucheck-home"
+    pid = perf.launch_app(app, home)
+    time.sleep(12)
+    proc = app_name = (app / "Contents/MacOS").iterdir().__next__().name
+    out = {"pid": pid, "process": proc}
+    q = f'tell application "System Events" to tell process "{proc}" to '
+    out["menubar"] = osa(q + 'get name of every menu bar item of menu bar 1')
+    out["develop"] = osa(q + 'get name of every menu item of menu 1 of menu bar item "Develop" of menu bar 1')
+    rec = 'menu item "Record Stalls and Hangs (Local File)" of menu 1 of menu bar item "Develop" of menu bar 1'
+    mark = 'menu item "Mark Freeze Now (Samples All Processes)" of menu 1 of menu bar item "Develop" of menu bar 1'
+    out["mark_enabled_before"] = osa(q + f'get enabled of {mark}')
+    out["rec_mark_before"] = osa(q + f'get value of attribute "AXMenuItemMarkChar" of {rec}')
+    out["click_rec"] = osa(q + f'click {rec}')
+    time.sleep(3)
+    out["rec_mark_after"] = osa(q + f'get value of attribute "AXMenuItemMarkChar" of {rec}')
+    out["mark_enabled_after"] = osa(q + f'get enabled of {mark}')
+    out["click_mark"] = osa(q + f'click {mark}')
+    time.sleep(25)
+    logs = home / "Library/Logs/Boaz"
+    out["logs"] = sorted(p.name for p in logs.glob("*")) if logs.exists() else "no Library/Logs/Boaz in the test home"
+    f = logs / "stalls.jsonl"
+    if f.exists():
+        out["stalls_lines"] = f.read_text().splitlines()[:5]
+    print(json.dumps(out, indent=1))
+    (run / "menucheck.json").write_text(json.dumps(out, indent=1))
+    subprocess.run(["pkill", "-f", str(app)])
+
+main()
