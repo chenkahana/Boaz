@@ -280,6 +280,10 @@ def procs(kind, app, tag):
         if "--type=renderer" in args or "(Renderer)" in args: r["renderer_rss_mb"] += rss; r["renderer_n"] += 1; r["renderer_cpu"] += cpu
         elif "--type=gpu" in args or "(GPU)" in args: r["gpu_rss_mb"] += rss; r["gpu_cpu"] += cpu
         elif "--type=" not in args and "Helper" not in args: r["browser_rss_mb"] += rss
+    sw = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout
+    import re as _re
+    m = _re.search(r"used = ([\d.]+)M", sw)
+    if m: r["swap_used_mb"] = float(m.group(1))
     return {k: round(v, 1) for k, v in r.items()}
 
 
