@@ -66,3 +66,6 @@ CPU, thermal state, low-power mode, swap in use and memory pressure level, and w
 Two more triggers cover a frozen window while Boaz's own thread is idle: the grabbing-hand cursor showing with no mouse
 button down for 3 s ("stuck-grab"), and Develop > Mark Freeze Now (⌃⌥⌘F), which samples Boaz and every helper at the
 same moment. Samples run in parallel, so every process is caught in the same two seconds.
+
+Two input triggers: the pointer moving for 2 s while the app receives no mouse events ("input-not-delivered"), and a mouse
+press or drag the app never saw released while the button is up ("lost-mouse-up"). Neither needs the main thread to be busy.

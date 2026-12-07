@@ -86,4 +86,24 @@ struct StallLogTests {
         #expect(watch.feed(grabbing: true, mouseDown: false, at: t0.addingTimeInterval(10)) == nil) // cooldown
         #expect(watch.feed(grabbing: false, mouseDown: false, at: t0.addingTimeInterval(11)) == nil)
     }
+
+    @Test func pointerMovingWithoutAppEventsIsReportedOnce() {
+        var watch = InputStallWatch(after: 2, cooldown: 30)
+        #expect(watch.pointerMoving(true, appActive: true, sinceAppEvent: 0.1, at: t0) == nil) // events still arrive
+        #expect(watch.pointerMoving(true, appActive: true, sinceAppEvent: 1.2, at: t0.addingTimeInterval(1)) == nil)
+        #expect(watch.pointerMoving(true, appActive: false, sinceAppEvent: 5, at: t0.addingTimeInterval(2)) == nil) // other app in front
+        #expect(watch.pointerMoving(true, appActive: true, sinceAppEvent: 3, at: t0.addingTimeInterval(3)) == nil)
+        let hit = watch.pointerMoving(true, appActive: true, sinceAppEvent: 5, at: t0.addingTimeInterval(5.5))
+        #expect(hit != nil && hit! >= 2)
+        #expect(watch.pointerMoving(true, appActive: true, sinceAppEvent: 8, at: t0.addingTimeInterval(8)) == nil) // cooldown
+    }
+
+    @Test func lostMouseUpNeedsAppDownAndButtonUp() {
+        var watch = InputStallWatch(after: 2, cooldown: 30)
+        #expect(watch.buttonState(appThinksDown: true, buttonDown: true, at: t0) == nil) // a real drag
+        #expect(watch.buttonState(appThinksDown: true, buttonDown: false, at: t0.addingTimeInterval(1)) == nil)
+        #expect(watch.buttonState(appThinksDown: false, buttonDown: false, at: t0.addingTimeInterval(2)) == nil)
+        #expect(watch.buttonState(appThinksDown: true, buttonDown: false, at: t0.addingTimeInterval(3)) == nil)
+        #expect(watch.buttonState(appThinksDown: true, buttonDown: false, at: t0.addingTimeInterval(5.5)) != nil)
+    }
 }

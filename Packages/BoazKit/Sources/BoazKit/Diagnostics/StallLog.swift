@@ -170,3 +170,47 @@ public struct StuckGrabWatch: Sendable {
         return stuck
     }
 }
+
+/// Input that stops reaching the app while the main thread is idle: the pointer keeps moving but the app gets no events
+/// (`not-delivered`), or the app saw a mouse press or drag and never the release although the button is up (`lost-mouse-up`).
+/// Each is reported once, then quiet for `cooldown`.
+public struct InputStallWatch: Sendable {
+    public let after: TimeInterval
+    public let cooldown: TimeInterval
+    private var movingSince: Date?
+    private var lostSince: Date?
+    private var quietUntil: [String: Date] = [:]
+
+    public init(after: TimeInterval = 2, cooldown: TimeInterval = 30) {
+        self.after = after
+        self.cooldown = cooldown
+    }
+
+    /// `sinceAppEvent`: seconds since the app last received a mouse, scroll or gesture event.
+    public mutating func pointerMoving(_ moving: Bool, appActive: Bool, sinceAppEvent: TimeInterval, at now: Date) -> TimeInterval? {
+        guard moving, appActive, sinceAppEvent >= 1 else {
+            movingSince = nil
+            return nil
+        }
+        let start = movingSince ?? now
+        movingSince = start
+        return fire("not-delivered", elapsed: now.timeIntervalSince(start), at: now)
+    }
+
+    /// `appThinksDown`: the last mouse event the app got was a press or a drag. `buttonDown`: the hardware state.
+    public mutating func buttonState(appThinksDown: Bool, buttonDown: Bool, at now: Date) -> TimeInterval? {
+        guard appThinksDown, !buttonDown else {
+            lostSince = nil
+            return nil
+        }
+        let start = lostSince ?? now
+        lostSince = start
+        return fire("lost-mouse-up", elapsed: now.timeIntervalSince(start), at: now)
+    }
+
+    private mutating func fire(_ kind: String, elapsed: TimeInterval, at now: Date) -> TimeInterval? {
+        guard elapsed >= after, now >= (quietUntil[kind] ?? .distantPast) else { return nil }
+        quietUntil[kind] = now.addingTimeInterval(cooldown)
+        return elapsed
+    }
+}
