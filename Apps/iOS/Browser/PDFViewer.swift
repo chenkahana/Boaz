@@ -25,7 +25,7 @@ struct PDFDocumentItem: Identifiable {
     /// A readable file name: the server's suggestion, else the page title, else "Document"; never a bare blob UUID.
     static func displayName(suggested: String?, url: URL?, pageTitle: String?) -> String {
         var base = suggested ?? ""
-        if base.isEmpty || base.lowercased().hasPrefix("blob") || UUID(uuidString: (base as NSString).deletingPathExtension) != nil {
+        if base.isEmpty || base.lowercased().hasPrefix("blob") || (base as NSString).deletingPathExtension.lowercased() == "unknown" || UUID(uuidString: (base as NSString).deletingPathExtension) != nil {
             let last = url?.lastPathComponent ?? ""
             let fromURL = url?.scheme == "blob" ? "" : last
             let title = (pageTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
