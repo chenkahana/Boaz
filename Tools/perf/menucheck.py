@@ -29,16 +29,28 @@ def main():
         return subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode == 0
     out["alive_before_click"] = alive()
     marker = time.time()
+    ctl = 'menu item "Disable JavaScript" of menu 1 of menu bar item "Develop" of menu bar 1'
+    out["click_control_disable_js"] = osa(q + f'click {ctl}')
+    time.sleep(3)
+    out["alive_after_control"] = alive()
+    if out["alive_after_control"]:
+        out["click_control_disable_js_again"] = osa(q + f'click {ctl}')
+        time.sleep(2)
+    out["alive_before_rec"] = alive()
     out["click_rec"] = osa(q + f'click {rec}')
     out["alive_after_click"] = []
     for _ in range(6):
         time.sleep(0.5)
         out["alive_after_click"].append(alive())
-    time.sleep(1)
+    time.sleep(20)
+    lg = subprocess.run(["log", "show", "--last", "2m", "--style", "compact", "--predicate",
+                         'process == "Boaz Browser" OR eventMessage CONTAINS[c] "Boaz Browser"'],
+                        capture_output=True, text=True, timeout=90).stdout.splitlines()
+    out["log_tail"] = lg[-60:]
     reports = []
     for d in (Path.home() / "Library/Logs/DiagnosticReports", Path("/Library/Logs/DiagnosticReports")):
         for f in sorted(d.glob("*")) if d.exists() else []:
-            if f.stat().st_mtime >= marker - 60:
+            if f.stat().st_mtime >= marker - 60 and "Boaz" in f.name:
                 reports.append(f)
     out["crash_reports"] = [str(f) for f in reports]
     for f in reports[:1]:
