@@ -63,6 +63,14 @@ struct DevelopCommands: Commands {
             Button("Export as PDF…") { browser?.exportPDF() }.disabled(noPage)
             Divider()
             Button("Empty Caches") { browser?.emptyCaches() }.keyboardShortcut(key(.emptyCaches)).disabled(noPage)
+            Divider()
+            // Hidden diagnostic: writes freezes to ~/Library/Logs/Boaz only. Off at every launch (docs/devtools.md).
+            check("Record Stalls and Hangs (Local File)", StallRecorder.shared.isOn) {
+                StallRecorder.shared.toggle { (browser?.activeTab?.url, nil) }
+            }
+            Button("Mark Freeze Now (Samples All Processes)") { StallRecorder.shared.markNow() }
+                .keyboardShortcut("f", modifiers: [.command, .option, .control])
+                .disabled(!StallRecorder.shared.isOn)
         }
     }
 
