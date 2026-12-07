@@ -6,6 +6,10 @@ All notable changes to Boaz are recorded here. The format follows
 
 ## [0.5.0] - Unreleased
 
+### Fixed
+
+- Mac: Show JavaScript Console is ⌥⌘J, as in Chrome. It shared ⌥⌘C with Inspect Element, so one of the two never ran.
+
 ### Added
 
 - Mac: Ask in the new-tab popup. In the ⌘T bar, press ⇥ (or pick the Ask Boaz row) and describe a tab or page, like

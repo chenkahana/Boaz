@@ -10,7 +10,9 @@ unloading an idle page, drops it. Nothing is saved or synced. Incognito windows 
 | Tool | Shortcut |
 | --- | --- |
 | Responsive Design Mode | ⌥⌘R |
-| Show JavaScript Console | ⌥⌘C |
+| Show Developer Tools | ⌥⌘I |
+| Show JavaScript Console | ⌥⌘J |
+| Inspect Element | ⌥⌘C |
 | View Page Source | ⌥⌘U |
 | Empty Caches | ⌥⌘E |
 
