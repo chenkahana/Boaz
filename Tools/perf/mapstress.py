@@ -52,6 +52,41 @@ def gestures(ws, w, h, seconds, mode):
     return n
 
 
+def traced_zoom(ws, run_dir, kind, w, h, seconds):
+    events, done = [], []
+    def on_event(m):
+        if m.get("method") == "Tracing.dataCollected": events.extend(m["params"]["value"])
+        elif m.get("method") == "Tracing.tracingComplete": done.append(1)
+    ws.on_event = on_event
+    try:
+        ws.call("Tracing.start", traceConfig={"includedCategories": C.TRACE_CATS.split(",")}, transferMode="ReportEvents")
+        gestures(ws, w, h, seconds, "zoom")
+        ws.call("Tracing.end")
+        for _ in range(900):
+            if done: break
+            C.ev(ws, "1"); time.sleep(0.1)
+    except Exception as e:
+        return {"error": repr(e)}
+    finally:
+        ws.on_event = None
+    names = {}
+    for e in events:
+        if e.get("ph") == "M" and e.get("name") in ("thread_name", "process_name"):
+            names[(e["pid"], e.get("tid") if e["name"] == "thread_name" else 0, e["name"])] = e["args"].get("name")
+    per = {}
+    for e in events:
+        if e.get("ph") == "X" and e.get("dur"):
+            tn = names.get((e["pid"], e["tid"], "thread_name"), str(e["tid"]))
+            pn = names.get((e["pid"], 0, "process_name"), str(e["pid"]))
+            d = per.setdefault(f"{pn}/{tn}", {})
+            d[e["name"]] = d.get(e["name"], 0) + e["dur"] / 1000
+    out = {k: {"busy_ms_total": round(sum(d.values())), "top": sorted(((n, round(v, 1)) for n, v in d.items()), key=lambda x: -x[1])[:20]}
+           for k, d in per.items() if sum(d.values()) > 50}
+    (Path(run_dir) / "mapprofile").mkdir(exist_ok=True)
+    (Path(run_dir) / "mapprofile" / f"zoomtrace-{kind}.json").write_text(json.dumps(out, indent=1))
+    return {"events": len(events), "threads": len(out)}
+
+
 def run(kind, run_dir, url, tag, seconds):
     pid, port, token, app = C.launch(kind, run_dir, tag)
     res = {"browser": kind, "url": url}
@@ -59,6 +94,7 @@ def run(kind, run_dir, url, tag, seconds):
         time.sleep(3)
         ws = C.sock(port, token, C.pages(port, token)[0])
         ws.call("Page.enable")
+        ws.call("Emulation.setDeviceMetricsOverride", width=1000, height=640, deviceScaleFactor=0, mobile=False)
         ws.call("Page.navigate", url=url)
         t0 = time.monotonic()
         while time.monotonic() - t0 < 60:
@@ -87,6 +123,7 @@ def run(kind, run_dir, url, tag, seconds):
             t1 = time.monotonic()
             C.ev(ws, "new Promise(r=>requestAnimationFrame(()=>r(1)))")
             res[mode]["next_frame_after_input_s"] = round(time.monotonic() - t1, 3)
+        res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8)
         res["url_after"] = C.ev(ws, "location.href")
     except Exception as e:
         res["error"] = repr(e)
