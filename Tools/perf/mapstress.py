@@ -361,7 +361,19 @@ def tour(kind, run_dir, url, tag, minutes):
     frame stats, tile requests, JS heap, renderer/GPU memory and CPU, the map's address (bBox) as proof it moved."""
     pid, port, token, app = C.launch(kind, run_dir, tag)
     res = {"browser": kind, "url": url, "minutes": minutes, "cycles": []}
+    hog = None
     try:
+        import os as _o
+        pct = next((int(kv.split("=")[1]) for kv in _o.environ.get("BOAZ_ENV", "").split() if kv.startswith("MAPTOUR_HOG_PCT=")), 0)
+        if pct:
+            mem = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout)
+            gb = mem * pct / 100 / 2**30
+            res["hog_gb"] = round(gb, 1); res["ram_gb"] = round(mem / 2**30, 1)
+            code = "import os,time\nb=[]\nfor _ in range(int(%d)):\n    b.append(os.urandom(1<<20))\nopen('/tmp/hog-ready','w').write('1')\ntime.sleep(3600)" % int(gb * 1024)
+            hog = subprocess.Popen([sys.executable, "-c", code])
+            for _ in range(120):
+                if _o.path.exists("/tmp/hog-ready"): break
+                time.sleep(1)
         time.sleep(3)
         ws = C.sock(port, token, C.pages(port, token)[0])
         ws.call("Page.enable")
@@ -432,11 +444,13 @@ def tour(kind, run_dir, url, tag, minutes):
             i += 1
         shot(ws, run_dir, f"{tag}-end")
         res["hangs"] = hw.summary()
+        if hog: hog.kill()
         res["crash_reports"] = subprocess.run(["bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -5"], capture_output=True, text=True).stdout.split()
         ws.on_event = None
     except Exception as e:
         res["error"] = repr(e)
     finally:
+        if hog: hog.kill()
         subprocess.run(["pkill", "-f", str(app) if kind == "boaz" else f"chrome-profiles/{tag}"], capture_output=True)
         time.sleep(3)
     return res
