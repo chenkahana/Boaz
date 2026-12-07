@@ -52,7 +52,7 @@ def gestures(ws, w, h, seconds, mode):
     return n
 
 
-def traced_zoom(ws, run_dir, kind, w, h, seconds):
+def traced_zoom(ws, run_dir, kind, w, h, seconds, tag=''):
     events, done = [], []
     def on_event(m):
         if m.get("method") == "Tracing.dataCollected": events.extend(m["params"]["value"])
@@ -83,7 +83,7 @@ def traced_zoom(ws, run_dir, kind, w, h, seconds):
     out = {k: {"busy_ms_total": round(sum(d.values())), "top": sorted(((n, round(v, 1)) for n, v in d.items()), key=lambda x: -x[1])[:20]}
            for k, d in per.items() if sum(d.values()) > 50}
     (Path(run_dir) / "mapprofile").mkdir(exist_ok=True)
-    (Path(run_dir) / "mapprofile" / f"zoomtrace-{kind}.json").write_text(json.dumps(out, indent=1))
+    (Path(run_dir) / "mapprofile" / f"zoomtrace-{tag}.json").write_text(json.dumps(out, indent=1))
     return {"events": len(events), "threads": len(out)}
 
 
@@ -123,7 +123,7 @@ def run(kind, run_dir, url, tag, seconds):
             t1 = time.monotonic()
             C.ev(ws, "new Promise(r=>requestAnimationFrame(()=>r(1)))")
             res[mode]["next_frame_after_input_s"] = round(time.monotonic() - t1, 3)
-        res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8)
+        res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8, tag)
         res["url_after"] = C.ev(ws, "location.href")
     except Exception as e:
         res["error"] = repr(e)
@@ -143,9 +143,11 @@ def main():
     rd = Path(a.run_dir)
     perf.guard_no_other_dev_instance_running()
     out = []
+    import os
     for r in range(a.rounds):
-        for kind in ("boaz", "chrome"):
-            out.append(run(kind, rd, a.url, f"ms{kind}{r}", a.seconds))
+        for label, kind, args in (("boaz", "boaz", ""), ("boaz-noblock", "boaz", "-blockTrackers NO"), ("chrome", "chrome", "")):
+            os.environ["BOAZ_ARGS"] = args
+            out.append(run(kind, rd, a.url, f"ms{label}{r}", a.seconds) | {"variant": label})
             print(json.dumps({k: v for k, v in out[-1].items() if k != "flags"}, indent=1), flush=True)
     (rd / "mapstress.json").write_text(json.dumps(out, indent=2))
 

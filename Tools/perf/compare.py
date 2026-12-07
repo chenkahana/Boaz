@@ -69,7 +69,8 @@ def launch(kind, run, tag):
         subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", *extra_env,
                         "--args", "--use-mock-keychain", "-onboardingCompleted", "YES",
                         "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO", "--boaz-automation",
-                        "-BoazAutomationControl", "YES", "-boaz.chromium.automation.enabled", "YES"], check=True)
+                        "-BoazAutomationControl", "YES", "-boaz.chromium.automation.enabled", "YES",
+                        *os.environ.get("BOAZ_ARGS", "").split()], check=True)
         pid = perf.wait_for_pid(app)
         perf.wait_for_automation_record(home)
         port, token = ac.connection(str(perf.automation_record_dir(home)))
