@@ -95,6 +95,30 @@ def traced_zoom(ws, run_dir, kind, w, h, seconds, tag=''):
     return {"events": len(events), "threads": len(out)}
 
 
+def cpu_profile(ws, run_dir, w, h, seconds, tag):
+    """V8 sampling profile of the page during zoom: top functions by self time, with script URL (injected scripts have none)."""
+    try:
+        ws.call("Profiler.enable")
+        ws.call("Profiler.setSamplingInterval", interval=500)
+        ws.call("Profiler.start")
+        gestures(ws, w, h, seconds, "zoom")
+        prof = ws.call("Profiler.stop")["profile"]
+    except Exception as e:
+        return {"error": repr(e)}
+    nodes = {n["id"]: n for n in prof["nodes"]}
+    selft = {}
+    dts = prof.get("timeDeltas", [])
+    for nid, dt in zip(prof.get("samples", []), dts):
+        cf = nodes[nid]["callFrame"]
+        key = (cf["functionName"] or "(anon)", cf["url"][-80:], cf["lineNumber"])
+        selft[key] = selft.get(key, 0) + dt / 1000
+    top = sorted(selft.items(), key=lambda x: -x[1])[:25]
+    out = [{"fn": k[0], "url": k[1], "line": k[2], "self_ms": round(v)} for k, v in top]
+    d = Path(run_dir) / "mapprofile"; d.mkdir(exist_ok=True)
+    (d / f"cpuprofile-{tag}.json").write_text(json.dumps(out, indent=1))
+    return {"total_ms": round(sum(selft.values())), "top5": out[:5]}
+
+
 def shot(ws, run_dir, name):
     import base64
     r = ws.call("Page.captureScreenshot", format="png")
@@ -164,6 +188,7 @@ def run(kind, run_dir, url, tag, seconds):
             C.ev(ws, "new Promise(r=>requestAnimationFrame(()=>r(1)))")
             res[mode]["next_frame_after_input_s"] = round(time.monotonic() - t1, 3)
         ws.on_event = None
+        res["cpu_profile"] = cpu_profile(ws, run_dir, w, h, 8, tag)
         res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8, tag)
         res["url_after"] = C.ev(ws, "location.href")
     except Exception as e:
