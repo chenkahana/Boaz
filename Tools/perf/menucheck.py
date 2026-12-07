@@ -62,12 +62,14 @@ def main():
     out["mark_enabled_after"] = osa(q + f'get enabled of {mark}')
     subprocess.run(["screencapture", "-x", str(run / "menucheck.png")])
     out["click_mark"] = osa(q + f'click {mark}')
-    time.sleep(25)
-    logs = home / "Library/Logs/Boaz"
-    out["logs"] = sorted(p.name for p in logs.glob("*")) if logs.exists() else "no Library/Logs/Boaz in the test home"
-    f = logs / "stalls.jsonl"
-    if f.exists():
-        out["stalls_lines"] = f.read_text().splitlines()[:5]
+    time.sleep(12)
+    # The recorder uses homeDirectoryForCurrentUser (the real account home), not the HOME override, so look in both.
+    for label, base in (("real_home", Path.home()), ("test_home", home)):
+        logs = base / "Library/Logs/Boaz"
+        out["logs_" + label] = ([(p.name, p.stat().st_size) for p in sorted(logs.glob("*"))] if logs.exists() else "dir missing")
+        for f in sorted(logs.glob("*.txt"))[:1] + sorted(logs.glob("*.jsonl"))[:1] + sorted(logs.glob("*.log"))[:1] if logs.exists() else []:
+            out["head_" + label + "_" + f.name] = f.read_text(errors="replace").splitlines()[:6]
+    out["alive_at_end"] = alive()
     print(json.dumps(out, indent=1))
     (run / "menucheck.json").write_text(json.dumps(out, indent=1))
     subprocess.run(["pkill", "-f", str(app)])
