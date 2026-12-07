@@ -63,6 +63,11 @@ def main():
     subprocess.run(["screencapture", "-x", str(run / "menucheck.png")])
     out["click_mark"] = osa(q + f'click {mark}')
     time.sleep(12)
+    tl = home / "Library/Logs/Boaz"
+    out["files_at_12s"] = sorted(p.name for p in tl.glob("*")) if tl.exists() else []
+    out["sample_procs_at_12s"] = subprocess.run("pgrep -fl '/usr/bin/sample' || true", shell=True, capture_output=True, text=True).stdout
+    time.sleep(75)
+    out["files_at_87s"] = sorted(p.name for p in tl.glob("*")) if tl.exists() else []
     # The recorder uses homeDirectoryForCurrentUser (the real account home), not the HOME override, so look in both.
     for label, base in (("real_home", Path.home()), ("test_home", home)):
         logs = base / "Library/Logs/Boaz"
