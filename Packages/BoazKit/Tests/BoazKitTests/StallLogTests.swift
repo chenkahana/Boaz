@@ -46,7 +46,8 @@ struct StallLogTests {
         var watch = StallWatch(threshold: 0.25)
         watch.send(at: t0)
         watch.send(at: t0.addingTimeInterval(0.2)) // ignored: one is already out
-        let delay = try #require(watch.answered(at: t0.addingTimeInterval(0.7)))
+        let answer = watch.answered(at: t0.addingTimeInterval(0.7))
+        let delay = try #require(answer)
         #expect(abs(delay - 0.7) < 0.0001)
         #expect(watch.answered(at: t0.addingTimeInterval(0.8)) == nil)
     }
