@@ -42,6 +42,25 @@ final class SpaceRoutingUITests: BoazUITestCase {
         XCTAssertTrue(toast.staticTexts["Opened in Work"].exists)
     }
 
+    /// Chen: site rules are for links from other apps only. A tab typed into the command bar by hand stays in the
+    /// space the window is showing, even for a ruled site.
+    func testManualNewTabIgnoresTheRule() {
+        launch(fixture: "routing", arguments: ["-BoazUITestToastSeconds", "30"])
+        XCTAssertTrue(waitForSpace("Personal"), "The routing fixture never seeded")
+        openCommandBar()
+        let bar = element("screen.commandBar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "⌘T didn't open the command bar")
+        let field = bar.textFields["control.commandBar.field"]
+        field.typeText("https://example.test/b")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(bar))
+        let tab = sidebar.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", "example.test")).firstMatch
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "The new tab never opened")
+        XCTAssertTrue(waitForSpace("Personal"), "A hand-typed new tab moved the window to the rule's space")
+        XCTAssertFalse(element("screen.toast").staticTexts["Opened in Work"].waitForExistence(timeout: 3),
+                       "A hand-typed new tab was routed by a site rule")
+    }
+
     func testOpenInPreviousSpaceOverridesTheRule() {
         openRoutedLink()
         XCTAssertTrue(waitForSpace("Work"))
