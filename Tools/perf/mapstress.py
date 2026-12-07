@@ -174,6 +174,17 @@ def run(kind, run_dir, url, tag, seconds):
         w, h = [float(v) for v in json.loads(C.ev(ws, "JSON.stringify([innerWidth,innerHeight])"))]
         res["viewport"] = [w, h]
         res["flags"] = subprocess.run(["bash", "-c", "ps -axo pid,args | grep -i -E 'type=(gpu-process|renderer)|--type=gpu' | grep -v grep | head -4 | cut -c1-1500"], capture_output=True, text=True).stdout
+        import os, subprocess as sp
+        tabs = next((int(kv.split("=")[1]) for kv in os.environ.get("BOAZ_ENV", "").split() if kv.startswith("MAPSTRESS_TABS=")), 0)
+        if tabs:
+            for i in range(tabs):
+                if kind == "boaz": C.CTL[0].open(url)
+                else: sp.run([C.CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={run_dir / 'chrome-profiles' / tag}", url], check=True, timeout=20)
+                time.sleep(2)
+            time.sleep(20)
+            ws.call("Page.bringToFront")
+            time.sleep(3)
+            res["extra_tabs"] = tabs
         prep = json.loads(C.ev(ws, PREP)); res["prep"] = prep
         MAPXY.clear()
         if prep.get("map"): MAPXY.append((prep["map"][0], prep["map"][1]))
@@ -222,6 +233,7 @@ def main():
     ap.add_argument("--rounds", type=int, default=2)
     a = ap.parse_args()
     rd = Path(a.run_dir)
+    a.rounds = a.rounds
     perf.guard_no_other_dev_instance_running()
     out = []
     import os
