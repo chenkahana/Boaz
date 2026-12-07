@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define BOAZ_HOST_ABI_VERSION 59u
+#define BOAZ_HOST_ABI_VERSION 60u
 
 typedef enum BoazHostDevToolsAction {
   BOAZ_DEVTOOLS_SHOW, BOAZ_DEVTOOLS_CONSOLE, BOAZ_DEVTOOLS_INSPECT,
@@ -322,6 +322,9 @@ typedef void (*BoazHostSitePermissionVisitor)(void* context, const char* origin,
     int32_t kind, int32_t setting, uint8_t can_reset, uint8_t embargoed,
     uint8_t has_accuracy_options, int32_t approximate_setting, int32_t precise_setting);
 
+/* UTF-8 error is borrowed for the callback. Exactly once after an accepted request. */
+typedef void (*BoazHostExtensionImportCompletion)(void* context, BoazHostResult result, const char* error);
+
 typedef struct BoazHostAPI {
   size_t size;
   uint32_t version;
@@ -495,6 +498,9 @@ typedef struct BoazHostAPI {
       BoazHostScrollCompletion completion, void* context);
   /* Exits without waiting on before-unload, downloads, or a prompt. */
   BoazHostResult (*force_shutdown)(void);
+  /* Reinstall a verified store extension into this regular profile; existing installs are left alone. */
+  BoazHostResult (*import_store_extension)(BoazHostProfile profile, const char* extension_id, uint8_t enabled,
+      BoazHostExtensionImportCompletion completion, void* context);
 } BoazHostAPI;
 
 /* Called once by the prototype host after its isolated profile is ready.

@@ -644,6 +644,45 @@ final class ChromiumRuntime {
         }
     }
 
+    /// Arc import resolves the same stable profile identity as its imported spaces.
+    static func importArcExtension(_ item: ArcExtensionImporter.Item, profileID: String) async throws {
+        guard let runtime = callbackOwner else { throw EnginePageError.unavailable }
+        let profile = try await runtime.prepareProfile(EngineProfileIdentity(id: profileID, isPrivate: false))
+        try await runtime.importStoreExtension(item.id, enabled: item.enabled, profile: profile)
+    }
+
+    private func importStoreExtension(_ id: String, enabled: Bool, profile: ChromiumProfile) async throws {
+        try requireRunning()
+        guard preparedProfiles[profile.handle] == profile, !profile.identity.isPrivate,
+              let install = api.import_store_extension else { throw EnginePageError.unavailable }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let context = Unmanaged.passRetained(ExtensionImportRequest(continuation)).toOpaque()
+            let result = id.withCString {
+                install(profile.handle, $0, enabled ? 1 : 0, { context, result, error in
+                    guard let context else { return }
+                    MainActor.assumeIsolated {
+                        let box = Unmanaged<ExtensionImportRequest>.fromOpaque(context).takeRetainedValue()
+                        let message = error.map { String(cString: $0) } ?? "Extension installation failed."
+                        DispatchQueue.main.async {
+                            if result == BOAZ_HOST_OK { box.continuation.resume() }
+                            else { box.continuation.resume(throwing: NSError(domain: "BoazExtensionImport", code: Int(result.rawValue),
+                                userInfo: [NSLocalizedDescriptionKey: message])) }
+                        }
+                    }
+                }, context)
+            }
+            if result != BOAZ_HOST_OK {
+                Unmanaged<ExtensionImportRequest>.fromOpaque(context).release()
+                do { try check(result) } catch { continuation.resume(throwing: error) }
+            }
+        }
+    }
+
+    private final class ExtensionImportRequest {
+        let continuation: CheckedContinuation<Void, Error>
+        init(_ continuation: CheckedContinuation<Void, Error>) { self.continuation = continuation }
+    }
+
     func importCookies(profile: ChromiumProfile, cookies: [HTTPCookie]) async throws -> (imported: UInt32, rejected: UInt32) {
         try requireRunning()
         guard preparedProfiles[profile.handle] == profile, cookieRequestID < UInt64.max,

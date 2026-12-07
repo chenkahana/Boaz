@@ -1045,6 +1045,39 @@
           "path": "chrome/browser/extensions/api/management/chrome_management_api_delegate.cc",
           "before": "946eecd91bd88db59cdf11fc3e177ce51f8d9205474f5e68fc516e7441946962",
           "after": "cfbbb821847b94ab9a94273c3d58e4b0c0ea8bd9b6622cf5b6a0ed45aa036ec1"
+
+        }
+      ]
+    },
+    {
+            "file": "patches/chrome-extension-install-confirmation.patch",
+      "sha256": "e53ccb5b71a418f68c5e964e1c44f35dea9b8f419387bec828bc1711129675fa",
+      "files": [
+        {
+          "path": "chrome/browser/ui/views/extensions/extension_install_dialog_view.cc",
+          "before": "7524425a013906a7c9a5df9676c58851ce039b6d3f0ef99c8061c1c9c7d4811b",
+          "after": "10592c2c4c8640126876e633c50c79292cad6f7ad320e95ca7be17f091277858"
+        }
+      ]
+    },
+    {
+      "file": "patches/native-extension-connection-startup.patch",
+      "sha256": "e0fafcc51107b67c1122eab79975ec62a47e8028ad204608a56e1f8a0ad24855",
+      "files": [
+        {
+          "path": "extensions/renderer/api/messaging/gin_port.h",
+          "before": "5f5c3b0cadcb184b33e9e5f70c1b0439e5eecd25198c1095fcef7d7fa94ea7b5",
+          "after": "0918392f181bfc27cdb7cda2c853b85901c6cf004babe7a6ebcf71480ed815a3"
+        },
+        {
+          "path": "extensions/renderer/api/messaging/gin_port.cc",
+          "before": "2557ed49b575230619e3206a8f926e442f430abdde2d4230c8f31310769e7d05",
+          "after": "e0500e95d7893afffb111f1984800179e4f42b8f43e18d1ef5fdac05ea2739ae"
+        },
+        {
+          "path": "extensions/renderer/api/messaging/native_renderer_messaging_service.cc",
+          "before": "5a2febf5daba3c57c8c36c2bcf9101740801fa7aa97f2bc17ac4710884d86ef4",
+          "after": "067fb77e06c422a8369fa6211e16930ba773d5d8252b202d6695fdbe3f8dbab7"
         }
       ]
     }
