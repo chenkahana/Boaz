@@ -34,10 +34,15 @@ public struct StallRecord: Codable, Equatable, Sendable {
     public var cursorGrabbing: Bool?
     /// File names of process stack samples taken during the stall, next to the log.
     public var samples: [String]
+    /// System swap in use (MB) and the kernel's memory pressure level (1 normal, 2 warning, 4 critical) at the stall.
+    public var swapUsedMB: Int?
+    public var memoryPressure: Int?
 
     public init(kind: String, at: Date, durationMs: Int, host: String?, liveTabs: Int?, helpers: [StallHelper],
                 thermal: String, lowPower: Bool, mouseDown: Bool? = nil, cursorGrabbing: Bool? = nil,
-                samples: [String] = []) {
+                samples: [String] = [], swapUsedMB: Int? = nil, memoryPressure: Int? = nil) {
+        self.swapUsedMB = swapUsedMB
+        self.memoryPressure = memoryPressure
         self.mouseDown = mouseDown
         self.cursorGrabbing = cursorGrabbing
         self.samples = samples

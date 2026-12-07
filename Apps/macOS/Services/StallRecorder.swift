@@ -131,7 +131,8 @@ private final class Sampler: @unchecked Sendable {
         write(StallRecord(kind: "ui-stall", at: now, durationMs: Int(delay * 1000), host: snapshot.host,
                           liveTabs: snapshot.liveTabs, helpers: Array(helpers.prefix(6)), thermal: Self.thermal,
                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, mouseDown: snapshot.mouseDown,
-                          cursorGrabbing: snapshot.cursorGrabbing, samples: samples))
+                          cursorGrabbing: snapshot.cursorGrabbing, samples: samples,
+                          swapUsedMB: Self.memory.swapUsedMB, memoryPressure: Self.memory.pressure))
     }
 
     private func readHelpers(at now: Date) {
@@ -158,7 +159,8 @@ private final class Sampler: @unchecked Sendable {
                                       liveTabs: snapshot.liveTabs,
                                       helpers: [StallHelper(kind: kind, pid: pid, cpuPercent: (percent * 10).rounded() / 10)],
                                       thermal: Self.thermal, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                                      mouseDown: snapshot.mouseDown, cursorGrabbing: snapshot.cursorGrabbing))
+                                      mouseDown: snapshot.mouseDown, cursorGrabbing: snapshot.cursorGrabbing,
+                                      swapUsedMB: Self.memory.swapUsedMB, memoryPressure: Self.memory.pressure))
                 }
             }
             previous[pid] = Reading(kind: kind, ns: ns, at: now)
@@ -173,6 +175,17 @@ private final class Sampler: @unchecked Sendable {
         var buffer = [CChar](repeating: 0, count: 256)
         proc_name(pid, &buffer, UInt32(buffer.count))
         return String(cString: buffer)
+    }
+
+    /// Swap in use (MB) and the kernel's memory pressure level, read from sysctl.
+    private static var memory: (swapUsedMB: Int?, pressure: Int?) {
+        var swap = xsw_usage()
+        var size = MemoryLayout<xsw_usage>.size
+        let swapMB = sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0 ? Int(swap.xsu_used / 1_048_576) : nil
+        var level: Int32 = 0
+        var levelSize = MemoryLayout<Int32>.size
+        let pressure = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &levelSize, nil, 0) == 0 ? Int(level) : nil
+        return (swapMB, pressure)
     }
 
     private static var thermal: String {
