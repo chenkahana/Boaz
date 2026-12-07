@@ -58,7 +58,7 @@ jobs:
 
       - name: Rapid pan and zoom stress (only when mapstress_url is set)
         if: ${{ inputs.mapstress_url != '' }}
-        timeout-minutes: 30
+        timeout-minutes: 75
         run: |
           mkdir -p "$RUNNER_TEMP/perf-out"
           python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" prepare --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg"
@@ -95,6 +95,9 @@ jobs:
           name: boaz-perf-baseline
           path: |
             ${{ runner.temp }}/perf-out/mapstress.json
+            ${{ runner.temp }}/perf-out/maptour.json
+            ${{ runner.temp }}/perf-out/hangs
+            ${{ runner.temp }}/perf-out/mapprofile
             ${{ runner.temp }}/perf-out/mapstress.out
             ${{ runner.temp }}/perf-out/cosmetic-audit.json
             ${{ runner.temp }}/perf-out/results.json

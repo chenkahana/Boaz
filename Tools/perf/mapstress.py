@@ -266,6 +266,162 @@ def run(kind, run_dir, url, tag, seconds):
     return res
 
 
+HEAP = "(()=>{const m=performance.memory;return m?m.usedJSHeapSize:0})()"
+
+
+def procs(kind, app, tag):
+    pat = str(app) if kind == "boaz" else f"chrome-profiles/{tag}"
+    out = subprocess.run(["ps", "-axo", "rss=,pcpu=,args="], capture_output=True, text=True).stdout
+    r = {"renderer_rss_mb": 0, "gpu_rss_mb": 0, "browser_rss_mb": 0, "renderer_n": 0, "gpu_cpu": 0, "renderer_cpu": 0}
+    for line in out.splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) < 3 or pat not in parts[2]: continue
+        rss, cpu, args = int(parts[0]) / 1024, float(parts[1]), parts[2]
+        if "--type=renderer" in args or "(Renderer)" in args: r["renderer_rss_mb"] += rss; r["renderer_n"] += 1; r["renderer_cpu"] += cpu
+        elif "--type=gpu" in args or "(GPU)" in args: r["gpu_rss_mb"] += rss; r["gpu_cpu"] += cpu
+        elif "--type=" not in args and "Helper" not in args: r["browser_rss_mb"] += rss
+    return {k: round(v, 1) for k, v in r.items()}
+
+
+class HangWatch:
+    """Answers one question: does the browser ever stop answering for more than `limit` seconds? A second DevTools
+    connection pings the page (Runtime.evaluate, renderer main thread) and the browser (Browser.getVersion, browser
+    UI thread) every 0.5 s. A separate thread watches the oldest unanswered ping; at limit it takes `sample` stacks of
+    the browser, GPU and renderer processes while the hang is happening, and records vm_stat and swap."""
+    def __init__(self, run_dir, kind, app, tag, port, token, limit=2.0):
+        import threading
+        self.dir = Path(run_dir) / "hangs"; self.dir.mkdir(exist_ok=True)
+        self.kind, self.app, self.tag, self.limit = kind, app, tag, limit
+        self.events, self.pings, self.inflight, self.stop, self.sampled = [], [], None, False, 0
+        self.ws = C.sock(port, token, C.pages(port, token)[0])
+        self.t = threading.Thread(target=self.ping, daemon=True); self.t.start()
+        self.w = threading.Thread(target=self.watch, daemon=True); self.w.start()
+
+    def ping(self):
+        n = 0
+        while not self.stop:
+            what = ("page", "Runtime.evaluate", {"expression": "1"}) if n % 2 == 0 else ("browser", "Browser.getVersion", {})
+            n += 1
+            t = time.monotonic(); self.inflight = (t, what[0])
+            try: self.ws.call(what[1], **what[2])
+            except Exception as e: self.events.append({"t": round(t, 1), "who": what[0], "error": repr(e)[:120]}); time.sleep(1)
+            dt = time.monotonic() - t; self.inflight = None
+            self.pings.append((what[0], dt))
+            if dt >= self.limit: self.events.append({"at": time.strftime("%H:%M:%S"), "who": what[0], "hang_s": round(dt, 1)})
+            time.sleep(0.5)
+
+    def procs(self):
+        pat = str(self.app) if self.kind == "boaz" else f"chrome-profiles/{self.tag}"
+        out = subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True).stdout
+        rows = [(int(l.split(None, 1)[0]), l.split(None, 1)[1]) for l in out.splitlines() if pat in l]
+        rank = lambda r: 0 if ("gpu" in r[1].lower()) else 1 if ("renderer" in r[1].lower()) else 2 if "--type=" not in r[1] and "Helper" not in r[1] else 3
+        return sorted(rows, key=rank)[:5]
+
+    def watch(self):
+        while not self.stop:
+            time.sleep(0.5)
+            cur = self.inflight
+            if cur and time.monotonic() - cur[0] >= self.limit and self.sampled < 3 and cur[0] != getattr(self, "_last", None):
+                self._last = cur[0]; self.sampled += 1
+                tag = f"{self.tag}-hang{self.sampled}"
+                info = {"at": time.strftime("%H:%M:%S"), "blocked": cur[1]}
+                info["vm_stat"] = subprocess.run(["bash", "-c", "vm_stat | head -8; sysctl vm.swapusage; memory_pressure -Q 2>/dev/null | tail -2"], capture_output=True, text=True).stdout
+                info["procs"] = [f"{pid} {a[:90]}" for pid, a in self.procs()]
+                for pid, a in self.procs():
+                    try: subprocess.run(["sample", str(pid), "2", "-file", str(self.dir / f"{tag}-{pid}.txt")], capture_output=True, timeout=20)
+                    except Exception: pass
+                (self.dir / f"{tag}.json").write_text(json.dumps(info, indent=1))
+                self.events.append({"sampled": tag})
+
+    def summary(self):
+        self.stop = True
+        by = {}
+        for who, dt in self.pings: by.setdefault(who, []).append(dt)
+        return {"pings": {k: {"n": len(v), "max_s": round(max(v), 2), "over_1s": sum(x > 1 for x in v), "over_2s": sum(x > 2 for x in v)} for k, v in by.items()},
+                "events": self.events}
+
+
+def tour(kind, run_dir, url, tag, minutes):
+    """Chen's repro, looped: zoom in and out, pan to a NEW area outside the loaded region, zoom again, repeat.
+    The pan direction rotates so the map walks outward and every cycle loads tiles it has not seen. Per cycle:
+    frame stats, tile requests, JS heap, renderer/GPU memory and CPU, the map's address (bBox) as proof it moved."""
+    pid, port, token, app = C.launch(kind, run_dir, tag)
+    res = {"browser": kind, "url": url, "minutes": minutes, "cycles": []}
+    try:
+        time.sleep(3)
+        ws = C.sock(port, token, C.pages(port, token)[0])
+        ws.call("Page.enable")
+        ws.call("Emulation.setDeviceMetricsOverride", width=1000, height=640, deviceScaleFactor=2, mobile=False)
+        ws.call("Page.navigate", url=url)
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 60:
+            if C.ev(ws, "document.readyState") == "complete" and C.ev(ws, "location.href") != "about:blank":
+                break
+            time.sleep(0.2)
+        time.sleep(10)
+        prep = json.loads(C.ev(ws, PREP)); res["prep"] = prep
+        MAPXY.clear()
+        if prep.get("map"): MAPXY.append((prep["map"][0], prep["map"][1]))
+        mw, mh = (prep.get("map") or [0, 0, 800, 500])[2:4]
+        cx, cy = MAPXY[0] if MAPXY else (500, 320)
+        time.sleep(2)
+        C.ev(ws, PROBE)
+        ws.call("Network.enable")
+        net = Net(); ws.on_event = net
+        shot(ws, run_dir, f"{tag}-start")
+        hw = HangWatch(run_dir, kind, app, tag, port, token)
+        dirs = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+        start = time.monotonic(); i = 0
+        while time.monotonic() - start < minutes * 60:
+            dx, dy = dirs[i % len(dirs)]
+            C.ev(ws, RESET); net.take()
+            t1 = time.monotonic()
+            for _ in range(3):                      # zoom in
+                for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=-240)
+                time.sleep(0.35)
+            for _ in range(3):                      # zoom out
+                for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=240)
+                time.sleep(0.35)
+            for _ in range(4):                      # pan far, outside what is loaded
+                x, y = cx - dx * mw * 0.3, cy - dy * mh * 0.3
+                mouse(ws, "mousePressed", x, y, button="left", buttons=1, clickCount=1)
+                for k in range(1, 13):
+                    mouse(ws, "mouseMoved", x + dx * mw * 0.6 * k / 12, y + dy * mh * 0.6 * k / 12, button="left", buttons=1)
+                    time.sleep(0.012)
+                mouse(ws, "mouseReleased", x + dx * mw * 0.6, y + dy * mh * 0.6, button="left", buttons=0, clickCount=1)
+                time.sleep(0.4)
+            for _ in range(2):                      # zoom in again on the new area
+                for _ in range(3): mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=-240)
+                time.sleep(0.35)
+            time.sleep(0.6)
+            wall = time.monotonic() - t1
+            d = json.loads(C.ev(ws, READ))
+            st = stats(d["g"], d["lt"], wall)
+            tf = time.monotonic(); C.ev(ws, "new Promise(r=>requestAnimationFrame(()=>r(1)))")
+            href = C.ev(ws, "location.href")
+            import re
+            bb = re.search(r"bBox=([^&]+)", href)
+            res["cycles"].append({"cycle": i, "t_s": round(time.monotonic() - start), "fps": st["fps_avg"], "gap_max_ms": st["gap_ms_max"],
+                                  "over_100ms": st["over_100ms"], "over_500ms": st["over_500ms"], "frozen_ms": st["frozen_ms_total"],
+                                  "longtasks": st["longtasks"], "longtask_max_ms": st["longtask_max_ms"],
+                                  "next_frame_s": round(time.monotonic() - tf, 3), "net": net.take()["requests"],
+                                  "heap_mb": round(float(C.ev(ws, HEAP)) / 1048576, 1), "bbox": bb.group(1) if bb else None} | procs(kind, app, tag))
+            print(json.dumps(res["cycles"][-1]), flush=True)
+            res["cycles"][-1]["gpu_pids"] = [pid for pid, a in hw.procs() if "gpu" in a.lower()]
+            if i % 8 == 0: shot(ws, run_dir, f"{tag}-cycle{i}")
+            i += 1
+        shot(ws, run_dir, f"{tag}-end")
+        res["hangs"] = hw.summary()
+        res["crash_reports"] = subprocess.run(["bash", "-c", "ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -5"], capture_output=True, text=True).stdout.split()
+        ws.on_event = None
+    except Exception as e:
+        res["error"] = repr(e)
+    finally:
+        subprocess.run(["pkill", "-f", str(app) if kind == "boaz" else f"chrome-profiles/{tag}"], capture_output=True)
+        time.sleep(3)
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
@@ -278,6 +434,15 @@ def main():
     perf.guard_no_other_dev_instance_running()
     out = []
     import os
+    mins = next((int(kv.split("=")[1]) for kv in os.environ.get("BOAZ_ENV", "").split() if kv.startswith("MAPTOUR_MINUTES=")), 0)
+    if mins:
+        variants = [("boaz-noblock", "boaz", "-blockTrackers NO"), ("chrome", "chrome", "")]
+        if "MAPTOUR_ON=1" in os.environ.get("BOAZ_ENV", ""): variants.insert(0, ("boaz", "boaz", ""))
+        for label, kind, args in variants:
+            os.environ["BOAZ_ARGS"] = args
+            out.append(tour(kind, rd, a.url, f"tour{label}", mins) | {"variant": label})
+            (rd / "maptour.json").write_text(json.dumps(out, indent=1))
+        return
     for r in range(a.rounds):
         for label, kind, args in (("boaz", "boaz", ""), ("boaz-noblock", "boaz", "-blockTrackers NO"), ("chrome", "chrome", "")):
             os.environ["BOAZ_ARGS"] = args
