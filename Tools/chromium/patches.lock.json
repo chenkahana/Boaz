@@ -1045,18 +1045,17 @@
           "path": "chrome/browser/extensions/api/management/chrome_management_api_delegate.cc",
           "before": "946eecd91bd88db59cdf11fc3e177ce51f8d9205474f5e68fc516e7441946962",
           "after": "cfbbb821847b94ab9a94273c3d58e4b0c0ea8bd9b6622cf5b6a0ed45aa036ec1"
-
         }
       ]
     },
     {
-            "file": "patches/chrome-extension-install-confirmation.patch",
+      "file": "patches/chrome-extension-install-confirmation.patch",
       "sha256": "e53ccb5b71a418f68c5e964e1c44f35dea9b8f419387bec828bc1711129675fa",
       "files": [
         {
           "path": "chrome/browser/ui/views/extensions/extension_install_dialog_view.cc",
-          "before": "7524425a013906a7c9a5df9676c58851ce039b6d3f0ef99c8061c1c9c7d4811b",
-          "after": "10592c2c4c8640126876e633c50c79292cad6f7ad320e95ca7be17f091277858"
+          "before": "c859e2027cb7d1d7938ee2c6581acbb17c5a371c9bd71b7e7da8202770a25f72",
+          "after": "7c1022fca0123686c63cbd87cd73030e3b84af16eb7c9b519439e91e2e7d9fcb"
         }
       ]
     },
