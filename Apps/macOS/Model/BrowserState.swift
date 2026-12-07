@@ -455,10 +455,11 @@ final class BrowserState {
     @ObservationIgnored private let pageStates: PageState.Store
     /// States waiting for their tab's page to finish loading (`pageDidFinishLoading`).
     @ObservationIgnored private var pendingRestores: [String: PageState] = [:]
-    private let maxLivePages = 10
+    /// `BOAZ_MAX_LIVE_PAGES` and `BOAZ_MAX_RESIDENT_PAGES` override the budgets for the perf harness (EDI-88); unset, they are 10 and 20.
+    private let maxLivePages = Int(ProcessInfo.processInfo.environment["BOAZ_MAX_LIVE_PAGES"] ?? "") ?? 10
     #if BOAZ_CHROMIUM
     /// A frozen page keeps its memory: 30 Wikipedia articles measured 3.6 GB across Boaz's processes (~110 MB each).
-    private let maxResidentPages = 20
+    private let maxResidentPages = Int(ProcessInfo.processInfo.environment["BOAZ_MAX_RESIDENT_PAGES"] ?? "") ?? 20
     #endif
 
     init(incognito: Bool) {
