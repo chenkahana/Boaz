@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import os
+import plistlib
 from pathlib import Path
 import subprocess
 import sys
@@ -58,6 +59,23 @@ def openssl(*args, data=None):
     return subprocess.run(['/usr/bin/openssl', *args], input=data, capture_output=True, check=True).stdout
 
 
+def report_passkeys(bundle_id, profile):
+    """Prints whether the App ID and this run's profile carry the browser passkey entitlement (names only, no secrets)."""
+    try:
+        capabilities = request('GET', f'bundleIds/{bundle_id}/bundleIdCapabilities', limit=200)
+        print('App ID capabilities: ' + ', '.join(sorted(item['attributes'].get('capabilityType', item['id'])
+                                                          for item in capabilities['data'])))
+    except Exception as error:  # informational only
+        print(f'Could not list the App ID capabilities: {error}')
+    try:
+        decoded = subprocess.run(['/usr/bin/security', 'cms', '-D', '-i', str(profile)], capture_output=True, check=True)
+        grants = plistlib.loads(decoded.stdout).get('Entitlements', {})
+        print('Profile grants the browser passkey entitlement: '
+              + ('yes' if grants.get('com.apple.developer.web-browser.public-key-credential') is True else 'no'))
+    except Exception as error:
+        print(f'Could not read the profile entitlements: {error}')
+
+
 def install(key, certificate_id, keychain, profile, state):
     """Imports the Developer ID identity into `keychain` and writes this run's provisioning profile to `profile`."""
     certificate = request('GET', 'certificates/' + certificate_id)['data']['attributes']
@@ -95,6 +113,7 @@ def install(key, certificate_id, keychain, profile, state):
     (state / 'profile-id').write_text(created['data']['id'])
     profile.write_bytes(base64.b64decode(created['data']['attributes']['profileContent']))
     print(f'Installed Developer ID certificate {certificate_id} and created provisioning profile {name}')
+    report_passkeys(bundle[0], profile)
 
 
 def delete(state):

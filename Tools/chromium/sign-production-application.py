@@ -34,6 +34,9 @@ def execute(command, log, capture=False):
     return result.stdout, result.stderr
 
 
+PASSKEYS = 'com.apple.developer.web-browser.public-key-credential'
+
+
 def notary_credentials(args):
     """A stored notarytool profile, or on CI the App Store Connect API key named by BOAZ_ASC_* variables."""
     if args.notary_profile:
@@ -94,6 +97,14 @@ def sign(args):
         'com.apple.developer.icloud-container-environment': 'Production',
         'com.apple.developer.aps-environment': 'production',
     }
+    # The browser passkey entitlement is restricted: signing it into an app whose profile does not grant it makes macOS
+    # refuse to launch the app. So it is added only when the profile grants it; --passkeys makes the grant mandatory.
+    passkeys_granted = grants.get(PASSKEYS) is True
+    if args.passkeys and not passkeys_granted:
+        raise RuntimeError('The provisioning profile does not grant the browser passkey entitlement to com.chenkahana.boaz '
+                           '(App ID capability: Web Browser Public Key Credential Requests)')
+    if passkeys_granted:
+        cloud[PASSKEYS] = True
     for key, expected_value in cloud.items():
         granted = grants.get(key)
         if isinstance(expected_value, list):
@@ -108,7 +119,7 @@ def sign(args):
     work.mkdir()
     signed_output = output / 'signed'
     signed_output.mkdir()
-    receipt = {'source': str(app), 'assembly_sha256': sha(assembly), 'version': version,
+    receipt = {'source': str(app), 'assembly_sha256': sha(assembly), 'version': version, 'passkeys': passkeys_granted,
                'build': build, 'published': False, 'notarized': False, 'signing_complete': False}
     receipt_path = output / 'production-signing.json'
     with (output / 'sign.log').open('xb') as log:
@@ -242,6 +253,8 @@ def main():
     for name in ('input', 'output', 'identity', 'provisioning-profile'):
         parser.add_argument('--' + name, required=True)
     parser.add_argument('--notary-profile', help='notarytool keychain profile; omit to use the BOAZ_ASC_* API key')
+    parser.add_argument('--passkeys', action='store_true',
+                        help='Fail unless the profile grants the browser passkey entitlement (otherwise it is added when granted)')
     parser.add_argument('--guarded', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.guarded:

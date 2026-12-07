@@ -17,8 +17,9 @@ then package Boaz.dmg and a candidate appcast. Nothing is published.
 Build the UI beforehand with Tools/chromium/build-application.py --build.
 For Xcode cloud signing, add --cloud-signing and pass an Apple Development
 certificate SHA-1 as --identity; omit --notary-profile and --provisioning-profile.
-Add --passkeys (cloud signing only) to sign with the browser passkey entitlement;
-the export fails unless Apple granted it to com.chenkahana.boaz.
+Add --passkeys to require the browser passkey entitlement: signing fails unless Apple granted it to
+com.chenkahana.boaz (cloud signing: the export; local signing: the provisioning profile). Without the flag, local
+signing adds the entitlement when the profile grants it.
 If Apple is still processing, finish the preserved submission with
 export-cloud-application.py --finish, then package-candidate.py --no-publish.
 
@@ -68,7 +69,6 @@ done
 if "$CLOUD"; then
     [ -z "$NOTARY_PROFILE$PROVISIONING_PROFILE" ] || { echo "Cloud signing uses Xcode provisioning and notarization." >&2; exit 2; }
 else
-    [ "${#PASSKEYS[@]}" -eq 0 ] || { echo "--passkeys requires --cloud-signing." >&2; exit 2; }
     [ -n "$NOTARY_PROFILE" ] || [ -n "${BOAZ_ASC_KEY_PATH:-}" ] || { echo "Local signing requires a notary profile or BOAZ_ASC_* API key." >&2; exit 2; }
     [ -n "$PROVISIONING_PROFILE" ] || { echo "Local signing requires a provisioning profile." >&2; exit 2; }
 fi
@@ -92,7 +92,8 @@ if "$CLOUD"; then
 else
     "$PYTHON" "$TOOLS/chromium/sign-production-application.py" \
     --input "$OUTPUT/assembly" --output "$OUTPUT/signing" \
-    --identity "$IDENTITY" ${NOTARY_PROFILE:+--notary-profile "$NOTARY_PROFILE"} --provisioning-profile "$PROVISIONING_PROFILE"
+    --identity "$IDENTITY" ${NOTARY_PROFILE:+--notary-profile "$NOTARY_PROFILE"} --provisioning-profile "$PROVISIONING_PROFILE" \
+    ${PASSKEYS[@]+"${PASSKEYS[@]}"}
     SIGNED_APP="$OUTPUT/signing/signed/stable/Boaz.app"
 fi
 "$PYTHON" "$TOOLS/chromium/package-candidate.py" "$VERSION" \
