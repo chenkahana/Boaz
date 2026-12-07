@@ -1,0 +1,89 @@
+name: EDI-88 Boaz first root draw without screenshots
+on:
+  push:
+    branches: [codex/boaz-edi88-ios-first-render]
+permissions:
+  contents: read
+jobs:
+  capture:
+    name: Hosted first root draw
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      PIN: 6a5a1f9a7db4c75b2af27d867a6ae3bf0c1f41c0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+          path: product
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: harness
+      - name: Boot disposable simulator and build pinned product or scratch fixture
+        id: build
+        timeout-minutes: 46
+        shell: bash
+        working-directory: product
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$PIN"
+          out="$RUNNER_TEMP/edi88/build"
+          mkdir -p "$out"
+          exec > >(tee -a "$out/setup.log") 2>&1
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
+          sw_vers
+          spec="$(xcrun simctl list devices available -j | jq -er '.devices | to_entries | map(select(.key|contains("SimRuntime.iOS-27-"))) | sort_by(.key) | reverse | [.[] as $r | $r.value[] | select(.isAvailable and (.name|startswith("iPhone"))) | {runtime:$r.key,name,udid}] | (map(select(.name=="iPhone 18 Pro Max")) + map(select(.name=="iPhone 17 Pro")) + .) | first | [.runtime,.name,.udid] | @tsv')"
+          IFS=$'\t' read -r runtime model template <<< "$spec"
+          echo "SIMULATOR: $runtime $model $template"
+          sim="$(xcrun simctl clone "$template" "Boaz direct perf $GITHUB_RUN_ID first-draw")"
+          printf 'SIM=%s\n' "$sim" >> "$GITHUB_ENV"
+          xcrun simctl boot "$sim"
+          xcrun simctl bootstatus "$sim" -b
+          curl -fsSL --max-time 120 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          (cd "$RUNNER_TEMP"; echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c; unzip -q xcodegen.zip)
+          h="../harness/Tools/perf/edi88-first-render"
+          probe="$RUNNER_TEMP/edi88-probes"
+          mkdir -p "$probe"
+          xcrun clang -O2 "$h/process-start.c" -o "$probe/process-start"
+          cp "$h/EDI88FirstRenderProbe.swift" Apps/iOS/App/
+          python3 "$h/patch.py"
+          git diff -- Apps/iOS/App/BoazApp.swift > "$out/scratch-render-probe.patch"
+          cp Apps/iOS/App/EDI88FirstRenderProbe.swift "$out/"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release -destination "id=$sim" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build > "$out/build.log" 2>&1 || { tail -125 "$out/build.log"; exit 1; }
+          app="$RUNNER_TEMP/dd/Build/Products/Release-iphonesimulator/Boaz.app"
+          test -x "$app/Boaz"
+          shasum -a 256 "$app/Boaz" > "$out/executable.sha256"
+          echo "BOAZ_APP=$app" >> "$GITHUB_ENV"
+          echo "EDI88_PROBE_BIN=$probe" >> "$GITHUB_ENV"
+      - name: Measure initial Boaz root-view draw (no screenshot)
+        if: steps.build.outcome == 'success'
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/edi88/first-render"
+          mkdir -p "$out"
+          python3 -u harness/Tools/perf/edi88-first-render/capture.py "$SIM" "$BOAZ_APP" "$out" "$EDI88_PROBE_BIN/process-start" | tee "$out/capture.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: edi88-ios-first-render
+          path: ${{ runner.temp }}/edi88
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Dispose of simulator
+        if: always()
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          if [ -n "${SIM:-}" ]; then
+            xcrun simctl shutdown "$SIM" || true
+            xcrun simctl delete "$SIM" || true
+          fi
