@@ -41,28 +41,35 @@ struct PDFDocumentItem: Identifiable {
 /// Copy and Print), Markup and the page thumbnails are the native iOS ones, not our own buttons and file browser.
 struct PDFViewerSheet: View {
     let item: PDFDocumentItem
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        QuickLookPDF(url: item.fileURL).ignoresSafeArea()
+        QuickLookPDF(url: item.fileURL, onDone: { dismiss() }).ignoresSafeArea()
     }
 }
 
+/// Quick Look inside a navigation controller: that is what gives it the system bar (title, Share, Markup) when it is
+/// shown in a sheet, with our Done button to close.
 private struct QuickLookPDF: UIViewControllerRepresentable {
     let url: URL
+    let onDone: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(url: url) }
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, onDone: onDone) }
 
-    func makeUIViewController(context: Context) -> QLPreviewController {
+    func makeUIViewController(context: Context) -> UINavigationController {
         let controller = QLPreviewController()
         controller.dataSource = context.coordinator
-        return controller
+        controller.navigationItem.leftBarButtonItem = UIBarButtonItem(
+            systemItem: .done, primaryAction: UIAction { _ in context.coordinator.onDone() })
+        return UINavigationController(rootViewController: controller)
     }
 
-    func updateUIViewController(_ controller: QLPreviewController, context: Context) {}
+    func updateUIViewController(_ controller: UINavigationController, context: Context) {}
 
     final class Coordinator: NSObject, QLPreviewControllerDataSource {
         let url: URL
-        init(url: URL) { self.url = url }
+        let onDone: () -> Void
+        init(url: URL, onDone: @escaping () -> Void) { self.url = url; self.onDone = onDone }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
         func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
     }
