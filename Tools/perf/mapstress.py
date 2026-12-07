@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compare as C  # noqa: E402
 import perf  # noqa: E402
 
+MAPXY = []
 PROBE = """(()=>{window.__g=[];window.__lt=[];let l=performance.now();
 function f(t){window.__g.push([t,t-l]);l=t;requestAnimationFrame(f)}requestAnimationFrame(f);
 try{new PerformanceObserver(l=>{for(const e of l.getEntries())window.__lt.push(e.duration)}).observe({entryTypes:['longtask']})}catch(e){}
@@ -31,9 +32,19 @@ def mouse(ws, typ, x, y, **k):
     ws.call("Input.dispatchMouseEvent", type=typ, x=x, y=y, **k)
 
 
+PREP = """(()=>{const out={removed:0};
+for(const el of document.querySelectorAll('body *')){const cs=getComputedStyle(el);
+ if(cs.position==='fixed'){const r=el.getBoundingClientRect();
+  if(r.width*r.height>0.25*innerWidth*innerHeight&&r.top<=5&&r.left<=5){el.style.display='none';out.removed++;}
+  else if(el.querySelector&&el.querySelector('[role=dialog],[class*=modal],[class*=Modal]')&&r.width>200&&r.height>200&&r.top>0&&r.left>0){el.style.display='none';out.removed++;}}}
+const c=document.querySelector('canvas.mapboxgl-canvas')||document.querySelector('canvas');
+if(c){c.scrollIntoView({block:'center'});const r=c.getBoundingClientRect();out.map=[r.left+r.width/2,r.top+r.height/2,r.width,r.height]}
+return JSON.stringify(out)})()"""
+
+
 def gestures(ws, w, h, seconds, mode):
     """mode pan: drag across the map back and forth. zoom: wheel in/out at the centre. mix: both, quickly."""
-    cx, cy = w / 2, h / 2
+    cx, cy = MAPXY[0] if MAPXY else (w / 2, h / 2)
     t0 = time.monotonic(); n = 0
     random.seed(7)
     while time.monotonic() - t0 < seconds:
@@ -42,8 +53,8 @@ def gestures(ws, w, h, seconds, mode):
             x, y = cx, cy
             mouse(ws, "mousePressed", x, y, button="left", buttons=1, clickCount=1)
             for i in range(1, 9):
-                mouse(ws, "mouseMoved", x + dx * i * 40, y + dy * i * 30, button="left", buttons=1)
-            mouse(ws, "mouseReleased", x + dx * 320, y + dy * 240, button="left", buttons=0, clickCount=1)
+                mouse(ws, "mouseMoved", x + dx * i * 12, y + dy * i * 10, button="left", buttons=1)
+            mouse(ws, "mouseReleased", x + dx * 96, y + dy * 80, button="left", buttons=0, clickCount=1)
         if mode in ("zoom", "mix"):
             d = random.choice([-240, 240])
             for _ in range(4):
@@ -163,8 +174,12 @@ def run(kind, run_dir, url, tag, seconds):
         w, h = [float(v) for v in json.loads(C.ev(ws, "JSON.stringify([innerWidth,innerHeight])"))]
         res["viewport"] = [w, h]
         res["flags"] = subprocess.run(["bash", "-c", "ps -axo pid,args | grep -i -E 'type=(gpu-process|renderer)|--type=gpu' | grep -v grep | head -4 | cut -c1-1500"], capture_output=True, text=True).stdout
-        C.ev(ws, PROBE)
+        prep = json.loads(C.ev(ws, PREP)); res["prep"] = prep
+        MAPXY.clear()
+        if prep.get("map"): MAPXY.append((prep["map"][0], prep["map"][1]))
         time.sleep(2)
+        C.ev(ws, PROBE)
+        time.sleep(1)
         ws.call("Network.enable")
         net = Net(); ws.on_event = net
         for mode in ("pan", "zoom", "mix", "smooth", "pinch"):
