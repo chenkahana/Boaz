@@ -44,7 +44,7 @@ struct PDFViewerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        QuickLookPDF(url: item.fileURL, onDone: { dismiss() }).ignoresSafeArea()
+        QuickLookPDF(url: item.fileURL, title: item.name, onDone: { dismiss() }).ignoresSafeArea()
     }
 }
 
@@ -52,9 +52,10 @@ struct PDFViewerSheet: View {
 /// shown in a sheet, with our Done button to close.
 private struct QuickLookPDF: UIViewControllerRepresentable {
     let url: URL
+    let title: String
     let onDone: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(url: url, onDone: onDone) }
+    func makeCoordinator() -> Coordinator { Coordinator(url: url, title: title, onDone: onDone) }
 
     func makeUIViewController(context: Context) -> UINavigationController {
         let controller = QLPreviewController()
@@ -67,11 +68,18 @@ private struct QuickLookPDF: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UINavigationController, context: Context) {}
 
     final class Coordinator: NSObject, QLPreviewControllerDataSource {
-        let url: URL
+        let item: Item
         let onDone: () -> Void
-        init(url: URL, onDone: @escaping () -> Void) { self.url = url; self.onDone = onDone }
+        init(url: URL, title: String, onDone: @escaping () -> Void) { item = Item(url: url, title: title); self.onDone = onDone }
         func numberOfPreviewItems(in controller: QLPreviewController) -> Int { 1 }
-        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { url as NSURL }
+        func previewController(_ controller: QLPreviewController, previewItemAt index: Int) -> QLPreviewItem { item }
+
+        /// Names the document in the bar, so a PDF opened from a blob address reads as its file name, not "Unknown".
+        final class Item: NSObject, QLPreviewItem {
+            let previewItemURL: URL?
+            let previewItemTitle: String?
+            init(url: URL, title: String) { previewItemURL = url; previewItemTitle = title }
+        }
     }
 }
 

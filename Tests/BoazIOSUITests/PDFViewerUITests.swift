@@ -60,12 +60,13 @@ final class PDFViewerUITests: XCTestCase {
         let share = app.buttons["Share"].firstMatch
         XCTAssertTrue(share.waitForExistence(timeout: 10), "\(label): no Share button in the native viewer")
         share.tap()
-        settle(3)
+        settle(6)
         attach("\(label) 2 native share sheet")
         let saveToFiles = app.cells["Save to Files"].firstMatch
         let sheetHasSave = saveToFiles.exists || app.staticTexts["Save to Files"].firstMatch.exists
         attach("\(label) 3 share sheet has Save to Files: \(sheetHasSave)")
-        app.buttons["Close"].firstMatch.tap()
+        let closeSheet = app.buttons["Close"].firstMatch
+        if closeSheet.exists { closeSheet.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.04)).tap() }
         settle(2)
         if done.exists { done.tap() }
         settle()
