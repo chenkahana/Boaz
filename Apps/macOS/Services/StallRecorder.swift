@@ -63,8 +63,10 @@ final class StallRecorder {
     }
 }
 
-/// Everything here runs off the main thread except the one closure that answers the ping.
-private final class Sampler: @unchecked Sendable {
+/// Everything here runs off the main thread except the one closure that answers the ping. The app target defaults to
+/// MainActor isolation, so this must say `nonisolated`: without it the timer closures were MainActor-isolated and
+/// libdispatch killed the app the moment the recorder was switched on (hosted Mac menu check, 2026-12-07).
+private nonisolated final class Sampler: @unchecked Sendable {
     struct MainState: Sendable {
         var host: String?
         var liveTabs: Int?
