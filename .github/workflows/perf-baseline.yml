@@ -23,6 +23,9 @@ on:
       boaz_env:
         description: Space-separated KEY=VALUE environment for the Boaz app in the comparison (empty for none)
         default: ""
+      mapstress_url:
+        description: When set, run ONLY the rapid pan and zoom stress (Boaz vs Chrome) on this URL
+        default: ""
 
 permissions:
   contents: read
@@ -53,17 +56,27 @@ jobs:
           gh run download "$DMG_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/dmg"
           (cd "$RUNNER_TEMP/dmg" && shasum -a 256 -c Boaz.dmg.sha256)
 
+      - name: Rapid pan and zoom stress (only when mapstress_url is set)
+        if: ${{ inputs.mapstress_url != '' }}
+        timeout-minutes: 30
+        run: |
+          mkdir -p "$RUNNER_TEMP/perf-out"
+          python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" prepare --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg"
+          if [ ! -d "/Applications/Google Chrome.app" ]; then timeout 300 brew install --cask google-chrome || true; fi
+          python3 Tools/perf/mapstress.py --run-dir "$RUNNER_TEMP/perf-out" --url "${{ inputs.mapstress_url }}" --seconds 10 --rounds 2 | tee "$RUNNER_TEMP/perf-out/mapstress.out"
+
       - name: Table rows (launch, new tab, many tabs, memory)
+        if: ${{ inputs.mapstress_url == '' }}
         run: |
           mkdir -p "$RUNNER_TEMP/perf-out"
           python3 Tools/perf/perf.py --run-dir "$RUNNER_TEMP/perf-out" all --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg" -N "$SAMPLES" | tee "$RUNNER_TEMP/perf-out/stdout.md"
 
       - name: Interaction rows (tab switch, scroll, throttled page load)
-        if: always()
+        if: ${{ always() && inputs.mapstress_url == '' }}
         run: python3 Tools/perf/interact.py --run-dir "$RUNNER_TEMP/perf-out" | tee "$RUNNER_TEMP/perf-out/interact.out"
 
       - name: Boaz vs Chrome on heavy sites
-        if: always()
+        if: ${{ always() && inputs.mapstress_url == '' }}
         timeout-minutes: 40
         run: |
           if [ ! -d "/Applications/Google Chrome.app" ]; then timeout 300 brew install --cask google-chrome || true; fi
@@ -71,7 +84,7 @@ jobs:
           python3 Tools/perf/compare.py --run-dir "$RUNNER_TEMP/perf-out" --sites "$COMPARE_SITES" --extra-tabs 9 | tee "$RUNNER_TEMP/perf-out/compare.out"
 
       - name: Profiles (launch and tab-open call trees, footprint, Time Profiler)
-        if: always()
+        if: ${{ always() && inputs.mapstress_url == '' }}
         run: python3 Tools/perf/profile.py --run-dir "$RUNNER_TEMP/perf-out" --tabs 30
 
       - name: Upload numbers and profiles
@@ -80,6 +93,8 @@ jobs:
         with:
           name: boaz-perf-baseline
           path: |
+            ${{ runner.temp }}/perf-out/mapstress.json
+            ${{ runner.temp }}/perf-out/mapstress.out
             ${{ runner.temp }}/perf-out/results.json
             ${{ runner.temp }}/perf-out/results.md
             ${{ runner.temp }}/perf-out/stdout.md
