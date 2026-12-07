@@ -221,8 +221,10 @@ private nonisolated final class Sampler: @unchecked Sendable {
 
     private func readHelpers(at now: Date) {
         var pids = [Int32](repeating: 0, count: 256)
-        let bytes = proc_listchildpids(getpid(), &pids, Int32(pids.count * MemoryLayout<Int32>.size))
-        let count = max(Int(bytes), 0) / MemoryLayout<Int32>.size
+        // proc_listchildpids returns the number of child pids, not a byte count (unlike proc_listpids). Dividing by 4
+        // dropped all but the newest helpers, so GPU and most renderers were never watched or sampled.
+        let listed = proc_listchildpids(getpid(), &pids, Int32(pids.count * MemoryLayout<Int32>.size))
+        let count = min(max(Int(listed), 0), pids.count)
         var live = Set<Int32>()
         var fresh: [Int32: (kind: String, percent: Double)] = [:]
         for pid in pids.prefix(count) where pid > 0 {
@@ -287,7 +289,7 @@ private nonisolated final class Sampler: @unchecked Sendable {
     private func takeSamples() -> [String] {
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         lock.lock()
-        let targets = [(getpid(), "Boaz")] + window.sorted { $0.value.percent > $1.value.percent }.prefix(8).map { ($0.key, $0.value.kind) }
+        let targets = [(getpid(), "Boaz")] + window.sorted { $0.value.percent > $1.value.percent }.prefix(24).map { ($0.key, $0.value.kind) }
         lock.unlock()
         // All at once, so every helper is sampled during the same two seconds.
         var running: [(Process, String)] = []
