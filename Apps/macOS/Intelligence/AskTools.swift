@@ -606,7 +606,7 @@ final class AskToolContext {
             let name = title.isEmpty ? url.host() ?? url.absoluteString : title
             if profileID == browser.currentSpace?.profileID {
                 // In the current space, whichever of the profile's spaces the page was read in.
-                browser.openTab(url, below: browser.newTabAnchor, routing: .none)
+                browser.openTab(url, below: browser.newTabAnchor)
             } else {
                 guard let home = recentSpace(of: profileID),
                       let tab = browser.model.newTab(url, title: title.isEmpty ? nil : title, in: home.id) else {

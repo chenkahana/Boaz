@@ -3,8 +3,8 @@ import BoazKit
 import Foundation
 
 /// Site rules (`SpaceRoute`, synced): a rule decides which space a new tab opens in; a tab that already exists never
-/// moves. Evaluated only where a tab is born: links from other apps (`openExternal`), the command bar's new tab, and
-/// new tabs a page opens in the same profile. Never for searches, ⌘L, Incognito, pop-up windows or the iPhone.
+/// moves. Evaluated only for links from other apps (`openExternal`, e.g. from Slack). Never for a tab the user opens
+/// by hand (command bar, ⌘-click, a page's new tab), searches, ⌘L, Incognito, pop-up windows or the iPhone.
 enum SiteRuleInput {
     /// `github.com`, `github.com/acme`, or a pasted URL (host only). Nil for anything that isn't a web site.
     static func parse(_ input: String) -> (host: String, pathPrefix: String?)? {
