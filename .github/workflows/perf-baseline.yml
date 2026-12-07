@@ -111,6 +111,7 @@ jobs:
             ${{ runner.temp }}/perf-out/mapstress.out
             ${{ runner.temp }}/perf-out/menucheck.json
             ${{ runner.temp }}/perf-out/menucheck.out
+            ${{ runner.temp }}/perf-out/menucheck.png
             ${{ runner.temp }}/perf-out/cosmetic-audit.json
             ${{ runner.temp }}/perf-out/results.json
             ${{ runner.temp }}/perf-out/results.md

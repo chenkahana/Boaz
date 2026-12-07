@@ -16,9 +16,9 @@ def main():
     home = run / "menucheck-home"
     pid = perf.launch_app(app, home)
     time.sleep(12)
-    proc = app_name = (app / "Contents/MacOS").iterdir().__next__().name
-    out = {"pid": pid, "process": proc}
-    q = f'tell application "System Events" to tell process "{proc}" to '
+    out = {"pid": pid, "process": perf.read_cfbundle_executable(app)}
+    out["processes"] = osa('tell application "System Events" to get name of every process whose background only is false')
+    q = f'tell application "System Events" to tell (first process whose unix id is {pid}) to '
     out["menubar"] = osa(q + 'get name of every menu bar item of menu bar 1')
     out["develop"] = osa(q + 'get name of every menu item of menu 1 of menu bar item "Develop" of menu bar 1')
     rec = 'menu item "Record Stalls and Hangs (Local File)" of menu 1 of menu bar item "Develop" of menu bar 1'
@@ -29,6 +29,7 @@ def main():
     time.sleep(3)
     out["rec_mark_after"] = osa(q + f'get value of attribute "AXMenuItemMarkChar" of {rec}')
     out["mark_enabled_after"] = osa(q + f'get enabled of {mark}')
+    subprocess.run(["screencapture", "-x", str(run / "menucheck.png")])
     out["click_mark"] = osa(q + f'click {mark}')
     time.sleep(25)
     logs = home / "Library/Logs/Boaz"
