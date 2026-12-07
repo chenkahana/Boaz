@@ -50,3 +50,20 @@ Same harness, same window, map element targeted, Chen's URL, 2 rounds:
 The first runs did not hit the map (a promo modal covered it, the wheel scrolled the listing). With the map targeted (screenshots before and after differ in every browser), Boaz with blocking ON is the smoothest of the three: pan 49 to 51 fps, zoom 58, smooth wheel 57 to 59. Boaz with blocking OFF: pan 28 to 51, mix 39, 15 to 32 long tasks per run (ads load). Chrome: pan 23 to 35, zoom 44 to 52. The segment.io retry storm (119 to 139) came from scrolling the listing; on map input it is 12 to 14 per 10 s. The page's own map code dominates the CPU profile.
 
 Cause 1 (retry storm) is demoted. Fixes A and B are ON HOLD: no Chromium rebuild until a test shows the blocker is at fault. Not reproduced: Chen's "stuck". Untested: real GPU, Retina, many background tabs, his installed build and profile, a human trackpad. Next test: 9 extra Yad2 tabs open (run 47801778702).
+
+## Prior art (researched Dec 7, 12:59) and what Boaz adopts
+
+Sources: brave.com/blog/improved-ad-blocker-performance (5.7 us per request, 4.6 us with browser URL parsing; engine runs natively in the browser, not as an extension);
+github.com/brave/adblock-rust README (single-thread feature is recommended: one engine on one thread; Send+Sync mode is slower) and issue 390 (concurrent use needs thread-local token buffers and a concurrent cache, still open);
+github.com/brave/brave-browser/issues/50463 (Brave's own regression came from cosmetic cache build and lookup, not network matching; fixed by cheaper flat maps);
+github.com/brave/adblock-rust/issues/152 (generic class/id rules are injected only for classes and ids seen on the page, found with a MutationObserver; only complex generic and site rules are injected up front);
+github.com/brave/brave-core cosmetic_filters_js_handler.cc (batched polling: first-poll delay and switch-to-polling threshold); github.com/gorhill/uBlock commit 08261e3 (DOM surveyor spreads work over time, built from a "monstrous DOM" test page).
+
+| Technique | Others | Boaz today | Adopt |
+|---|---|---|---|
+| Engine on one background sequence, never main thread | Brave: dedicated task runner; adblock-rust recommends one thread | Same (one ThreadPool runner) | Keep. Same design as Brave |
+| Cheap per-request call (microseconds) | Brave 5 us | JSON round trip into Rust per request (extra copy + parse) | Adopt: pass URL and context as plain bytes/struct, no JSON (rebuild) |
+| Burst safety | Brave: queue; batch not needed at 5 us | Queue, no cache | Measure first (burst numbers pending); add a small host+type decision cache only if 1000-burst wait is visible (rebuild) |
+| Generic cosmetic rules by page class/id | Brave, uBO: inject only rules whose class/id exists on the page | Boaz injects one stylesheet up to 1 MB for every page | Adopt if audit shows large generic CSS: inject site rules + complex generic only (rebuild) |
+| Batched, time-sliced DOM survey | uBO, Brave | None (no observer) | Do NOT add an observer unless the audit shows ads that need it. Current design pays zero per-mutation cost |
+| Answer blocked tracker calls instantly | Not found in Brave/uBO docs | Blocked call errors, page retries | Test-first (Fix A), on hold: not reproduced on the map |
