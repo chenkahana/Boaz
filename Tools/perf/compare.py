@@ -101,6 +101,51 @@ def launch(kind, run, tag):
     return proc.pid, 9333, None, CHROME
 
 
+TRACE_CATS = "devtools.timeline,disabled-by-default-devtools.timeline,cc,viz,gpu,benchmark,blink,latency"
+
+
+def trace_scroll(ws, run, kind):
+    """A second scroll under a DevTools trace (after the measured one, so the trace cannot disturb the fps numbers):
+    time per event name on each thread, top 12 per thread."""
+    events, done = [], []
+
+    def on_event(m):
+        if m.get("method") == "Tracing.dataCollected":
+            events.extend(m["params"]["value"])
+        elif m.get("method") == "Tracing.tracingComplete":
+            done.append(1)
+    ws.on_event = on_event
+    try:
+        ws.call("Tracing.start", traceConfig={"includedCategories": TRACE_CATS.split(",")}, transferMode="ReportEvents")
+        ev(ws, SCROLL_JS)
+        ws.call("Tracing.end")
+        for _ in range(600):
+            if done:
+                break
+            ev(ws, "1")
+            time.sleep(0.1)
+    except Exception as e:
+        return {"error": repr(e)}
+    finally:
+        ws.on_event = None
+    names = {}
+    for e in events:
+        if e.get("ph") == "M" and e.get("name") in ("thread_name", "process_name"):
+            names[(e["pid"], e.get("tid") if e["name"] == "thread_name" else 0, e["name"])] = e["args"].get("name")
+    per = {}
+    for e in events:
+        if e.get("ph") == "X" and e.get("dur"):
+            tn = names.get((e["pid"], e["tid"], "thread_name"), str(e["tid"]))
+            pn = names.get((e["pid"], 0, "process_name"), str(e["pid"]))
+            d = per.setdefault(f"{pn}/{tn}", {})
+            d[e["name"]] = d.get(e["name"], 0) + e["dur"] / 1000
+    out = {k: {"busy_ms_top": sorted(((n, round(v, 1)) for n, v in d.items()), key=lambda x: -x[1])[:12]} for k, d in per.items()
+           if sum(d.values()) > 50}
+    (Path(run) / "mapprofile").mkdir(exist_ok=True)
+    (Path(run) / "mapprofile" / f"trace-{kind}.json").write_text(json.dumps(out, indent=1))
+    return {"events": len(events), "threads": len(out)}
+
+
 def measure(kind, run, url, extra_tabs, tag):
     import signal
     def _boom(*_):
@@ -140,19 +185,7 @@ def _measure(kind, run, url, extra_tabs, tag):
         res["page_metrics_after_load"] = metrics()
         _, cpu0 = tree(pid)
         m0 = metrics()
-        # sample the busiest processes while the scroll runs
-        procs, _ = tree(pid)
-        ps = subprocess.run(["ps", "-o", "pid=,%cpu=,command=", "-p", ",".join(map(str, procs))], capture_output=True, text=True).stdout.splitlines()
-        top = sorted((l.split(None, 2) for l in ps if len(l.split(None, 2)) == 3), key=lambda r: -float(r[1]))[:3]
-        outdir = Path(run) / "mapprofile"
-        outdir.mkdir(exist_ok=True)
-        samplers = [subprocess.Popen(["sample", r[0], "5", "-file", str(outdir / f"{kind}-{r[0]}.sample.txt")],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for r in top]
-        res["sampled"] = [{"pid": r[0], "cpu_pct_at_start": r[1], "cmd": r[2][:140]} for r in top]
         gaps = json.loads(ev(ws, SCROLL_JS))[1:]
-        for sp in samplers:
-            try: sp.wait(timeout=30)
-            except Exception: pass
         m1 = metrics()
         res["page_metrics_scroll_delta"] = {k: round(m1[k] - m0.get(k, 0), 3) for k in m1 if k.endswith("Duration") or k in ("Nodes", "JSHeapUsedSize")}
         _, cpu1 = tree(pid)
@@ -161,6 +194,7 @@ def _measure(kind, run, url, extra_tabs, tag):
                          "gap_ms_p95": round(sorted(gaps)[int(len(gaps) * .95)], 1),
                          "over_33ms": sum(g > 33.4 for g in gaps), "over_100ms": sum(g > 100 for g in gaps),
                          "cpu_seconds_during_scroll": round(cpu1 - cpu0, 2)}
+        res["trace"] = trace_scroll(ws, run, kind)
         p1, _ = tree(pid)
         res["one_tab"] = {"processes": len(p1), **{k: v for k, v in
                           perf.footprint_snapshot(p1).items() if k != "per_process"}}
