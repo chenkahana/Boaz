@@ -62,7 +62,7 @@ def openssl(*args, data=None):
 def report_passkeys(bundle_id, profile):
     """Prints whether the App ID and this run's profile carry the browser passkey entitlement (names only, no secrets)."""
     try:
-        capabilities = request('GET', f'bundleIds/{bundle_id}/bundleIdCapabilities', limit=200)
+        capabilities = request('GET', f'bundleIds/{bundle_id}/bundleIdCapabilities')
         print('App ID capabilities: ' + ', '.join(sorted(item['attributes'].get('capabilityType', item['id'])
                                                           for item in capabilities['data'])))
     except Exception as error:  # informational only
