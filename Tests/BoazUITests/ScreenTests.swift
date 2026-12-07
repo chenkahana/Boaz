@@ -401,11 +401,11 @@ final class ScreenTests: BoazUITestCase {
     func testJavaScriptConsole() {
         launch()
         openSidebarTab("Today Tab")
-        app.typeKey("c", modifierFlags: [.command, .option])
+        app.typeKey("j", modifierFlags: [.command, .option])
         let console = element("screen.jsConsole")
-        XCTAssertTrue(console.waitForExistence(timeout: 5), "⌥⌘C didn't show the console")
+        XCTAssertTrue(console.waitForExistence(timeout: 5), "⌥⌘J didn't show the console")
         assertScreenIntact(element("screen.browser"), name: "javascript-console")
-        app.typeKey("c", modifierFlags: [.command, .option])
+        app.typeKey("j", modifierFlags: [.command, .option])
         XCTAssertTrue(waitForDisappearance(console))
     }
 
