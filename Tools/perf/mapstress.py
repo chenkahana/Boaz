@@ -95,6 +95,32 @@ def traced_zoom(ws, run_dir, kind, w, h, seconds, tag=''):
     return {"events": len(events), "threads": len(out)}
 
 
+def shot(ws, run_dir, name):
+    import base64
+    r = ws.call("Page.captureScreenshot", format="png")
+    d = Path(run_dir) / "mapprofile"; d.mkdir(exist_ok=True)
+    (d / f"{name}.png").write_bytes(base64.b64decode(r["data"]))
+
+
+class Net:
+    def __init__(self):
+        self.started = 0; self.failed = {}; self.hosts = {}
+    def __call__(self, m):
+        from urllib.parse import urlparse
+        if m.get("method") == "Network.requestWillBeSent":
+            self.started += 1
+            h = urlparse(m["params"]["request"]["url"]).netloc
+            self.hosts[h] = self.hosts.get(h, 0) + 1
+        elif m.get("method") == "Network.loadingFailed":
+            k = m["params"].get("blockedReason") or m["params"].get("errorText", "?")
+            self.failed[k] = self.failed.get(k, 0) + 1
+    def take(self):
+        out = {"requests": self.started, "failed": dict(self.failed),
+               "top_hosts": sorted(self.hosts.items(), key=lambda x: -x[1])[:6]}
+        self.started = 0; self.failed = {}; self.hosts = {}
+        return out
+
+
 def run(kind, run_dir, url, tag, seconds):
     pid, port, token, app = C.launch(kind, run_dir, tag)
     res = {"browser": kind, "url": url}
@@ -115,14 +141,20 @@ def run(kind, run_dir, url, tag, seconds):
         res["flags"] = subprocess.run(["bash", "-c", "ps -axo pid,args | grep -i -E 'type=(gpu-process|renderer)|--type=gpu' | grep -v grep | head -4 | cut -c1-1500"], capture_output=True, text=True).stdout
         C.ev(ws, PROBE)
         time.sleep(2)
+        ws.call("Network.enable")
+        net = Net(); ws.on_event = net
         for mode in ("pan", "zoom", "mix", "smooth", "pinch"):
             C.ev(ws, RESET)
+            net.take()
+            if mode in ("zoom", "pinch"): shot(ws, run_dir, f"{tag}-{mode}-before")
             t = time.monotonic()
             try:
                 n = gestures(ws, w, h, seconds, mode)
             except Exception as e:
                 res[mode] = {"error": repr(e)}; continue
             wall = time.monotonic() - t
+            if mode in ("zoom", "pinch"): shot(ws, run_dir, f"{tag}-{mode}-after")
+            res.setdefault("net", {})[mode] = net.take()
             time.sleep(1.5)  # let queued work drain; measures catch-up time too
             d = json.loads(C.ev(ws, READ))
             res[mode] = stats(d["g"], d["lt"], wall) | {"gesture_loops": n}
@@ -131,6 +163,7 @@ def run(kind, run_dir, url, tag, seconds):
             t1 = time.monotonic()
             C.ev(ws, "new Promise(r=>requestAnimationFrame(()=>r(1)))")
             res[mode]["next_frame_after_input_s"] = round(time.monotonic() - t1, 3)
+        ws.on_event = None
         res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8, tag)
         res["url_after"] = C.ev(ws, "location.href")
     except Exception as e:
