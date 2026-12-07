@@ -68,6 +68,9 @@ struct DevelopCommands: Commands {
             check("Record Stalls and Hangs (Local File)", StallRecorder.shared.isOn) {
                 StallRecorder.shared.toggle { (browser?.activeTab?.url, nil) }
             }
+            Button("Mark Freeze Now (Samples All Processes)") { StallRecorder.shared.markNow() }
+                .keyboardShortcut("f", modifiers: [.command, .option, .control])
+                .disabled(!StallRecorder.shared.isOn)
         }
     }
 

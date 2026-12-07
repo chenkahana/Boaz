@@ -75,4 +75,15 @@ struct StallLogTests {
         #expect(watch.feed(pid: 1, cpuPercent: 99, at: t0.addingTimeInterval(20)) != nil)
         #expect(watch.feed(pid: 2, cpuPercent: 99, at: t0.addingTimeInterval(20)) == nil) // other pid starts its own window
     }
+
+    @Test func stuckGrabNeedsHandWithoutButtonForThreeSeconds() {
+        var watch = StuckGrabWatch(after: 3, cooldown: 30)
+        #expect(watch.feed(grabbing: true, mouseDown: true, at: t0) == nil) // a normal drag
+        #expect(watch.feed(grabbing: true, mouseDown: false, at: t0.addingTimeInterval(1)) == nil)
+        #expect(watch.feed(grabbing: true, mouseDown: false, at: t0.addingTimeInterval(3.5)) == nil)
+        let stuck = watch.feed(grabbing: true, mouseDown: false, at: t0.addingTimeInterval(4.2))
+        #expect(stuck != nil && stuck! >= 3)
+        #expect(watch.feed(grabbing: true, mouseDown: false, at: t0.addingTimeInterval(10)) == nil) // cooldown
+        #expect(watch.feed(grabbing: false, mouseDown: false, at: t0.addingTimeInterval(11)) == nil)
+    }
 }

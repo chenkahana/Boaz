@@ -62,3 +62,7 @@ Boaz and its helper processes (browser, GPU, renderers) while the hang is still 
 core for 2 s is logged too. Each line has the time, length, the front tab's host (never a path, query or title), helper
 CPU, thermal state, low-power mode, swap in use and memory pressure level, and whether a mouse button was down with the grabbing cursor showing. Files:
 `~/Library/Logs/Boaz/stalls.jsonl` and `hang-*.txt`. Nothing is uploaded; send them yourself if you want to share them.
+
+Two more triggers cover a frozen window while Boaz's own thread is idle: the grabbing-hand cursor showing with no mouse
+button down for 3 s ("stuck-grab"), and Develop > Mark Freeze Now (⌃⌥⌘F), which samples Boaz and every helper at the
+same moment. Samples run in parallel, so every process is caught in the same two seconds.

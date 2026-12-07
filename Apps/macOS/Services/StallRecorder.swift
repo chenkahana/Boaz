@@ -42,6 +42,9 @@ final class StallRecorder {
         }
     }
 
+    /// "Mark Freeze Now": stack samples of Boaz and every helper at once, taken while the freeze is happening.
+    func markNow() { sampler?.mark() }
+
     func stop() {
         sampler?.stop()
         sampler = nil
@@ -66,6 +69,7 @@ private final class Sampler: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var watch = StallWatch()
     private var busy = BusyWatch()
+    private var grab = StuckGrabWatch()
     private var state = MainState(host: nil, liveTabs: nil, mouseDown: false, cursorGrabbing: false)
     private var previous: [Int32: Reading] = [:]
     private var window: [Int32: (kind: String, percent: Double)] = [:]
@@ -96,6 +100,7 @@ private final class Sampler: @unchecked Sendable {
     private func tick(answer: @escaping @MainActor @Sendable () -> MainState) {
         let now = Date()
         readHelpers(at: now)
+        checkGrab(at: now)
         lock.lock()
         if !watch.waitingForAnswer {
             watch.send(at: now)
@@ -110,7 +115,39 @@ private final class Sampler: @unchecked Sendable {
         let hanging = watch.isHanging(at: now) && !hangStarted
         if hanging { hangStarted = true }
         lock.unlock()
-        if hanging { takeSamples() }
+        if hanging {
+            let names = takeSamples()
+            lock.lock()
+            hangSamples = names
+            lock.unlock()
+        }
+    }
+
+    /// The UI thread can answer while the page is stuck (the window looks frozen, the hand cursor stays). Watch for
+    /// that directly, and let the person mark it by hand.
+    private func checkGrab(at now: Date) {
+        lock.lock()
+        let current = state
+        let stuck = grab.feed(grabbing: current.cursorGrabbing, mouseDown: current.mouseDown, at: now)
+        lock.unlock()
+        if let stuck { record(kind: "stuck-grab", durationMs: Int(stuck * 1000), at: now) }
+    }
+
+    func mark() { queue.async { [weak self] in self?.record(kind: "marked", durationMs: 0, at: Date()) } }
+
+    private func record(kind: String, durationMs: Int, at now: Date) {
+        let names = takeSamples()
+        lock.lock()
+        let snapshot = state
+        let peak = window
+        lock.unlock()
+        let helpers = peak.map { StallHelper(kind: $0.value.kind, pid: $0.key, cpuPercent: ($0.value.percent * 10).rounded() / 10) }
+            .sorted { $0.cpuPercent > $1.cpuPercent }
+        write(StallRecord(kind: kind, at: now, durationMs: durationMs, host: snapshot.host, liveTabs: snapshot.liveTabs,
+                          helpers: Array(helpers.prefix(6)), thermal: Self.thermal,
+                          lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, mouseDown: snapshot.mouseDown,
+                          cursorGrabbing: snapshot.cursorGrabbing, samples: names,
+                          swapUsedMB: Self.memory.swapUsedMB, memoryPressure: Self.memory.pressure))
     }
 
     private func answered(_ reply: MainState) {
@@ -200,11 +237,13 @@ private final class Sampler: @unchecked Sendable {
 
     /// Stack samples of Boaz and its busiest helpers, taken with the system `sample` tool while the hang lasts.
     /// If macOS refuses (hardened process), the refusal is itself recorded so the gap is visible.
-    private func takeSamples() {
+    private func takeSamples() -> [String] {
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         lock.lock()
-        let targets = [(getpid(), "Boaz")] + window.sorted { $0.value.percent > $1.value.percent }.prefix(4).map { ($0.key, $0.value.kind) }
+        let targets = [(getpid(), "Boaz")] + window.sorted { $0.value.percent > $1.value.percent }.prefix(8).map { ($0.key, $0.value.kind) }
         lock.unlock()
+        // All at once, so every helper is sampled during the same two seconds.
+        var running: [(Process, String)] = []
         var names: [String] = []
         for (pid, kind) in targets {
             let file = "hang-\(stamp)-\(kind.replacingOccurrences(of: " ", with: "_"))-\(pid).txt"
@@ -215,15 +254,16 @@ private final class Sampler: @unchecked Sendable {
             process.standardError = FileHandle.nullDevice
             do {
                 try process.run()
-                process.waitUntilExit()
-                names.append(process.terminationStatus == 0 ? file : file + " (sample refused: status \(process.terminationStatus))")
+                running.append((process, file))
             } catch {
                 names.append(file + " (sample could not start)")
             }
         }
-        lock.lock()
-        hangSamples = names
-        lock.unlock()
+        for (process, file) in running {
+            process.waitUntilExit()
+            names.append(process.terminationStatus == 0 ? file : file + " (sample refused: status \(process.terminationStatus))")
+        }
+        return names
     }
 
     private func write(_ record: StallRecord) {

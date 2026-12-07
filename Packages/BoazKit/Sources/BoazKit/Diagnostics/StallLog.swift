@@ -143,3 +143,30 @@ public struct BusyWatch: Sendable {
         quietUntil[pid] = nil
     }
 }
+
+/// A grabbing-hand cursor with no mouse button down for `after` seconds: the page never told the browser a drag ended.
+/// Reported once, then quiet for `cooldown`.
+public struct StuckGrabWatch: Sendable {
+    public let after: TimeInterval
+    public let cooldown: TimeInterval
+    private var since: Date?
+    private var quietUntil = Date.distantPast
+
+    public init(after: TimeInterval = 3, cooldown: TimeInterval = 30) {
+        self.after = after
+        self.cooldown = cooldown
+    }
+
+    public mutating func feed(grabbing: Bool, mouseDown: Bool, at now: Date) -> TimeInterval? {
+        guard grabbing, !mouseDown else {
+            since = nil
+            return nil
+        }
+        let start = since ?? now
+        since = start
+        let stuck = now.timeIntervalSince(start)
+        guard stuck >= after, now >= quietUntil else { return nil }
+        quietUntil = now.addingTimeInterval(cooldown)
+        return stuck
+    }
+}
