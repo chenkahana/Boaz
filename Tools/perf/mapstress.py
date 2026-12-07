@@ -156,6 +156,20 @@ class Net:
         return out
 
 
+BURST = """(async()=>{const out={};
+for(const kind of ['blocked','allowed']){out[kind]={};
+for(const n of [10,100,1000]){
+ let lt=0,ltmax=0;const po=new PerformanceObserver(l=>{for(const e of l.getEntries()){lt++;ltmax=Math.max(ltmax,e.duration)}});try{po.observe({entryTypes:['longtask']})}catch(e){}
+ let gaps=[],last=performance.now(),run=true;(function f(){const t=performance.now();gaps.push(t-last);last=t;if(run)requestAnimationFrame(f)})();
+ const base=kind=='blocked'?'https://googleads.g.doubleclick.net/pagead/id?b=':'https://www.gstatic.com/generate_204?b=';
+ const t0=performance.now();const times=[];
+ await Promise.all(Array.from({length:n},(_,i)=>{const s=performance.now();return fetch(base+Date.now()+'_'+i,{mode:'no-cors',cache:'no-store'}).then(()=>{},()=>{}).then(()=>times.push(performance.now()-s))}));
+ const total=performance.now()-t0;run=false;await new Promise(r=>setTimeout(r,100));po.disconnect();
+ times.sort((a,b)=>a-b);const q=x=>Math.round(times[Math.min(times.length-1,Math.floor(x*times.length))]*10)/10;
+ out[kind][n]={total_ms:Math.round(total),p50_ms:q(.5),p95_ms:q(.95),last_ms:q(1),per_req_ms:Math.round(total/n*100)/100,long_tasks:lt,long_task_max_ms:Math.round(ltmax),worst_frame_gap_ms:Math.round(Math.max(...gaps))};
+ await new Promise(r=>setTimeout(r,1500));}}
+return JSON.stringify(out)})()"""
+
 def run(kind, run_dir, url, tag, seconds):
     pid, port, token, app = C.launch(kind, run_dir, tag)
     res = {"browser": kind, "url": url}
@@ -214,6 +228,10 @@ def run(kind, run_dir, url, tag, seconds):
             C.ev(ws, "new Promise(r=>requestAnimationFrame(()=>r(1)))")
             res[mode]["next_frame_after_input_s"] = round(time.monotonic() - t1, 3)
         ws.on_event = None
+        try:
+            res["burst"] = json.loads(C.ev(ws, BURST))
+        except Exception as e:
+            res["burst"] = {"error": repr(e)}
         res["cpu_profile"] = cpu_profile(ws, run_dir, w, h, 8, tag)
         res["zoom_trace"] = traced_zoom(ws, run_dir, kind, w, h, 8, tag)
         res["url_after"] = C.ev(ws, "location.href")
