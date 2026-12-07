@@ -48,6 +48,14 @@ def gestures(ws, w, h, seconds, mode):
             d = random.choice([-240, 240])
             for _ in range(4):
                 mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=d)
+        if mode == "smooth":  # trackpad-like: many small pixel-delta wheel events in one direction, then back
+            d = random.choice([-6, 6])
+            for _ in range(40):
+                mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=d)
+        if mode == "pinch":  # trackpad pinch arrives as ctrl+wheel with small deltas
+            d = random.choice([-8, 8])
+            for _ in range(40):
+                mouse(ws, "mouseWheel", cx, cy, deltaX=0, deltaY=d, modifiers=2)
         n += 1
     return n
 
@@ -94,7 +102,7 @@ def run(kind, run_dir, url, tag, seconds):
         time.sleep(3)
         ws = C.sock(port, token, C.pages(port, token)[0])
         ws.call("Page.enable")
-        ws.call("Emulation.setDeviceMetricsOverride", width=1000, height=640, deviceScaleFactor=0, mobile=False)
+        ws.call("Emulation.setDeviceMetricsOverride", width=1000, height=640, deviceScaleFactor=2, mobile=False)
         ws.call("Page.navigate", url=url)
         t0 = time.monotonic()
         while time.monotonic() - t0 < 60:
@@ -107,7 +115,7 @@ def run(kind, run_dir, url, tag, seconds):
         res["flags"] = subprocess.run(["bash", "-c", "ps -axo pid,args | grep -i -E 'type=(gpu-process|renderer)|--type=gpu' | grep -v grep | head -4 | cut -c1-1500"], capture_output=True, text=True).stdout
         C.ev(ws, PROBE)
         time.sleep(2)
-        for mode in ("pan", "zoom", "mix"):
+        for mode in ("pan", "zoom", "mix", "smooth", "pinch"):
             C.ev(ws, RESET)
             t = time.monotonic()
             try:
