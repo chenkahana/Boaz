@@ -199,8 +199,9 @@ def _measure(kind, run, url, extra_tabs, tag):
         p1, _ = tree(pid)
         res["one_tab"] = {"processes": len(p1), **{k: v for k, v in
                           perf.footprint_snapshot(p1).items() if k != "per_process"}}
+        tab_ids = []
         for i in range(extra_tabs):
-            CTL[0].open(url) if kind == "boaz" else subprocess.run([CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={run / 'chrome-profiles' / tag}", url], check=True, timeout=20)
+            (tab_ids.append(CTL[0].open(url))) if kind == "boaz" else subprocess.run([CHROME + "/Contents/MacOS/Google Chrome", f"--user-data-dir={run / 'chrome-profiles' / tag}", url], check=True, timeout=20)
             time.sleep(2)
         time.sleep(25)
         p2, c2 = tree(pid)
@@ -221,6 +222,28 @@ def _measure(kind, run, url, extra_tabs, tag):
         sw.sort()
         res["many_tabs"]["tab_switch_s"] = {"n": len(sw), "median": round(statistics.median(sw), 3),
                                             "p95": round(sw[int(len(sw) * .95)], 3), "max": round(sw[-1], 3)}
+        if kind == "boaz" and tab_ids:
+            # Returning to every tab opened above (some may have been closed to a saved copy by the page budget):
+            # time from select to a visible, loaded page.
+            back = []
+            for tid in tab_ids:
+                t0 = time.monotonic()
+                CTL[0].select(tid)
+                ok = None
+                while time.monotonic() - t0 < 20:
+                    for pg in pages(port, token):
+                        try:
+                            sk = sock(port, token, pg)
+                            if ev(sk, "document.visibilityState+' '+document.readyState") == "visible complete":
+                                ok = time.monotonic() - t0
+                                break
+                        except Exception:
+                            pass
+                    if ok is not None:
+                        break
+                    time.sleep(0.05)
+                back.append(round(ok, 3) if ok is not None else None)
+            res["return_to_tab_s"] = back
     except Exception as e:  # keep the other browser's numbers
         res["error"] = repr(e)
     finally:
