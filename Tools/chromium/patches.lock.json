@@ -1050,7 +1050,7 @@
     },
     {
       "file": "patches/chrome-extension-install-confirmation.patch",
-      "sha256": "e53ccb5b71a418f68c5e964e1c44f35dea9b8f419387bec828bc1711129675fa",
+      "sha256": "1cd0d3d1f0cb063db893833941c3aa511c2aa1ededb7fbdc5396bdea620d51cb",
       "files": [
         {
           "path": "chrome/browser/ui/views/extensions/extension_install_dialog_view.cc",
