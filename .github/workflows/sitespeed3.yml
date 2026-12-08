@@ -1,14 +1,14 @@
-name: Site speed compare (throwaway)
+name: Boaz launch profile (throwaway)
 on:
   push:
-    branches: [perf/sitespeed2]
-    paths: [.github/workflows/sitespeed2.yml]
+    branches: [perf/sitespeed3]
+    paths: [.github/workflows/sitespeed3.yml]
 permissions:
   contents: read
   actions: read
 jobs:
   compare:
-    if: github.repository == 'chenkahana/Boaz' && startsWith(github.ref, 'refs/heads/perf/sitespeed2')
+    if: github.repository == 'chenkahana/Boaz' && startsWith(github.ref, 'refs/heads/perf/sitespeed3')
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -23,22 +23,15 @@ jobs:
           gh run download 48005035838 --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/dmg"
           (cd "$RUNNER_TEMP/dmg" && shasum -a 256 -c Boaz.dmg.sha256)
           [ -d "/Applications/Google Chrome.app" ] || timeout 300 brew install --cask google-chrome
-      - name: Compare, blocking on (3 reps) and off (2 reps)
+      - name: Profile launch and tab open
         run: |
           out="$RUNNER_TEMP/sp"; mkdir -p "$out"
           python3 Tools/perf/perf.py --run-dir "$out/base" prepare --dmg-path "$RUNNER_TEMP/dmg/Boaz.dmg"
-          SITES="https://www.ebay.com/,https://www.cnn.com/,https://www.yad2.co.il/"
-          for cfg in on1 on2 on3 off1 off2; do
-            d="$out/$cfg"; mkdir -p "$d"; ditto "$out/base/Boaz.app" "$d/Boaz.app"; cp "$out/base"/*.json "$d"/ 2>/dev/null || true
-            if [[ $cfg == off* ]]; then export BOAZ_ARGS="-blockTrackers NO"; else export BOAZ_ARGS=""; fi
-            echo "=== $cfg BOAZ_ARGS='$BOAZ_ARGS'"
-            python3 Tools/perf/compare.py --run-dir "$d" --sites "$SITES" --extra-tabs 0 2>&1 | tee "$d/compare.out" | tail -c 6000 || true
-          done
+          python3 Tools/perf/profile.py --run-dir "$out/base" --tabs 10 2>&1 | tail -c 4000 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: sitespeed2
+          name: sitespeed3
           path: |
-            ${{ runner.temp }}/sp/*/compare.json
-            ${{ runner.temp }}/sp/*/compare.out
+            ${{ runner.temp }}/sp/base/profile/**
           retention-days: 14
