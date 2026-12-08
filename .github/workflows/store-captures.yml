@@ -93,6 +93,7 @@ jobs:
           DUO=$(pick Duo)
           echo "iphone=$IPHONE duo=$DUO"
           for pair in "duo:$DUO" "iphone:$IPHONE"; do
+            if [ "${pair%%:*}" = duo ]; then ONLY=testSplit; else ONLY=testPlain; fi
             set_name=${pair%%:*}; udid=${pair#*:}
             [ -n "$udid" ] || { echo "no device for $set_name"; continue; }
             xcrun simctl boot "$udid" || true
@@ -101,7 +102,7 @@ jobs:
             xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
             TEST_RUNNER_CAPTURE_SET=$set_name xcodebuild test-without-building -project Boaz.xcodeproj -scheme Boaz-iOS \
               -destination "id=$udid" -derivedDataPath build/CapDerived \
-              -only-testing:BoazIOSUITests/StoreCaptureUITests \
+              -only-testing:BoazIOSUITests/StoreCaptureUITests/$ONLY \
               -resultBundlePath "$RUNNER_TEMP/$set_name.xcresult" 2>&1 | tail -60 || true
             mkdir -p "$OUT/$set_name"
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$set_name.xcresult" --output-path "$OUT/$set_name" || true

@@ -111,7 +111,7 @@ struct RootView: View {
         .task(id: sample) {
             let elapsed = splitClockOrigin.duration(to: .now)
             let deadline = splitGate.observe(sample, at: elapsed)
-            guard sample.canSplit else { model.setSplit(false); return }
+            guard sample.canSplit else { if !UserDefaults.standard.bool(forKey: "BoazForceSplit") { model.setSplit(false) }; return }
             guard !model.isSplit, let deadline else { return }
             do { try await ContinuousClock().sleep(until: splitClockOrigin.advanced(by: deadline)) }
             catch { return }

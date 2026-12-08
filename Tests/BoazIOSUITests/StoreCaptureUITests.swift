@@ -103,13 +103,35 @@ final class StoreCaptureUITests: XCTestCase {
 
     func testSplit() throws {
         let name = (ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain") + "-split"
-        launch(split: true)
-        // The second pane starts empty: open a page there.
-        let pill = app.buttons["Search or enter address"].firstMatch
-        if pill.waitForExistence(timeout: 15) { pill.tap(); typeAddress("https://demo.page/kitchen") }
-        else if tapRightmost("New Tab") { typeAddress("https://demo.page/kitchen") }
-        pause(4)
-        screens(from: name, startWith: "")
+        prefix = name
+        app = XCUIApplication()
+        app.launchArguments = ["-BoazUITest", "YES", "-BoazNoTips", "YES", "-BoazUITestOpen", "https://demo.page/studio",
+                               "-BoazUITestOpenSecond", "https://demo.page/kitchen", "-BoazForceSplit", "YES"]
+        app.launch()
+        _ = app.webViews.firstMatch.waitForExistence(timeout: 60)
+        pause(40)
+        shot("1-page")
+        // Tab switcher.
+        if tap("Tabs") {
+            pause(3)
+            shot("2-tabs")
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)).tap()
+            pause(2)
+        }
+        // Page tools.
+        if tap("Page Settings") {
+            pause(2)
+            shot("4-tools")
+            _ = tap("Page Settings")
+            pause(1)
+        }
+        // Search over tabs.
+        if tap("New Tab") {
+            let field = app.textFields.firstMatch
+            if field.waitForExistence(timeout: 10) { field.typeText("trailhead") }
+            pause(3)
+            shot("3-search")
+        }
         app.terminate()
     }
 }

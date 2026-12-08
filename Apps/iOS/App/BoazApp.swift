@@ -32,6 +32,14 @@ struct BoazApp: App {
                           let raw = UserDefaults.standard.string(forKey: "BoazUITestOpen"), let url = URL(string: raw) else { return }
                     try? await Task.sleep(for: .seconds(2))
                     DeepLink.handle(url, model: model)
+                    // Capture runs only: a second page, then the forced two-pane layout.
+                    if UserDefaults.standard.bool(forKey: "BoazForceSplit"),
+                       let second = UserDefaults.standard.string(forKey: "BoazUITestOpenSecond"), let url2 = URL(string: second) {
+                        try? await Task.sleep(for: .seconds(8))
+                        DeepLink.handle(url2, model: model)
+                        try? await Task.sleep(for: .seconds(8))
+                        model.setSplit(true)
+                    }
                 }
                 .onOpenURL { url in DeepLink.handle(url, model: model) }
                 // A page handed off from the Mac opens as a new tab on top (web addresses only, as `boaz://open`).
