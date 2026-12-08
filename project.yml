@@ -6,6 +6,10 @@ include:
   # Default browser on iPhone: a managed entitlement Apple has granted to com.chenkahana.boaz (web-browser.yml).
   - path: web-browser.yml
     enable: true
+  # Boaz passwords in AutoFill on iPhone: an extension whose App ID (com.chenkahana.boaz.autofill, AutoFill Credential
+  # Provider) was registered 2026-11-28; signing is Automatic, so signed builds pick up its profile (autofill.yml).
+  - path: autofill.yml
+    enable: true
 options:
   bundleIdPrefix: com.chenkahana
   deploymentTarget:
@@ -20,8 +24,8 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     DEVELOPMENT_TEAM: DPF8459C2J
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "1.0.2"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "1.5.0"
+    CURRENT_PROJECT_VERSION: "10"
     PRODUCT_NAME: Boaz
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: Boaz
@@ -43,7 +47,8 @@ targets:
   Boaz-iOS:
     type: application
     platform: iOS
-    scheme: {}
+    scheme:
+      testTargets: [BoazIOSUITests]
     sources: [Apps/iOS, Apps/Shared, Apps/Browser]
     dependencies:
       - package: BoazKit
@@ -86,6 +91,17 @@ targets:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: com.chenkahana.boaz.web
             CFBundleURLSchemes: [http, https]
+    # Report a Problem shows the commit a build came from (BoazCommit). Without git, or Xcode Cloud's CI_COMMIT,
+    # the key is left out and the report says "commit unknown".
+    postBuildScripts: &recordCommit
+      - name: Record commit
+        basedOnDependencyAnalysis: false
+        script: |
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          commit=$(git -C "$SRCROOT" rev-parse HEAD 2>/dev/null || true)
+          commit=${commit:-$CI_COMMIT}
+          /usr/libexec/PlistBuddy -c "Delete :BoazCommit" "$plist" >/dev/null 2>&1 || true
+          [ -z "$commit" ] || /usr/libexec/PlistBuddy -c "Add :BoazCommit string $(printf %.7s "$commit")" "$plist"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz
@@ -131,9 +147,10 @@ targets:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: com.chenkahana.boaz.web
             CFBundleURLSchemes: [http, https]
+    postBuildScripts: *recordCommit
     settings:
       base:
-        # Same bundle ID as the iPhone app: one App Store record (universal purchase) and one iCloud App ID.
+        # Same bundle ID as the iPhone app: one iCloud App ID, so the DMG and the iPhone app sync. The Mac app is not on the App Store (decided 2026-11-29); this target feeds the DMG only.
         # Indirected through BOAZ_BUNDLE_ID (default below) so `make uitest` can override just this target's
         # identifier on the command line, without touching BoazUITests' own id or this one for `make mac`/`archive`:
         # a sandboxed app's container (Application Support, defaults, Keychain) is keyed by bundle id, so a test
@@ -198,6 +215,18 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz.widgets
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: YES
+  # iPhone UI tests (scrolling, #235), run in the simulator by .github/workflows/ios-uitests.yml.
+  BoazIOSUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: Tests/BoazIOSUITests
+    settings:
+      base:
+        TEST_TARGET_NAME: Boaz-iOS
+        PRODUCT_NAME: BoazIOSUITests
+        PRODUCT_BUNDLE_IDENTIFIER: com.chenkahana.boaz.ios.uitests
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
   # Ad-hoc signing for `make uitest` is applied on the command line (CODE_SIGN_IDENTITY=- etc.), not here, so
   # the Boaz-macOS app under test and this bundle both get it for that one invocation, and release signing
   # (Automatic, team DPF8459C2J) is untouched for `make mac`/`archive`.

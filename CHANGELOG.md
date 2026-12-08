@@ -4,6 +4,206 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-08
+
+### Fixed
+
+- Mac: Show JavaScript Console is ⌥⌘J, as in Chrome. It shared ⌥⌘C with Inspect Element, so one of the two never ran.
+
+### Added
+
+- Mac: Ask in the new-tab popup. In the ⌘T bar, press ⇥ (or pick the Ask Boaz row) and describe a tab or page, like
+  "the tab where I looked up flights to Milan". Apple's on-device model looks through every tab you had in the
+  last 90 days, open or closed, on all your devices and in every space, and opens the match, each result saying
+  which device and space it's from; the matches it found stay listed to pick if it can't decide.
+  Not in Incognito, and nothing typed while asking goes to the search engine.
+- Mac: Ask also answers "which tabs did I close", "recently closed tabs" and "my history" with no topic word,
+  listing the closed tabs and local history of every profile (today, yesterday or any time) to reopen.
+- Mac: The Ask Boaz chat panel (View › Ask Boaz, ⌥⌘K) beside the page. Each space has its own conversation, kept
+  in memory only; the tabs and pages an answer opened or named show as chips to open again. It runs on Apple's
+  on-device model and is hidden in Incognito and with Show AI features off.
+- Mac: Page Memory, on by default. Boaz keeps the text of the pages you read, and a short on-device summary of
+  each, so Ask can find them by meaning. The text stays in Boaz's database on this Mac for 90 days by default;
+  only the summaries sync (below), and Incognito windows are never remembered. Turn it off, or change how long pages are kept, in Settings ›
+  General › Page Memory. Never Remember skips sites, and Forget Pages From… and Forget All Pages delete what it
+  kept.
+- Mac: Page Memory keeps every state of a page you stay on. Once a page has been in view for 4 seconds, Boaz keeps
+  an on-device summary of what it shows (the names, prices, times, dates and numbers on it), and a new one each
+  time its content really changes while you're on it, never overwriting the earlier ones. The same content seen
+  again, then or on a later visit, adds nothing; clocks, "5 minutes ago" and view counters don't count as changes.
+  Ask uses them with their times, so "the cheapest price I saw for Paris this morning" has an answer. Only the
+  summaries are kept, never the page's text, never for Incognito, and Forget Pages From…, Forget
+  All Pages and Never Remember delete them.
+- Page summaries sync both ways. Every page you stay on for 4 seconds, on the Mac or the iPhone (Remember Pages I
+  Read, on by default where Apple Intelligence runs), gets a short on-device summary that syncs, encrypted, through
+  your iCloud, so Ask on each of your devices finds the pages you read on the others, across spaces. At most one
+  summary per page a day, never the page itself, never Incognito, never through a sync folder, and deleted
+  everywhere 90 days after you last saw it. Forget Pages Read on This iPhone, the Mac's Forget Pages From… › Pages
+  Read on Other Devices, and Forget All Pages forget them on every device.
+- iPhone: Ask in the address bar. Type `..` in the bar to ask your tabs, like "the tab where I looked up flights
+  to Milan": the answer and the matching tabs and pages, from all your devices, show under the bar, and a tap opens
+  one. The X goes back to searching; text that only contains `..` searches as usual. On-device, read-only, with
+  Show AI features on and never in Private tabs.
+- Mac: Site Styles: change how a site looks with your own CSS, saved for that site. Choose View › Edit Site Style…
+  on any web page, type CSS or start from Hide Cookie Banners or Bigger Text, and see it on the page as you
+  type. It applies every time the site loads, in that profile only, and stays on this Mac. Settings › Site Styles
+  lists them to edit or delete.
+- iPhone: Boaz passwords fill in Safari and other apps. Turn it on in Settings › Passwords › Use Boaz Passwords in
+  Other Apps; then the key above the keyboard lists your Boaz passwords (the site's first, with search), and the
+  suggestions above the keyboard offer them, each filled after Face ID. Read-only: nothing is edited or deleted
+  from there. Builds without the extension's App ID leave it out (autofill.yml).
+- Settings › Passwords says where passwords live: in your iCloud Keychain, reaching Boaz on your other devices when
+  it's on. The privacy policy now says so too, and that deleting Boaz leaves saved passwords in iCloud Keychain.
+- Mac: SECURITY.md says how fast Chromium security fixes reach you: when Google ships a Chrome stable update with
+  security fixes, Boaz aims to ship an update on the same Chromium version within 72 hours, through Sparkle.
+- A check every six hours compares Boaz's Chromium with Chrome stable and keeps one GitHub issue open while Boaz is
+  behind. `Tools/chromium/security-update.py VERSION` runs the update on the build Mac, from the new source pin to
+  the uploaded Chromium base, and times every step ([runbook](docs/chromium/security-update.md)).
+- Mac: Tab groups. In a space's Today, a tab's menu has Add to New Group (⌥⌘G in the Tabs menu for the current
+  tab), Move to Group and Remove from Group, and the space and + menus have New Group. A group opens named "New
+  Group", ready to rename; click it to collapse or expand, drag tabs in and out, and it comes back as you left it
+  after a relaunch. Groups are this Mac's, like its Today tabs; drag one into Pinned to make it a folder on every
+  device, and a folder dragged into Today becomes a group, with the tabs of any folders inside it. VoiceOver reads a group's name, tab count and state, with Collapse, Rename, Ungroup and Archive Group in
+  its Actions. The iPhone shows a Mac's groups as folders under its Today tabs.
+- Report a Problem: Help › Report a Problem… on Mac, and Settings › About › Report a Problem on Mac and iPhone,
+  open a GitHub bug report in a Boaz tab with your Boaz version, build, commit, device and OS filled in. Nothing
+  about your tabs or browsing is included, and nothing is posted until you submit it.
+- SUPPORT.md explains how to attach a crash report you choose, on Mac and iPhone. Maintainers read it with
+  `Tools/symbolicate`, which turns an `.ips` crash report and the build's dSYMs into a trace with function names
+  and lines. Each DMG release on GitHub now carries its dSYMs, and the release docs make a crash review, with no
+  new crash cluster, a gate for every release.
+- Mac: Site rules send sites to the right space, as Arc's Air Traffic Control does. A link to a ruled site opens in
+  its space whether it comes from another app, the command bar or a page (a new tab in the same profile), and the
+  window switches to that space in place. "Opened in Work" offers "Open in Personal" to put the tab back, and a tab
+  you move to another space stays there. Right-click a tab for Always Open github.com in Work. Rules are one
+  ordered list in Settings › Sites (drag or Move Up/Down; the first that fits wins), also under Customize Space ›
+  Sites that open here, and they sync between your Macs. Searches, Incognito, sign-in pop-ups and the iPhone are
+  never routed.
+
+### Changed
+
+- Mac and iPhone: Panels, toasts, the command bar and switching spaces animate in about 0.2 s instead of up to
+  0.45 s, so the app keeps up with you.
+- Mac: Spinners in Peek, Ask, page summaries and the extension installer wait 200 ms before showing, so a quick
+  answer or load no longer flashes one.
+- Mac: The History window no longer says "No History" for a moment while it opens, and searching it narrows the
+  list as you type instead of waiting for the lookup.
+- Mac: Ask fetches your other devices' tabs as soon as you switch to Ask, not after you press Return, and never
+  holds an answer more than a second for it. On a slow or offline network, answers used to wait for iCloud.
+- iPhone: this release is Boaz 1.5.0 (build 10) on the App Store. The Mac download stays 0.5.0.
+- Mac: Boaz no longer contacts Google at startup for the current time or to preconnect to a search engine.
+- Mac: Folders in Today are now groups. Their menu says Rename Group…, Ungroup and Archive Group. Archive Group
+  sends the group's tabs to the Archive without asking first, and Undo or ⌘⇧T brings the whole group back. Ungroup
+  leaves the tabs where the group was, in order, and can be undone. Clear only archives this Mac's groups, never
+  another Mac's.
+- Mac: Your existing site rules (Settings › Sites) carry over as they are, and a link from another app to one of
+  those sites now opens in the main window, in the rule's space, instead of a Quick Window.
+- CI finishes the run of every push to master and release branches instead of cancelling it for the next push, and
+  the Mac UI tests job lists passed, failed and skipped counts and the skipped tests' names on the run page. Its
+  result bundle is kept for green runs too.
+- Mac: tabs you haven't looked at in a while freeze instead of closing, so going back to one is instant and exactly
+  where you left it. Past 20 open pages, or when the Mac runs low on memory, the oldest close. A tab whose page
+  closed shows the page as you last saw it, at the same spot, while it reloads underneath. You can scroll, select
+  and copy, and a link you click opens in the tab. With Reduce Motion on, the live page takes its place at once,
+  with no fade. Never for Incognito tabs.
+- Dev tooling: `Tools/perf/` re-measures docs/qa.md §4's speed baselines against the published release DMG, under
+  guarded isolation that never touches the installed Boaz or Chen's real library. Launch, new-tab, many-tabs and
+  memory drive the app through the automation channel or `open -a <copy> <url>`, with no Accessibility grant
+  needed; only typing and archive still need one and are skipped by default. The iPhone app now has trend-only simulator
+  numbers for launch, new tab, 150 tabs, archive and memory, and the Mac launch row no longer counts the timing
+  helper's own startup. The Mac now has its first Chromium numbers too: launch 0.81 s, a new tab 0.14 s, and opening
+  150 tabs stays flat.
+- Mac: Boaz runs on Chromium 159.0.8154.34, up from 157.0.8103.51. That brings in the security fixes Google shipped
+  in Chrome 157.0.8103.78, 158 and 159, including several rated Critical.
+
+### Fixed
+
+- Mac: After installing an extension, the confirmation says it "has been added to Boaz", not to Chromium.
+- Mac: Removing an extension from Manage Extensions asks on the window you removed it from, even while another
+  window, such as a sign-in popup, is in front.
+- Mac and iPhone: "Summarize this page", "explain this" and "what's the price here?" are answered from the page on
+  screen. Ask used to be able to open another tab for them, even one in another space.
+- Mac: An Ask answer about the page on screen shows that page as its source, and keeps a time, price or number only
+  if that page holds it; another tab's text can no longer lend it one. Lists in answers show as bullets instead of
+  raw asterisks, and a turn Apple Intelligence couldn't finish is retried once with a shorter prompt.
+- Mac: Quitting while "Save the password for …?" is showing quits Boaz, as Not Now would. The first ⌘Q used to be
+  ignored and left Boaz running.
+- iPhone: The app now carries the AutoFill Credential Provider entitlement next to its AutoFill extension, which
+  App Store Connect requires before it accepts the upload.
+- Mac: Google Meet's "Use microphone and camera" button now asks for your camera and microphone. It used to do
+  nothing, because Boaz ignored requests from a page's own permission button. If macOS is blocking Boaz, it says so
+  and offers System Settings.
+- Mac: Pressing a link no longer blurs the page while the next one loads. The page stays sharp until the new one
+  draws; after a second without it, "Waiting for example.com…" shows at the bottom left. A restored tab's saved look
+  is now as sharp as the live page.
+- iPhone and Mac: The loading bar never moves backwards, and keeps creeping forward while a slow site hasn't answered.
+- iPhone: After a second without the site answering, "Waiting for example.com…" shows at the bottom left, as on
+  the Mac.
+- iPhone: Pull to refresh works while a page is loading, including before it first appears and on a site that
+  hasn't answered. A pull no longer stops working for the tab after a link interrupted its reload, and on a page that
+  failed to load, a pull tries again. Swiping back from a link that failed to load returns to the page you pressed it
+  on, not the one before it.
+- Mac: When one tab's page crashes, only that tab stops, showing "This Page Stopped Responding" with Reload Page.
+  Before, the crash closed the whole browser (#202). The same holds when macOS ends a background tab's page to free
+  memory.
+- Mac: ⌘W on the window's last open page, or Ask switching tabs, no longer closes the whole window. The page
+  unloads and the window stays; Close Window still closes it.
+- Mac: ⌘W with the ⌘T bar open closes only the bar, not the tab behind it.
+- iPhone and Mac: Sync no longer shows "Couldn't sync: Failed to send changes" after an iPhone moves from a
+  development build to the App Store one, when iCloud holds a copy of a tab it refuses to read (#209).
+- Mac: Ask checks iCloud for your other devices' changes before it answers, so a page or tab you just opened on
+  the iPhone is found right away instead of after the Mac's next check, up to two minutes later.
+- iPhone and Mac: Sync Now and the regular checks for changes from your other devices reach iCloud even while Boaz
+  stays in front. Before, they waited for a push or for Boaz to come back to the front.
+- Mac: Page summaries read on the iPhone reach a Mac that updated from 0.4: the first launch after the update
+  fetches the iCloud library once more.
+- Mac: ⌘⇧C (Copy URL) works in Quick Windows too, not only in the main window. It follows your own shortcut if
+  you changed it.
+- Mac: Summarize Page opens the assistant with the page's summary instead of an empty sheet that couldn't be
+  closed. If the page can't be read, the message has a Done button. (#206)
+- Mac: A Quick Window's address field follows the page when you click a link, instead of keeping the address
+  it opened with. Text you've typed into the field is still kept. (#205)
+- Mac: Find in page counts each step again. Pressing Next or Previous Match shows the new position ("11 of 12")
+  instead of getting stuck on "Searching…". (#204)
+- Mac (DMG): Quit Boaz exits cleanly, even when an alert or confirmation dialog is open or on another desktop.
+  Quitting again, or logging out, restarting, or shutting down, closes windows without waiting on open prompts.
+- Mac (DMG): Opening a new Incognito window after closing the previous one now starts a fresh private session
+  every time instead of reporting an error.
+- Mac: Pinning many extensions in the sidebar now keeps the address field readable and the Extensions button
+  inside the sidebar and clickable.
+- Mac: Settings › General › About no longer shows a "WebKit internals" row in the Boaz download from GitHub, which
+  runs on Chromium. The iPhone and Mac App Store versions keep it. (#190)
+- iPhone: leaving Incognito - or closing any tab - no longer rebuilds and reloads the closed tab's page as its
+  browser leaves the screen. A private page no longer outlives Incognito. (#189)
+- Deleting a saved password asks first, on iPhone and Mac: it's removed from Boaz on all your devices.
+- iPhone: the locked Passwords screen points to Use Boaz Passwords in Other Apps instead of Apple's Passwords app.
+  Mac: the DMG's save prompt reads like the iPhone's and the App Store app's
+  ("Boaz keeps it in your iCloud Keychain and offers it when you sign in again").
+- Mac: Upgrading from the sandboxed Boaz no longer risks losing your sign-ins. Boaz copied the old cookies only if
+  WebKit listed them right away; when it answered empty before it had loaded them, Boaz stopped looking for good. It
+  now also checks the old cookie file, and if WebKit hasn't handed the cookies over yet, it tries again next launch.
+- Mac: Sign-ins from pages the sandboxed Boaz opened before its library had loaded, such as a link that started
+  it, now come across to the Chromium Boaz too, including for anyone who has already upgraded. They go to the default
+  profile and never replace a sign-in Boaz already has. (#188)
+- Mac: If macOS's Keychain prompt was denied while Boaz brought over your previous sign-ins, they were kept only until
+  Boaz quit. Boaz now checks on the next launch that they were saved, and brings them over again if not.
+- Mac: Looking up a tab's icon, Boaz fetched the tab's page itself while telling the site it was Safari. It now
+  identifies as Boaz's Chromium, as every other request does. A window closing also can no longer open a tab in
+  WebKit; WebKit stays only for protected video Chromium can't play. (#191)
+- The Mac live folder UI test moves into the Pull Requests submenu before choosing a filter, so the submenu no
+  longer closes under the pointer and fails the run.
+- iPhone: switching back to a tab no longer reloads it. Boaz keeps more pages open (up to 16, by how much memory the
+  iPhone has, up from 8), and a page comes back as you left it, with its scroll position, form text, playing media and
+  sign-in, and without the preview flashing over it. When iOS is short of memory, tabs you typed into and Incognito
+  tabs close last, and tabs in view, playing or in Picture in Picture never do.
+- iPhone: a tab whose page iOS ended while you were in another tab no longer comes back blank. It loads once, back
+  where you were, when you open it. A page that ends again within a minute shows "This Page Stopped Responding" with
+  Try Again instead of reloading over and over, and a network change no longer reloads it.
+- iPhone: a tab Boaz closes to save memory now gives that memory back. Before, a closed page stayed in memory, so
+  closing tabs lost their place without freeing anything.
+- iPhone: Incognito tabs share one in-memory session until you leave Incognito, so an Incognito tab that reloads
+  stays signed in. Nothing of it is written to disk.
+
 ## [0.4.49] - 2026-11-26
 
 ### Changed

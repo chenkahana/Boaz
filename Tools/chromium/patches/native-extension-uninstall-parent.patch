@@ -1,0 +1,39 @@
+--- a/chrome/browser/extensions/api/management/chrome_management_api_delegate.cc
++++ b/chrome/browser/extensions/api/management/chrome_management_api_delegate.cc
+@@ -22,6 +22,12 @@
+ #include "extensions/common/extension_urls.h"
+ #include "extensions/common/mojom/context_type.mojom.h"
+ 
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "boaz/bootstrap.h"
++#include "content/public/browser/web_contents.h"
++#endif
++
+ static_assert(BUILDFLAG(ENABLE_EXTENSIONS_CORE));
+ 
+ namespace extensions {
+@@ -86,9 +92,21 @@
+       bool show_programmatic_uninstall_ui)
+       : function_(function) {
+     ChromeExtensionFunctionDetails details(function);
++    gfx::NativeWindow parent = details.GetNativeWindowForUI();
++#if BUILDFLAG(IS_MAC)
++    // Boaz: a page (chrome://extensions, the store) gets the confirmation on
++    // its own window, not on the window Chromium last saw active.
++    if (boaz::NativeHostEnabled() && !function->extension()) {
++      if (content::WebContents* sender = function->GetSenderWebContents()) {
++        if (gfx::NativeWindow window = sender->GetTopLevelNativeWindow()) {
++          parent = window;
++        }
++      }
++    }
++#endif
+     extension_uninstall_dialog_ = ExtensionUninstallDialog::Create(
+-        Profile::FromBrowserContext(function->browser_context()),
+-        details.GetNativeWindowForUI(), this);
++        Profile::FromBrowserContext(function->browser_context()), parent,
++        this);
+     bool uninstall_from_webstore =
+         (function->extension() &&
+          function->extension()->id() == kWebStoreAppId) ||

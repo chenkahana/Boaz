@@ -13,6 +13,8 @@ import shutil
 import subprocess
 import sys
 
+from application_brand import validate_brand, validate_helper_brand
+
 ROOT = Path('/Volumes/BoazBuild/cef/direct')
 HERE = Path(__file__).resolve().parent
 
@@ -30,6 +32,9 @@ def execute(command, log, capture=False):
     if result.returncode:
         raise RuntimeError(f'{Path(command[0]).name} failed; preserved signing log contains details')
     return result.stdout, result.stderr
+
+
+PASSKEYS = 'com.apple.developer.web-browser.public-key-credential'
 
 
 def notary_credentials(args):
@@ -61,6 +66,8 @@ def sign(args):
                 'BoazDistributionChannel': 'production', 'CrProductDirName': 'Boaz/Chromium'}
     if any(metadata.get(key) != value for key, value in expected.items()):
         raise RuntimeError('Production metadata is required')
+    validate_brand(app)
+    validate_helper_brand(app)
     version = metadata.get('CFBundleShortVersionString', '')
     build = str(metadata.get('CFBundleVersion', ''))
     if not isinstance(version, str) or not all(re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', item) for item in (version, build)):
@@ -90,6 +97,14 @@ def sign(args):
         'com.apple.developer.icloud-container-environment': 'Production',
         'com.apple.developer.aps-environment': 'production',
     }
+    # The browser passkey entitlement is restricted: signing it into an app whose profile does not grant it makes macOS
+    # refuse to launch the app. So it is added only when the profile grants it; --passkeys makes the grant mandatory.
+    passkeys_granted = grants.get(PASSKEYS) is True
+    if args.passkeys and not passkeys_granted:
+        raise RuntimeError('The provisioning profile does not grant the browser passkey entitlement to com.chenkahana.boaz '
+                           '(App ID capability: Web Browser Public Key Credential Requests)')
+    if passkeys_granted:
+        cloud[PASSKEYS] = True
     for key, expected_value in cloud.items():
         granted = grants.get(key)
         if isinstance(expected_value, list):
@@ -104,7 +119,7 @@ def sign(args):
     work.mkdir()
     signed_output = output / 'signed'
     signed_output.mkdir()
-    receipt = {'source': str(app), 'assembly_sha256': sha(assembly), 'version': version,
+    receipt = {'source': str(app), 'assembly_sha256': sha(assembly), 'version': version, 'passkeys': passkeys_granted,
                'build': build, 'published': False, 'notarized': False, 'signing_complete': False}
     receipt_path = output / 'production-signing.json'
     with (output / 'sign.log').open('xb') as log:
@@ -198,6 +213,8 @@ def sign(args):
                  '--identity', args.identity, '--input', str(work), '--output', str(signed_output),
                  '--channel', 'stable', '--disable-packaging', '--notarize', 'none'], log)
         signed_app = signed_output / 'stable/Boaz.app'
+        validate_brand(signed_app)
+        validate_helper_brand(signed_app)
         execute(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(signed_app)], log)
         _, details = execute(['/usr/bin/codesign', '-dv', '--verbose=4', str(signed_app)], log)
         details = details.decode(errors='replace')
@@ -236,6 +253,8 @@ def main():
     for name in ('input', 'output', 'identity', 'provisioning-profile'):
         parser.add_argument('--' + name, required=True)
     parser.add_argument('--notary-profile', help='notarytool keychain profile; omit to use the BOAZ_ASC_* API key')
+    parser.add_argument('--passkeys', action='store_true',
+                        help='Fail unless the profile grants the browser passkey entitlement (otherwise it is added when granted)')
     parser.add_argument('--guarded', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.guarded:

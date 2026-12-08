@@ -1,0 +1,70 @@
+--- a/chrome/browser/ui/extensions/extension_post_install_dialog.cc
++++ b/chrome/browser/ui/extensions/extension_post_install_dialog.cc
+@@ -13,6 +13,8 @@
+ #include "base/memory/weak_ptr.h"
+ #include "base/strings/strcat.h"
+ #include "base/strings/string_util.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/extensions/extension_dialog_utils.h"
+@@ -96,8 +98,15 @@ void ConfigurePostInstallDialogModel(
+       manage_info_string_id = IDS_EXTENSION_INSTALLED_MANAGE_INFO_IN_MAIN_MENU;
+     }
+ #endif
+-    dialog_model_builder.AddParagraph(
+-        ui::DialogModelLabel(l10n_util::GetStringUTF16(manage_info_string_id)));
++    std::u16string manage_info = l10n_util::GetStringUTF16(manage_info_string_id);
++#if BUILDFLAG(IS_MAC)
++    // Boaz: Chromium's text points at its own Window menu. Boaz keeps the
++    // command in its app menu.
++    if (boaz::NativeHostEnabled()) {
++      manage_info = u"Manage your extensions from Boaz > Manage Extensions.";
++    }
++#endif
++    dialog_model_builder.AddParagraph(ui::DialogModelLabel(manage_info));
+   }
+ 
+ #if BUILDFLAG(IS_ANDROID)
+@@ -127,7 +136,18 @@ class ExtensionPostInstallDialog : public ui::DialogModelDelegate {
+   ExtensionPostInstallDialog(
+       content::WebContents* web_contents,
+       std::unique_ptr<ExtensionPostInstallDialogModel> model)
+-      : web_contents_(web_contents->GetWeakPtr()), model_(std::move(model)) {}
++      : web_contents_(web_contents->GetWeakPtr()), model_(std::move(model)) {
++#if BUILDFLAG(IS_MAC)
++    // Boaz: the bubble closes by itself after a few seconds. Without this it
++    // stays until the user clicks elsewhere in the window.
++    if (boaz::NativeHostEnabled()) {
++      auto_close_timer_.Start(
++          FROM_HERE, base::Seconds(10),
++          base::BindOnce(&ExtensionPostInstallDialog::AutoClose,
++                         base::Unretained(this)));
++    }
++#endif
++  }
+ 
+   ExtensionPostInstallDialog(const ExtensionPostInstallDialog&) = delete;
+   ExtensionPostInstallDialog& operator=(const ExtensionPostInstallDialog&) =
+@@ -136,6 +156,12 @@ class ExtensionPostInstallDialog : public ui::DialogModelDelegate {
+ 
+   ExtensionPostInstallDialogModel* model() { return model_.get(); }
+ 
++  void AutoClose() {
++    if (dialog_model() && dialog_model()->host()) {
++      dialog_model()->host()->Close();
++    }
++  }
++
+   void LinkClicked() {
+     base::WeakPtr<content::WebContents> web_contents = web_contents_;
+     dialog_model()->host()->Close();
+@@ -146,6 +172,7 @@ class ExtensionPostInstallDialog : public ui::DialogModelDelegate {
+  private:
+   base::WeakPtr<content::WebContents> web_contents_;
+   const std::unique_ptr<ExtensionPostInstallDialogModel> model_;
++  base::OneShotTimer auto_close_timer_;
+ };
+ 
+ void ShowExtensionPostInstallDialog(

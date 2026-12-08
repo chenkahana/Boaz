@@ -1,0 +1,14 @@
+--- a/chrome/browser/ui/sad_tab_helper.cc
++++ b/chrome/browser/ui/sad_tab_helper.cc
+@@ -112,8 +112,9 @@
+         // contents be hidden but not in a TabStripModel.
+         return;
+       }
+-      CHECK(tab_lifecycle_unit_external);
+-      if (tab_lifecycle_unit_external->DiscardTab(
++      // Boaz: a tab the tab manager doesn't track shows the sad tab instead.
++      if (tab_lifecycle_unit_external &&
++          tab_lifecycle_unit_external->DiscardTab(
+               ::mojom::LifecycleUnitDiscardReason::URGENT)) {
+         return;
+       }

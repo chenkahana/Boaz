@@ -18,11 +18,7 @@ struct MacAISheet: View {
         case .page(let tabID, let mode):
             if let tab = browser.tab(tabID) {
                 #if BOAZ_CHROMIUM
-                if browser.createChromiumPage != nil {
-                    ChromiumPageAssistantSheet(tab: tab, mode: mode)
-                } else {
-                    PageAssistantView(page: browser.page(for: tab), mode: mode)
-                }
+                ChromiumPageAssistantSheet(tab: tab, mode: mode)
                 #else
                 PageAssistantView(page: browser.page(for: tab), mode: mode)
                 #endif
@@ -55,18 +51,25 @@ private struct ChromiumPageAssistantSheet: View {
     var explaining: String?
     @State private var adapter: ChromiumEnginePageAdapter?
     @State private var failure: String?
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Group {
+        ZStack {
             if let adapter {
                 PageAssistantView(title: adapter.state.title,
                     host: adapter.state.url?.host() ?? "", mode: mode, explaining: explaining,
                     extractText: { try await PageText.extractThrowing(from: adapter) })
             } else if let failure {
-                ContentUnavailableView("Couldn't Read This Page", systemImage: "doc.text.magnifyingglass",
-                                       description: Text(failure))
+                ContentUnavailableView {
+                    Label("Couldn't Read This Page", systemImage: "doc.text.magnifyingglass")
+                } description: {
+                    Text(failure)
+                } actions: {
+                    Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+                }
+                .frame(minWidth: 460, minHeight: 300)
             } else {
-                ProgressView("Opening page…")
+                DelayedProgressView(isLoading: true, title: "Opening page…")
             }
         }
         .task(id: tab.id) {
@@ -86,13 +89,16 @@ private struct ChromiumPageAssistantSheet: View {
 }
 #endif
 
-/// View menu: Summarize Page (⌥⌘S) and Ask This Page for the active tab.
+/// View menu: Ask Boaz (the chat panel), Summarize Page (⌥⌘S) and Ask This Page for the active tab.
 struct PageAICommands: View {
     @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
     let browser: BrowserState?
 
     var body: some View {
         if AIFeatures.showsEntryPoints(preference: showAIFeatures) {
+            Button(browser?.askPanelVisible == true ? "Hide Ask Boaz" : "Ask Boaz") { browser?.toggleAskPanel() }
+                .keyboardShortcut(MacModel.shared.keyBindings.shortcut(.askBoaz))
+                .disabled(browser.map(AskChatPanel.isAvailable) != true)
             Button("Summarize Page") { open(.summary) }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(browser?.activeTab == nil)
@@ -159,15 +165,20 @@ enum AIUndo {
 }
 
 extension MacModel {
-    /// Creates the plan's folders at the end of Today and moves its tabs in, as one undoable change.
+    /// Creates the plan's groups at the end of Today and moves its tabs in, as one undoable change.
     func applyTidy(_ plan: TabTidier.Plan, in space: Space) {
         guard let box = sidebar.container(.unpinned, in: space.id) else { return }
-        let records = TabTidier.records(for: plan, today: box, in: sidebar)
+        // The new folders are groups of this Mac's, as its Today tabs are.
+        let records = TabTidier.records(for: plan, today: box, in: sidebar).map { record in
+            var record = record
+            if record.kind == .folder, item(record.id) == nil { record.deviceID = deviceID }
+            return record
+        }
         guard !records.isEmpty else { return }
         let before = records.compactMap { item($0.id) }
         let folders = records.filter { $0.kind == .folder }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { commit(records) }
-        showToast(String(inflecting: "Tidied into ^[\(folders.count) folder](inflect: true)"), canUndo: true)
+        showToast(String(inflecting: "Tidied into ^[\(folders.count) group](inflect: true)"), canUndo: true)
         AIUndo.register(toast: toast?.id) { [weak self] in
             let removed = folders.map { var folder = $0; folder.deletedAt = .now; return folder }
             withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { self?.commit(before + removed) }
@@ -185,22 +196,5 @@ extension MacModel {
         commit(renamed)
         showToast(String(inflecting: "Renamed ^[\(renamed.count) tab](inflect: true)"), canUndo: true)
         AIUndo.register(toast: toast?.id) { [weak self] in self?.commit(before) }
-    }
-
-    /// Moves a Today folder's tabs back into Today and removes the folder.
-    func ungroup(_ folder: SidebarItem) {
-        guard folder.kind == .folder, let parent = folder.parentID else { return }
-        var position = sidebar.nextPosition(in: parent)
-        var records = sidebar.children(of: folder.id).map { child in
-            var child = child
-            child.parentID = parent
-            child.position = position
-            position += 1
-            return child
-        }
-        var removed = folder
-        removed.deletedAt = .now
-        records.append(removed)
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { commit(records) }
     }
 }

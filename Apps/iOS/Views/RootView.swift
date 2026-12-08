@@ -3,7 +3,7 @@ import SwiftUI
 
 /// One view tree for every posture, so folding never rebuilds the browser: `PostureLayout` places an optional tab
 /// strip, the first pane (the same view in every posture) and, half-open, a second pane along the fold. Layout comes
-/// from the window's shape and the hinge *status*, never its angle (Apple's iPhone Duo guidance).
+/// from the window's shape and the hinge *status*. The angle measures motion, never selects a posture.
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
@@ -12,6 +12,13 @@ struct RootView: View {
     /// The whole window, keyboard or not: what a posture is made of.
     @State private var window = CGSize.zero
     @State private var landscapeStatusCollapsed = false
+    @State private var splitGate = DuoPostureGate()
+    @State private var splitClockOrigin = ContinuousClock.now
+
+    private var hingeSample: DuoPostureGate.Sample {
+        DuoPostureGate.Sample(isPartiallyOpen: model.hinge?.status == .partiallyOpen,
+                              hasFold: fold != nil, angle: model.hinge?.angle.degrees)
+    }
 
     private var arrangement: PostureLayout.Arrangement {
         guard let fold else { return .single }
@@ -22,6 +29,8 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         let arrangement = arrangement
+        let sample = hingeSample
+        let split = arrangement.isSplit
         let isPortrait = fold != nil && arrangement == .single && window.height >= window.width
         let isLandscape = fold != nil && arrangement == .single && window.width > window.height
         PostureLayout(arrangement: arrangement) {
@@ -30,11 +39,14 @@ struct RootView: View {
             if case .split = arrangement { Pane(index: 1).layoutValue(key: PaneSlot.self, value: 1) }
         }
         // Unfolded, the system squeezes its status into a ring around the camera: portrait draws a bar across the
-        // top instead (`PortraitStatusBar`), landscape a floating pill. Folded and half-open keep the system's.
-        .statusBarHidden(isPortrait || isLandscape)
-        .ignoresSafeArea(.container, edges: isLandscape ? [.top, .leading, .trailing] : isPortrait ? .top : [])
+        // top instead (`PortraitStatusBar`), landscape a floating pill. Split draws the same bar in each pane.
+        .statusBarHidden(isPortrait || isLandscape || split)
+        .ignoresSafeArea(.container, edges: isLandscape || split ? [.top, .leading, .trailing] : isPortrait ? .top : [])
         .overlay(alignment: .topTrailing) {
-            if isLandscape {
+            // Give the switcher exclusive ownership of this corner while its Done button is present.
+            // Removing the pill also removes its hit area and accessibility element, not just its pixels.
+            if DuoLandscapeOverlay.showsStatusPill(isUnfoldedLandscape: isLandscape,
+                                                   tabSwitcherOpen: model.showsCoverFlow) {
                 LandscapeStatusPill(collapsed: $landscapeStatusCollapsed, site: focusedSite)
                     .padding(.top, 20)
                     .padding(.trailing, 16)
@@ -48,7 +60,12 @@ struct RootView: View {
         .environment(\.posture, Posture(arrangement: arrangement, window: window))
         // A posture change resizes the panes; their pages are never animated to the new size.
         .transaction(value: Posture(arrangement: arrangement, window: window)) { $0.animation = nil }
-        .background { if case .split(let fold) = arrangement { FoldFill(fold: fold) } }
+        .background {
+            if case .split(let fold) = arrangement {
+                FoldFill(fold: fold)
+                    .background { Color(.systemBackground).ignoresSafeArea(.container) }
+            }
+        }
         .onGeometryChange(for: CGRect?.self, of: {
             $0.reservedRegions(kind: .division, options: .includeInactive).first?.frame
         }) { fold = $0 }
@@ -65,7 +82,7 @@ struct RootView: View {
         .sensoryFeedback(Haptics.tabClosed.feedback, trigger: model.toast) { _, new in new?.canUndo == true && new?.felt == false }
         // While a sheet is up, the alert has to come from there instead.
         .modifier(ShakeToUndo(isEnabled: model.sheet == nil && !model.showOnboarding))
-        .sheet(item: $model.sheet, onDismiss: model.sheetDidDismiss) { sheet in
+        .sheet(item: $model.sheet, onDismiss: { model.sheetDidDismiss() }) { sheet in
             switch sheet {
             case .library: LibrarySheet()
             case .settings: SettingsSheet()
@@ -73,6 +90,7 @@ struct RootView: View {
         }
         .tidyAISheets()
         .sheet(item: $model.popup) { PopupSheet(popup: $0) }
+        .sheet(item: $model.pdfDocument) { PDFViewerSheet(item: $0) }
         .fullScreenCover(isPresented: $model.showOnboarding) { OnboardingView() }
         .onChange(of: scenePhase) { _, phase in
             // Inactive, not background: Picture in Picture can only start while the app is still on screen.
@@ -85,15 +103,18 @@ struct RootView: View {
             }
         }
         .onHingeChange { _, new in model.hinge = new.hinge }
-        // A hand-speed unfold passes through half-open on its way flat: only a posture held for a moment splits the
-        // screen. Leaving the split is immediate.
-        .task(id: model.hinge?.status == .partiallyOpen && fold != nil) {
-            let halfOpen = model.hinge?.status == .partiallyOpen && fold != nil
-            if halfOpen {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-            }
-            model.setSplit(halfOpen)
+        // Every movement within .partiallyOpen restarts the full hold. Keep the current layout while waiting.
+        // Loss of fold geometry and transitions out of .partiallyOpen exit the split immediately.
+        .task(id: sample) {
+            let elapsed = splitClockOrigin.duration(to: .now)
+            let deadline = splitGate.observe(sample, at: elapsed)
+            guard sample.canSplit else { model.setSplit(false); return }
+            guard !model.isSplit, let deadline else { return }
+            do { try await ContinuousClock().sleep(until: splitClockOrigin.advanced(by: deadline)) }
+            catch { return }
+            guard !Task.isCancelled, sample == hingeSample,
+                  splitGate.canEnter(for: sample, deadline: deadline, at: splitClockOrigin.duration(to: .now)) else { return }
+            model.setSplit(true)
         }
         // The strip lists the tabs; the carousel mustn't stay up over the pane beside it.
         .onChange(of: arrangement.hasStrip) { _, strip in
@@ -126,6 +147,7 @@ struct PostureLayout: Layout {
         case split(fold: CGRect)
 
         var hasStrip: Bool { if case .strip = self { true } else { false } }
+        var isSplit: Bool { if case .split = self { true } else { false } }
     }
 
     let arrangement: Arrangement
@@ -151,12 +173,10 @@ struct PostureLayout: Layout {
         case .split(let fold):
             // The fold is in the layout's own coordinates; each pane stops at its edge.
             let fold = fold.offsetBy(dx: bounds.minX, dy: bounds.minY)
-            if fold.width > fold.height {
-                return slot == 0 ? CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: fold.minY - bounds.minY)
-                    : CGRect(x: bounds.minX, y: fold.maxY, width: bounds.width, height: bounds.maxY - fold.maxY)
+            guard let frames = DuoPaneGeometry.frames(in: bounds, fold: fold) else {
+                return slot == 0 ? bounds : CGRect(origin: bounds.origin, size: .zero)
             }
-            return slot == 0 ? CGRect(x: bounds.minX, y: bounds.minY, width: fold.minX - bounds.minX, height: bounds.height)
-                : CGRect(x: fold.maxX, y: bounds.minY, width: bounds.maxX - fold.maxX, height: bounds.height)
+            return slot == 0 ? frames.leading : frames.trailing
         }
     }
 }
@@ -167,6 +187,7 @@ private struct Pane: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.collapsesBar) private var collapsesBar
+    @Environment(\.posture) private var posture
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
     let index: Int
     /// The side the next tab slides in from; set while the finger is still down, so the outgoing page
@@ -176,7 +197,7 @@ private struct Pane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if collapsesBar { PortraitStatusBar(site: statusSite) }
+            if collapsesBar || posture.arrangement.isSplit { PortraitStatusBar(site: statusSite) }
             ZStack {
                 if let tab = model.tab(inPane: index) {
                     TabBrowser(tab: tab, pageDirection: $pageDirection, bump: $bump)
@@ -308,7 +329,7 @@ private struct EmptyBrowser: View {
             Image(systemName: incognito ? "eyeglasses" : "square.on.square")
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(style.tint.gradient)
-            Text(incognito ? "Incognito" : "No tab open").font(.system(.title2, design: .rounded, weight: .bold))
+            Text(incognito ? "Incognito" : "No Tab Open").font(.system(.title2, design: .rounded, weight: .bold))
             Text(incognito ? "Pages you open here leave no history on this iPhone, and close when you leave Incognito."
                  : "Search or enter an address to open one.")
                 .font(.callout).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)

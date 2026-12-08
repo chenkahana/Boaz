@@ -1,0 +1,14 @@
+--- a/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
++++ b/chrome/browser/ui/views/extensions/extension_install_dialog_view.cc
+@@ -93,7 +93,10 @@ void ShowExtensionInstallDialogImpl(
+     std::unique_ptr<InstallPromptData> prompt) {
+   CHECK_CURRENTLY_ON(content::BrowserThread::UI, base::NotFatalUntil::M162);
+ #if BUILDFLAG(IS_MAC)
+-  if (boaz::NativeHostEnabled()) {
++  // Installs use Chromium's own permissions dialog. Keep Boaz's fallback
++  // only for prompts whose host integration still needs it.
++  if (boaz::NativeHostEnabled() &&
++      prompt->type() != InstallPromptData::INSTALL_PROMPT) {
+     boaz::ShowNativeExtensionPrompt(std::move(show_params), std::move(done_callback), std::move(prompt));
+     return;
+   }

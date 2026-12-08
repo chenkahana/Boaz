@@ -19,6 +19,14 @@ public struct SiteEngineRule: Codable, Equatable, Sendable {
     public init(profileID: String, host: String, pathPrefix: String? = nil,
                 engine: StoredBrowserEngine, reason: Reason, createdAt: Date = .now) throws {
         guard !profileID.isEmpty, !profileID.contains("\0") else { throw ValidationError.invalidProfile }
+        let (normalized, path) = try Self.validatedSite(host: host, pathPrefix: pathPrefix)
+        self.profileID = profileID; self.host = normalized; self.pathPrefix = path
+        self.engine = engine; self.reason = reason; self.createdAt = createdAt
+    }
+
+    /// A DNS host (lowercased, no IP literal) and an optional path prefix ("/" and a trailing slash dropped), or
+    /// `ValidationError`. Shared with `SpaceRoute`.
+    static func validatedSite(host: String, pathPrefix: String?) throws -> (host: String, pathPrefix: String?) {
         let normalized = host.lowercased()
         let labels = normalized.split(separator: ".", omittingEmptySubsequences: false)
         guard normalized.utf8.count <= 253, !labels.isEmpty,
@@ -38,8 +46,7 @@ public struct SiteEngineRule: Codable, Equatable, Sendable {
             while value.count > 1 && value.hasSuffix("/") { value.removeLast() }
             path = value == "/" ? nil : value
         }
-        self.profileID = profileID; self.host = normalized; self.pathPrefix = path
-        self.engine = engine; self.reason = reason; self.createdAt = createdAt
+        return (normalized, path)
     }
 
     public func matches(_ url: URL) -> Bool {
@@ -60,6 +67,27 @@ public struct SiteEngineRule: Codable, Equatable, Sendable {
             if $0.host != $1.host { return $0.host < $1.host }
             return ($0.pathPrefix ?? "") < ($1.pathPrefix ?? "")
         }.first
+    }
+}
+
+extension SiteEngineRule {
+    /// True for the streaming services Boaz knows need protected playback. Only these move to WebKit on their own.
+    /// Any other page that merely asks for a DRM key system (a news site's video player probes on load) stays in
+    /// Chromium, so its extensions keep working.
+    public static func isKnownProtectedService(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        return BoazStore.protectedMediaSeedSites.contains { site, path in
+            guard host == site || host.hasSuffix("." + site) else { return false }
+            guard let path else { return true }
+            return url.path == path || url.path.hasPrefix(path + "/")
+        }
+    }
+
+    /// Rules to honour when choosing an engine. An automatic protected-media rule saved by an earlier build for a
+    /// site outside the known list (a DRM probe, not real playback) is ignored, so it cannot keep that site in
+    /// WebKit. Rules the user chose always apply.
+    public static func effectiveRules(_ rules: [Self], for url: URL) -> [Self] {
+        rules.filter { $0.reason == .user || $0.engine != .webkit || isKnownProtectedService(url) }
     }
 }
 

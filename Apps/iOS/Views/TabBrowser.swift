@@ -11,8 +11,8 @@ struct TabBrowser: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.collapsesBar) private var collapsesBar
+    @Environment(\.posture) private var posture
     @Environment(\.paneIndex) private var pane
-    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
     let tab: SidebarItem
@@ -21,19 +21,30 @@ struct TabBrowser: View {
     @Binding var pageDirection: Edge
     @Binding var bump: Int
     @State private var dragX: CGFloat = 0
-    @State private var loadFailure: LoadFailure?
-    /// Set once a failed load has been tried again on its own, until a load finishes: a page that keeps failing
-    /// shows the error rather than reloading forever.
-    @State private var retriedOnItsOwn = false
     @State private var findVisible = false
 
     // Pull-to-refresh: derived straight from the page's own rubber-band at the top, so no extra
     // gesture competes with scrolling. `pullPeak` is the deepest pull seen since the finger went
-    // down; a reversal (offset recoiling toward zero) means the finger lifted.
+    // down; a reversal (offset recoiling toward zero) means the finger lifted. The offset is read
+    // from the scroll view itself: WebKit's scroll-geometry action goes quiet from a navigation's
+    // start until the new page paints, which would make the pull dead for the whole load.
     @State private var pullDistance: CGFloat = 0
     @State private var pullPeak: CGFloat = 0
     @State private var pullArmed = false
     @State private var reloading = false
+    /// One reload per pull: set on release, cleared once the page is back at rest at its top.
+    @State private var pullSpent = false
+    @State private var pullObservation: NSKeyValueObservation?
+    /// The page's scroll position, size and bounds, followed on its scroll view (see `observePull`).
+    @State private var scrollObservations: [NSKeyValueObservation] = []
+    /// How far a back swipe pulls a failed link's error aside, uncovering the page the link was pressed on. Back to
+    /// zero however the gesture ends, even when a retry takes the error away mid-swipe.
+    @GestureState(resetTransaction: Transaction(animation: Motion.gesture(velocity: 0).animation))
+    private var failureDrag: CGFloat = 0
+    /// The failed address a finished back swipe is sliding away, and how far.
+    @State private var failureSlide: (url: URL, distance: CGFloat)?
+    /// The site the page has waited on for over a second (`AppModel.waitingHosts`).
+    @State private var waitingHost: String?
     /// Deep enough that the bounce off a flick to the top doesn't reload the page.
     private let pullThreshold: CGFloat = 120
 
@@ -62,14 +73,14 @@ struct TabBrowser: View {
                     // Inset below the status bar (next line), the page has no top strip to cover: the band would
                     // land on the page itself. The backdrop colors the status bar instead. At the bottom the page
                     // runs on under the home indicator, as in Safari.
-                    .overlay { TopEdgeBand(edges: edges, height: statusAcrossTop ? 0 : outerInsets.top) }
+                    .overlay { TopEdgeBand(edges: edges, height: statusAcrossTop || posture.arrangement.isSplit ? 0 : outerInsets.top) }
                     // WebKit leaves the top safe area to the page while the web view touches the window's top edge,
                     // so the status cluster would sit on the page; one point of clearance makes it inset the page.
                     .padding(.top, statusAcrossTop ? 1 : 0)
                     // The page ends where the rail begins. A web view touching the rail's column runs on under it,
                     // and pages sized in `vw` (which counts that hidden strip) lose their right-hand side; one point
                     // of clearance keeps it out of the column too.
-                    .padding(.trailing, hasRail ? 1 : 0)
+                    .padding(.trailing, hasRail && !posture.arrangement.isSplit ? 1 : 0)
             } else {
                 // Shown for the moment another layout's browser still holds this page.
                 Color(.systemBackground)
@@ -88,12 +99,24 @@ struct TabBrowser: View {
             }
             .onDisappear { model.releasePage(tab.id, host: hostID) }
             .offset(x: dragX)
-            .overlay(alignment: .top) { LoadingGlow(page: page) }
+            .overlay(alignment: .top) { LoadingGlow(progress: page.estimatedProgress, isLoading: page.isLoading) }
             .overlay(alignment: .top) {
                 PullToRefreshIndicator(progress: pullDistance / pullThreshold, armed: pullArmed, reloading: reloading)
                     .padding(.top, 10)
                     .opacity(pullDistance > 2 || reloading ? 1 : 0)
                     .allowsHitTesting(false)
+            }
+            .overlay(alignment: .bottomLeading) {
+                if let waitingHost, waitingHost == model.waitingHosts[tab.id], page.isLoading, loadFailure == nil,
+                   !model.failedTabs.contains(tab.id) {
+                    WaitingLine(host: waitingHost)
+                }
+            }
+            .task(id: model.waitingHosts[tab.id]) {
+                waitingHost = nil
+                guard let host = model.waitingHosts[tab.id] else { return }
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { waitingHost = host }
             }
             .overlay {
                 // In the page area: beside the rail, above the bottom bar. Half-open, in the focused pane only.
@@ -139,11 +162,15 @@ struct TabBrowser: View {
             .onChange(of: page.title) { model.didChangeTitle(tab) }
             .onChange(of: page.url) { model.restoreSiteEdges(for: tab) }
             .onChange(of: collapsesBar) { barCollapsed = false }
-            .task { await trackNavigations(of: page) }
-            // Back from the background, or back online: a load that failed for a passing reason loads again.
-            .onChange(of: scenePhase) { _, phase in if phase == .active { retryIfPassing(on: page) } }
+            // The Reader button's probe, once the page has loaded (or shows again, loaded already).
+            .task(id: page.isLoading) {
+                guard !page.isLoading, page.url != nil else { return }
+                readableLength = await Reader.estimatedReadableLength(of: page)
+            }
+            // Back online: a load that failed for want of a connection loads again (coming back to the app, the model
+            // tries; see `AppModel.sceneDidChange`).
             .task {
-                for await path in NWPathMonitor() where path.status == .satisfied { retryIfPassing(on: page) }
+                for await path in NWPathMonitor() where path.status == .satisfied { model.retryIfPassing(tab.id) }
             }
             .sheet(item: $readerArticle) { article in ReaderView(article: article, tint: Theme.brand) }
             .pageAISheet(tab: tab, page: page)
@@ -162,6 +189,9 @@ struct TabBrowser: View {
         if insets.top > 0, insets.leading == 0, insets.trailing == 0 { return true }
         return proxy.reservedRegions(kind: .occlusion).contains { $0.frame.maxY <= 1 && $0.frame.width > $0.frame.height }
     }
+
+    /// What the tab's last load failed with, until a load commits (`AppModel.loadFailures`).
+    private var loadFailure: LoadFailure? { model.loadFailures[tab.id] }
 
     private func handoffURL(_ page: WebPage) -> URL? {
         guard model.activeTabID == tab.id, !model.isPrivate(tab), loadFailure == nil,
@@ -190,20 +220,14 @@ struct TabBrowser: View {
             .webViewBackForwardNavigationGestures(.enabled)
             // A page that fits the width doesn't rubber-band sideways.
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .webViewOnScrollGeometryChange(for: PageScroll.Sample.self, of: PageScroll.Sample.init) { old, new in
-                handlePullGeometry(old: old.offset, new: new.offset, page: page)
-                model.pageDidScroll(tab)
-                scroll.note(new)
-                // Followed in every posture (this action can outlive an environment change); shown only where
-                // the bar collapses.
-                setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
-            }
             .findNavigator(isPresented: $findVisible)
             .overlay { PasswordSuggestions(tabID: tab.id, page: page) }
             .overlay(alignment: .top) { SavePasswordPrompt(tabID: tab.id) }
             .animation(.smooth(duration: 0.25), value: PasswordAutofill.shared.offer)
             .modifier(RelayoutCover(page: page, scroll: scroll, snapshot: { [tab] in model.snapshots[tab.id] },
-                                    background: edges?.page.color ?? Color(.systemBackground)))
+                                    background: edges?.page.color ?? Color(.systemBackground),
+                                    shownWidth: model.shownWidth(of: tab.id),
+                                    onWidth: { [tab] in model.pageShows(tab.id, atWidth: $0) }))
             // A page loaded again shows its top until it is back at the reader's place: its preview covers it.
             .overlay {
                 if model.restoringTabs.contains(tab.id), let preview = model.snapshots[tab.id] {
@@ -211,11 +235,19 @@ struct TabBrowser: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: model.restoringTabs.contains(tab.id))
-            .onDisappear { [tab, hostID] in model.releasePage(tab.id, host: hostID) }
-            // A tab stays failed until a load commits, so reopening it shows the failure at once, not a blank page.
-            .onChange(of: loadFailure == nil) { _, loaded in
-                if !loaded { model.failedTabs.insert(tab.id) }
+            .onDisappear { [tab, hostID] in
+                pullObservation?.invalidate()
+                pullObservation = nil
+                scrollObservations.forEach { $0.invalidate() }
+                scrollObservations = []
+                model.releasePage(tab.id, host: hostID)
             }
+            .onAppear { observePull(page) }
+            // A pull's reload that another navigation replaced never reports its end: the spinner follows the page.
+            .onChange(of: page.isLoading) { _, loading in
+                if !loading, reloading { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reloading = false } }
+            }
+            // The failure views below let swipes and pulls through to the page: a pull on a failed load tries again.
             .overlay {
                 // WebKit draws no error page of its own, so a failed load would otherwise stay blank.
                 if let loadFailure {
@@ -224,11 +256,18 @@ struct TabBrowser: View {
                     } description: {
                         Text(loadFailure.message)
                     } actions: {
-                        Button("Try Again") { retry(loadFailure, on: page) }
+                        Button("Try Again") { model.retry(tab.id) }
                             .buttonStyle(.glassProminent)
                     }
                     .tint(Theme.brand)
-                    .background(Color(.systemBackground).ignoresSafeArea())
+                    .background(Color(.systemBackground).ignoresSafeArea().allowsHitTesting(false))
+                    .offset(x: failureSlide.map { $0.url == loadFailure.url ? $0.distance : 0 } ?? failureDrag)
+                    .overlay(alignment: .leading) {
+                        if model.backUncoversPage(tab.id) { backEdge(loadFailure) }
+                    }
+                    .accessibilityAction(.escape) {
+                        if model.backUncoversPage(tab.id) { model.dismissLoadFailure(tab.id) }
+                    }
                 } else if model.failedTabs.contains(tab.id), page.isLoading {
                     ContentUnavailableView {
                         Label(PageFailureKind.unreachable.title, systemImage: PageFailureKind.unreachable.symbol)
@@ -238,24 +277,37 @@ struct TabBrowser: View {
                         ProgressView()
                     }
                     .background(Color(.systemBackground).ignoresSafeArea())
+                    .allowsHitTesting(false)
                 }
             }
+    }
+
+    /// The screen's left edge over a failed link's error, standing in for WebKit's back swipe (`backUncoversPage`).
+    private func backEdge(_ failure: LoadFailure) -> some View {
+        GeometryReader { proxy in
+            Color.clear
+                .frame(width: 20)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .updating($failureDrag) { value, drag, _ in drag = max(0, value.translation.width) }
+                    .onEnded { value in
+                        let width = proxy.size.width
+                        guard max(value.translation.width, value.predictedEndTranslation.width) > width / 2,
+                              let url = failure.url else { return }
+                        let left = max(1, width - value.translation.width)
+                        let motion = Motion.gesture(velocity: max(0, value.velocity.width) / left)
+                        withAnimation(motion.animation) { failureSlide = (url, width) } completion: {
+                            model.dismissLoadFailure(tab.id, url: url)
+                            failureSlide = nil
+                        }
+                    })
+        }
+        .ignoresSafeArea()
     }
 
     private func setBarCollapsed(_ collapsed: Bool) {
         guard collapsed != barCollapsed else { return }
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3)) { barCollapsed = collapsed }
-    }
-
-    private func retryIfPassing(on page: WebPage) {
-        guard let loadFailure, loadFailure.passes else { return }
-        retry(loadFailure, on: page)
-    }
-
-    private func retry(_ failure: LoadFailure, on page: WebPage) {
-        loadFailure = nil
-        // A failed link never became the current item, so reloading would reload the page before it.
-        if let url = failure.url { _ = page.load(URLRequest(url: url)) } else { _ = page.reload() }
     }
 
     /// Steps to a neighbouring tab, for VoiceOver's Next Tab and Previous Tab actions.
@@ -292,8 +344,9 @@ struct TabBrowser: View {
             }
     }
 
-    private func handlePullGeometry(old: CGFloat, new: CGFloat, page: WebPage) {
-        guard !reloading else { return }
+    private func handlePullGeometry(old: CGFloat, new: CGFloat) {
+        if new >= 0 { pullSpent = false }
+        guard !pullSpent else { return }
         if new < 0 {
             let distance = -new
             if distance >= pullPeak {
@@ -303,15 +356,53 @@ struct TabBrowser: View {
             } else if pullPeak > 0 && distance < pullPeak - 4 {
                 // Offset is recoiling toward zero: the finger lifted.
                 let wasArmed = pullArmed
+                pullSpent = true
                 pullPeak = 0
                 pullArmed = false
                 withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { pullDistance = 0 }
-                if wasArmed { reload(page) }
+                if wasArmed, loadFailure != nil {
+                    // The failed address never committed: reloading would load the page before it.
+                    reloading = true
+                    model.retry(tab.id)
+                } else if wasArmed {
+                    reload(model.page(for: tab))
+                }
             }
         } else if old < 0 {
             pullPeak = 0
             pullArmed = false
             pullDistance = 0
+        }
+    }
+
+    /// What the page's scrolling means for the browser: the preview capture, the reader's place and the bar.
+    private func followScroll(_ scrollView: UIScrollView) {
+        let new = PageScroll.Sample(scrollView)
+        model.pageDidScroll(tab)
+        scroll.note(new)
+        // Followed in every posture (this can outlive an environment change); shown only where the bar collapses.
+        setBarCollapsed(scroll.barCollapses(new, collapsed: barCollapsed))
+    }
+
+    private func observePull(_ page: WebPage) {
+        pullObservation?.invalidate()
+        scrollObservations.forEach { $0.invalidate() }
+        scrollObservations = []
+        guard let scrollView = backingWebView(of: page)?.scrollView else { return }
+        // Followed on the scroll view itself, not with `webViewOnScrollGeometryChange`: that modifier makes WebKit
+        // lay the page out for its size while a page's own script is mid-layout, and a page such as bezeq.co.il
+        // then never finishes ("This Page Stopped Responding", #235). Key-value observing only listens.
+        // Never `page` in the callbacks: WebKit keeps the scroll view as long as the page's web view, so capturing
+        // the page would keep a page closed to save memory alive.
+        scrollObservations = [
+            scrollView.observe(\.contentOffset) { scrollView, _ in MainActor.assumeIsolated { followScroll(scrollView) } },
+            scrollView.observe(\.contentSize) { scrollView, _ in MainActor.assumeIsolated { followScroll(scrollView) } },
+            scrollView.observe(\.bounds) { scrollView, _ in MainActor.assumeIsolated { followScroll(scrollView) } },
+        ]
+        pullObservation = scrollView.observe(\.contentOffset, options: [.old, .new]) { scrollView, change in
+            let top = scrollView.adjustedContentInset.top
+            let old = (change.oldValue?.y ?? 0) + top, new = (change.newValue?.y ?? 0) + top
+            MainActor.assumeIsolated { handlePullGeometry(old: old, new: new) }
         }
     }
 
@@ -341,135 +432,6 @@ struct TabBrowser: View {
             }
             translationText = text
         }
-    }
-
-    /// Text Size is CSS on the document, so each new document needs it again.
-    private func applyTextSize(to page: WebPage) {
-        let isPrivate = model.isPrivate(tab)
-        if PageZoom.level(for: page.url, isPrivate: isPrivate) != 1 { PageZoom.apply(to: page, isPrivate: isPrivate) }
-    }
-
-    /// The single subscriber to this page's `navigations` (the async sequence supports only one
-    /// consumer): on every finished load it tells the model to snapshot the tab and refreshes the
-    /// cheap text-length probe used to enable/disable the Reader button. A failed load is shown.
-    private func trackNavigations(of page: WebPage) async {
-        readableLength = 0
-        // A page shown again has loaded already, so no `.finished` comes to measure it.
-        if !page.isLoading, page.url != nil { Task { readableLength = await Reader.estimatedReadableLength(of: page) } }
-        model.dropStalePendingScroll(tab)
-        var requested: URL?
-        while !Task.isCancelled {
-            do {
-                for try await event in page.navigations {
-                    switch event {
-                    case .startedProvisionalNavigation:
-                        loadFailure = nil
-                        requested = page.url
-                        model.dropStalePendingScroll(tab)
-                    case .receivedServerRedirect:
-                        requested = page.url
-                    case .committed:
-                        loadFailure = LoadFailure(blocked: requested, committed: page.url)
-                        if loadFailure == nil { model.failedTabs.remove(tab.id) }
-                        requested = nil
-                        model.didCommitLoad(tab)
-                        applyTextSize(to: page)
-                    case .finished:
-                        retriedOnItsOwn = false
-                        applyTextSize(to: page)
-                        model.pageDidFinishLoading(tab)
-                        readableLength = await Reader.estimatedReadableLength(of: page)
-                    default:
-                        break
-                    }
-                }
-                return // The sequence finished: the page is gone.
-            } catch WebPage.NavigationError.pageClosed {
-                return
-            } catch {
-                // A failed navigation ends the sequence; go round again so later loads are still tracked.
-                if let failure = LoadFailure(error) { loadFailure = failure }
-                if case WebPage.NavigationError.webContentProcessTerminated = error {
-                    PictureInPicture.controller(of: page)?.pageDidReset()
-                    model.pageDidTerminate(tab)
-                }
-                // iOS ends a background page's process to free memory, and a connection dropped while suspended
-                // can fail the first load back: try once more after a moment rather than leave the error up. In the
-                // background, the return to the app tries instead.
-                if scenePhase == .active, !retriedOnItsOwn, loadFailure?.passes == true {
-                    retriedOnItsOwn = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1))
-                        retryIfPassing(on: page)
-                    }
-                }
-                // Never spin if resubscribing fails straight away.
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-        }
-    }
-}
-
-/// Why a page couldn't load, and what Try Again should load.
-private struct LoadFailure {
-    let message: String
-    let url: URL?
-    var kind = PageFailureKind.unreachable
-    /// Whether it may well load on its own later: the connection was down or dropped, or the page's process ended.
-    var passes = false
-
-    /// Nil for navigations that were cut short rather than failed: superseded by another load, or turned into a download.
-    init?(_ error: any Error) {
-        let underlying: any Error
-        switch error as? WebPage.NavigationError {
-        case .failedProvisionalNavigation(let inner): underlying = inner
-        case .webContentProcessTerminated:
-            message = "Reload the page to continue."
-            url = nil
-            kind = .crashed
-            passes = true
-            return
-        case .invalidURL:
-            message = "The address isn't valid."
-            url = nil
-            return
-        case .pageClosed: return nil
-        default: underlying = error
-        }
-        let nsError = underlying as NSError
-        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled { return nil }
-        // WebKitErrorFrameLoadInterruptedByPolicyChange: the response became a download.
-        if nsError.domain == "WebKitErrorDomain", nsError.code == 102 { return nil }
-        if nsError.domain == NSURLErrorDomain {
-            switch nsError.code {
-            case NSURLErrorNotConnectedToInternet, NSURLErrorDataNotAllowed:
-                message = "Check your connection. The page loads again on its own when you're back online."
-            case NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost:
-                message = "The connection was interrupted. Try again."
-            case NSURLErrorCannotFindHost:
-                message = "This website couldn't be found. Check the address and try again."
-            case NSURLErrorUnsupportedURL:
-                message = "No app is available to open this link."
-            default:
-                message = nsError.localizedDescription
-            }
-        } else {
-            message = nsError.localizedDescription
-        }
-        url = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
-        kind = PageFailureKind(nsError)
-        passes = nsError.domain == NSURLErrorDomain && [
-            NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut,
-            NSURLErrorDataNotAllowed, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost,
-        ].contains(nsError.code)
-    }
-
-    /// WebKit refuses some ports (1, 9, 25 and so on) without any navigation error: it commits about:blank instead.
-    init?(blocked requested: URL?, committed: URL?) {
-        guard committed?.absoluteString == "about:blank", let requested, requested.scheme?.hasPrefix("http") == true
-        else { return nil }
-        message = "Boaz couldn't open this address."
-        url = requested
     }
 }
 
@@ -635,21 +597,3 @@ private struct TopEdgeBand: View {
     }
 }
 
-/// Thin gradient progress line along the top while a page loads.
-private struct LoadingGlow: View {
-    let page: WebPage
-
-    var body: some View {
-        GeometryReader { proxy in
-            Capsule()
-                .fill(Theme.glow)
-                .frame(width: proxy.size.width * page.estimatedProgress, height: 3)
-                .shadow(color: Theme.violet.opacity(0.8), radius: 6)
-                .opacity(page.isLoading ? 1 : 0)
-                .animation(.easeOut(duration: 0.25), value: page.estimatedProgress)
-                .animation(.easeOut(duration: 0.4), value: page.isLoading)
-        }
-        .frame(height: 3)
-        .allowsHitTesting(false)
-    }
-}

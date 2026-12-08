@@ -314,10 +314,42 @@ final class ScreenTests: BoazUITestCase {
         XCTAssertTrue(waitForDisappearance(sheet))
     }
 
+    @MainActor
     func testQRCodeSheet() throws {
-        // `QRCodeSheet` is presented only from the Chromium engine's page context menu (ChromiumApplication.swift);
-        // the WebKit build this scheme tests has no way to open it.
-        throw XCTSkip("The QR code sheet is reachable only in the Chromium build's page context menu")
+        guard let path = ProcessInfo.processInfo.environment["BOAZ_UITEST_APP"],
+              FileManager.default.fileExists(atPath: path + "/Contents/Frameworks/Chromium Framework.framework") else {
+            throw XCTSkip("The page context menu's QR command requires BOAZ_UITEST_APP to point to a Chromium build.")
+        }
+        continueAfterFailure = false
+        let server = try LoopbackPage(html: """
+            <!doctype html><meta charset=utf-8><title>QR fixture</title>
+            <main style="display:grid;place-items:center;width:320px;height:180px;background:#eee">
+                <h1>QR fixture</h1>
+            </main>
+            """)
+        defer { server.stop() }
+        let url = "http://127.0.0.1:\(server.port)/"
+        launch(arguments: ["--use-mock-keychain", "-onboardingCompleted", "YES", "-SUEnableAutomaticChecks", "NO"])
+        XCTAssertTrue(waitForSpace("Work"), "The standard fixture didn't seed")
+        openCommandBar()
+        XCTAssertTrue(element("screen.commandBar").waitForExistence(timeout: 5))
+        app.typeText(url + "\r")
+        let heading = mainWindow.webViews.firstMatch.staticTexts["QR fixture"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 15), "The loopback page didn't load")
+        // Chromium's remote AX web subtree can expose text but no hittable coordinates. Anchor to the native
+        // window instead; the blank fixture has no image or links and this point clears the leading sidebar.
+        XCTAssertTrue(mainWindow.isHittable, "The native browser window isn't hittable")
+        mainWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.62)).rightClick()
+        let command = app.menuItems.matching(NSPredicate(format: "label ==[c] %@", "Create QR Code for this page")).firstMatch
+        XCTAssertTrue(command.waitForExistence(timeout: 5), "The QR command isn't exposed by the native page menu")
+        command.click()
+
+        let screen = element("screen.qrCode")
+        assertScreenIntact(screen, name: "qr-code")
+        XCTAssertTrue(screen.staticTexts[url].exists, "The sheet did not show the fixture page URL")
+        XCTAssertTrue(screen.buttons["Copy Image"].isEnabled, "No QR image was generated for the short fixture URL")
+        screen.buttons["Done"].click()
+        XCTAssertTrue(waitForDisappearance(screen), "Done didn't dismiss the QR code sheet")
     }
 
     // MARK: Develop
@@ -369,11 +401,11 @@ final class ScreenTests: BoazUITestCase {
     func testJavaScriptConsole() {
         launch()
         openSidebarTab("Today Tab")
-        app.typeKey("c", modifierFlags: [.command, .option])
+        app.typeKey("j", modifierFlags: [.command, .option])
         let console = element("screen.jsConsole")
-        XCTAssertTrue(console.waitForExistence(timeout: 5), "⌥⌘C didn't show the console")
+        XCTAssertTrue(console.waitForExistence(timeout: 5), "⌥⌘J didn't show the console")
         assertScreenIntact(element("screen.browser"), name: "javascript-console")
-        app.typeKey("c", modifierFlags: [.command, .option])
+        app.typeKey("j", modifierFlags: [.command, .option])
         XCTAssertTrue(waitForDisappearance(console))
     }
 

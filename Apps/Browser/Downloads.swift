@@ -61,6 +61,22 @@ enum Downloads {
         return (dest, dest.lastPathComponent)
     }
 
+    /// Fetches `sourceURL` into memory with the page's cookies (for a viewer that shows the file without saving it).
+    @MainActor
+    static func fetchData(_ sourceURL: URL, dataStore: WKWebsiteDataStore) async throws -> Data {
+        var request = URLRequest(url: sourceURL)
+        let cookies = await cookies(for: sourceURL, in: dataStore.httpCookieStore)
+        if !cookies.isEmpty {
+            for (field, value) in HTTPCookie.requestHeaderFields(with: cookies) {
+                request.setValue(value, forHTTPHeaderField: field)
+            }
+        }
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, _) = try await session.data(for: request, delegate: RedirectGuard())
+        return data
+    }
+
     /// The cookies a request to `url` would carry.
     @MainActor
     private static func cookies(for url: URL, in store: WKHTTPCookieStore) async -> [HTTPCookie] {

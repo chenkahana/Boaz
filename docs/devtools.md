@@ -10,7 +10,9 @@ unloading an idle page, drops it. Nothing is saved or synced. Incognito windows 
 | Tool | Shortcut |
 | --- | --- |
 | Responsive Design Mode | ⌥⌘R |
-| Show JavaScript Console | ⌥⌘C |
+| Show Developer Tools | ⌥⌘I |
+| Show JavaScript Console | ⌥⌘J |
+| Inspect Element | ⌥⌘C |
 | View Page Source | ⌥⌘U |
 | Empty Caches | ⌥⌘E |
 
@@ -53,3 +55,19 @@ The shortcuts are rebindable like the others (`KeyBindings.swift`).
 - **Export as PDF…** The whole page as one PDF, saved where you choose.
 - **Empty Caches.** Clears the profile's disk, memory and fetch caches and reloads from the server. Cookies and site
   data stay; View › Reload Ignoring Cache and Cookies (⇧⌘R) is the one that forgets the site.
+
+## Record Stalls and Hangs (hidden diagnostic)
+
+Develop > Record Stalls and Hangs (Local File). Off by default and off again at every launch. While on, Boaz checks
+every 100 ms that its main thread answers. A silence over 250 ms is logged; over 2 s it also takes stack samples of
+Boaz and its helper processes (browser, GPU, renderers) while the hang is still going. A helper that stays near a full
+core for 2 s is logged too. Each line has the time, length, the front tab's host (never a path, query or title), helper
+CPU, thermal state, low-power mode, swap in use and memory pressure level, and whether a mouse button was down with the grabbing cursor showing. Files:
+`~/Library/Logs/Boaz/stalls.jsonl` and `hang-*.txt`. Nothing is uploaded; send them yourself if you want to share them.
+
+Two more triggers cover a frozen window while Boaz's own thread is idle: the grabbing-hand cursor showing with no mouse
+button down for 3 s ("stuck-grab"), and Develop > Mark Freeze Now (⌃⌥⌘F), which samples Boaz and every helper at the
+same moment. Samples run in parallel, so every process is caught in the same two seconds.
+
+Two input triggers: the pointer moving for 2 s while the app receives no mouse events ("input-not-delivered"), and a mouse
+press or drag the app never saw released while the button is up ("lost-mouse-up"). Neither needs the main thread to be busy.

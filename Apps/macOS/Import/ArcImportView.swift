@@ -25,6 +25,10 @@ struct ArcImportView: View {
     @State private var phase = Phase.needsFolder
     @State private var snapshot: ArcSnapshot?
     @State private var importCookies = false
+#if BOAZ_CHROMIUM
+    @State private var importExtensions = true
+    @State private var extensionGroups: [ArcExtensionImporter.Group] = []
+#endif
     @State private var status: String?
     @State private var results: [String] = []
     @State private var errors: [String] = []
@@ -42,7 +46,12 @@ struct ArcImportView: View {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Reading your Arc sidebar…") }
             case .preview, .importing, .done:
                 if let snapshot { SpaceGrid(snapshot: snapshot, arrived: phase == .done) }
-                if phase != .done { cookieOption }
+                if phase != .done {
+                    cookieOption
+#if BOAZ_CHROMIUM
+                    extensionOption
+#endif
+                }
             }
 
             if let status, phase == .importing {
@@ -117,6 +126,21 @@ struct ArcImportView: View {
         }
         .disabled(phase == .importing)
     }
+
+#if BOAZ_CHROMIUM
+    private var extensionOption: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("Import extensions into each matching profile", isOn: $importExtensions)
+            Text("Reinstalls each profile's extensions from the Chrome Web Store with their current permissions. Disabled extensions stay disabled. Extension settings and sign-ins are not copied.")
+                .font(.caption).foregroundStyle(.secondary)
+            ForEach(extensionGroups) { group in
+                Text("\(group.name): \(group.items.count) extensions")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .disabled(phase == .importing)
+    }
+#endif
 
     private var buttons: some View {
         HStack {
@@ -205,6 +229,11 @@ struct ArcImportView: View {
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         do {
             snapshot = try await Task.detached { try ArcSidebarImporter(arcFolder: folder).parse() }.value
+#if BOAZ_CHROMIUM
+            if let snapshot {
+                extensionGroups = await Task.detached { ArcExtensionImporter.read(folder: folder, snapshot: snapshot) }.value
+            }
+#endif
             phase = .preview
         } catch {
             snapshot = nil
@@ -243,6 +272,26 @@ struct ArcImportView: View {
                 errors.append("Keyboard shortcuts: \(error.localizedDescription)")
             }
 
+#if BOAZ_CHROMIUM
+            if importExtensions {
+                // Use the profile mapping that was actually imported, never the active window's profile.
+                let groups = await Task.detached { ArcExtensionImporter.read(folder: folder, snapshot: parsed) }.value
+                for group in groups where summary.profileDirectories[group.id] != nil {
+                    errors.append(contentsOf: group.issues)
+                    var imported = 0
+                    for item in group.items {
+                        status = "Importing \(item.name) for \(group.name)…"
+                        do {
+                            try await ChromiumRuntime.importArcExtension(item, profileID: group.id)
+                            imported += 1
+                        } catch {
+                            errors.append("\(group.name), \(item.name): \(error.localizedDescription)")
+                        }
+                    }
+                    if !group.items.isEmpty { results.append("\(group.name): \(imported) of \(group.items.count) extensions imported") }
+                }
+            }
+#endif
             if importCookies {
                 status = "Waiting for Keychain approval…"
                 // Reads the real "Arc Safe Storage" key: only ever reached from this button.

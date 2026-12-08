@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Review every pull request, including those that target a release branch.
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - master
+      - "release/.*"

@@ -24,6 +24,14 @@ public final class CloudKitSync {
     public static let defaultContainerIdentifier = "iCloud.com.chenkahana.boaz"
 
     public private(set) var status: Status = .idle
+    /// Types whose uploads iCloud refused this session (until the Production schema is deployed, it has no
+    /// `SpaceRoute` or `PageSummary` type). Not an error: only those records stay on this device, queued, and they
+    /// aren't offered again until the next launch. A type is cleared by its first upload that succeeds.
+    public private(set) var refusedTypes: Set<SyncRecordType> = []
+    /// The types a missing schema may refuse; any other refusal is an error.
+    static let refusableTypes: Set<SyncRecordType> = [.spaceRoute, .pageSummary]
+    public var refusesSpaceRoutes: Bool { refusedTypes.contains(.spaceRoute) }
+    public var refusesPageSummaries: Bool { refusedTypes.contains(.pageSummary) }
     public let containerIdentifier: String
     /// Runs right before the engine starts (at launch or when an iCloud account appears), e.g. to retire another
     /// transport that drains the same pending queue.
@@ -131,15 +139,48 @@ public final class CloudKitSync {
         status = .syncing
         do {
             try await engine.fetchChanges()
-            // A plain fetch only visits zones the engine already knows changed, and that knowledge arrives by push.
-            // Pushes can be late or missing (macOS debug builds, a sleeping Mac), so ask for Boaz's zone directly.
-            try await engine.fetchChanges(.init(scope: .zoneIDs([SyncMapping.zoneID])))
+            try await fetchZoneDirectly(engine)
             try await engine.sendChanges()
             // An error or a sign-out reported meanwhile stands.
             if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
         } catch {
             Self.log.error("Sync failed: \(error, privacy: .public)")
             if engine === self.engine { status = .error(error.localizedDescription) }
+        }
+    }
+
+    /// The engine fetches only what it already knows changed (from a push, or the app coming to the front), so its
+    /// fetch while the app stays in front never reaches the server, and pushes can be late or missing. This asks
+    /// for Boaz's zone itself, from a change token of its own; changes the engine fetches again apply as no-ops.
+    private func fetchZoneDirectly(_ engine: CKSyncEngine) async throws {
+        var token = store.syncSetting(BoazStore.directFetchTokenKey).flatMap { Data(base64Encoded: $0) }
+            .flatMap { try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0) }
+        var moreComing = true
+        while moreComing {
+            let changes: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>],
+                          deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
+            do {
+                changes = try await engine.database.recordZoneChanges(inZoneWith: SyncMapping.zoneID, since: token)
+            } catch let error as CKError where error.code == .changeTokenExpired && token != nil {
+                token = nil
+                continue
+            } catch let error as CKError where [.zoneNotFound, .userDeletedZone].contains(error.code) {
+                // No zone yet (the engine creates it) or the user deleted it (the engine's fetch handles that).
+                return
+            } catch let error as CKError where [.networkUnavailable, .networkFailure, .serviceUnavailable,
+                                                .requestRateLimited, .zoneBusy].contains(error.code) {
+                // Offline or busy: the next check tries again, and the engine reports its own failures.
+                return
+            }
+            guard engine === self.engine else { return }
+            let modified = changes.modificationResultsByID.values.compactMap { try? $0.get().record }
+            let requeue = try await store.applyServerChanges(modified: modified, deleted: changes.deletions.map(\.recordID))
+            engine.state.add(pendingRecordZoneChanges: requeue.compactMap(\.engineChange))
+            token = changes.changeToken
+            moreComing = changes.moreComing
+            if let data = try? NSKeyedArchiver.archivedData(withRootObject: changes.changeToken, requiringSecureCoding: true) {
+                try? store.setSyncSetting(data.base64EncodedString(), for: BoazStore.directFetchTokenKey)
+            }
         }
     }
 
@@ -169,7 +210,17 @@ public final class CloudKitSync {
 
     /// `uploadAll`: this is the first account this library syncs with, so every local record goes up.
     private func startEngine(database: CKDatabase, uploadAll: Bool) {
-        let saved = store.loadSyncEngineState()
+        var saved = store.loadSyncEngineState()
+        // A build that predates a record type skipped its records, and its saved state moved past them (a Mac before
+        // 0.5.0 never kept iPhone page summaries). A build that syncs more types starts once without that state, so
+        // its first fetch brings the whole zone.
+        let types = SyncRecordType.allCases.map(\.rawValue).joined(separator: ",")
+        if saved != nil, store.syncSetting(BoazStore.syncedTypesKey) != types {
+            Self.log.notice("This build syncs more record types: fetching everything again")
+            try? store.clearSyncEngineState()
+            saved = nil
+        }
+        try? store.setSyncSetting(types, for: BoazStore.syncedTypesKey)
         var configuration = CKSyncEngine.Configuration(database: database, stateSerialization: saved, delegate: self)
         configuration.automaticallySync = true
         let engine = CKSyncEngine(configuration)
@@ -216,6 +267,7 @@ public final class CloudKitSync {
         var add: [CKSyncEngine.PendingRecordZoneChange] = [], remove: [CKSyncEngine.PendingRecordZoneChange] = []
         for change in queue {
             guard let id = change.cloudRecordID else { continue }
+            if let type = SyncRecordType(rawValue: change.recordType), refusedTypes.contains(type) { continue }
             let wanted: CKSyncEngine.PendingRecordZoneChange = change.isDeletion ? .deleteRecord(id) : .saveRecord(id)
             let opposite: CKSyncEngine.PendingRecordZoneChange = change.isDeletion ? .saveRecord(id) : .deleteRecord(id)
             if !existing.contains(wanted) { add.append(wanted) }
@@ -380,6 +432,8 @@ extension CloudKitSync: CKSyncEngineDelegate {
             try await store.didDelete(recordIDs: sent.deletedRecordIDs + goneAnyway)
         } catch { report(error) }
 
+        let saved = Set(sent.savedRecords.compactMap { SyncMapping.parse($0.recordID)?.type })
+        if !refusedTypes.isDisjoint(with: saved) { refusedTypes.subtract(saved) }
         for failure in sent.failedRecordSaves {
             let id = failure.record.recordID
             switch failure.error.code {
@@ -396,7 +450,12 @@ extension CloudKitSync: CKSyncEngineDelegate {
             case .quotaExceeded:
                 status = .error("iCloud storage is full.")
             default:
-                report(failure.error)
+                if let type = SyncMapping.parse(id)?.type, Self.refusableTypes.contains(type) {
+                    Self.log.notice("\(type.rawValue, privacy: .public) upload refused: \(failure.error, privacy: .public)")
+                    refusedTypes.insert(type)
+                } else {
+                    report(failure.error)
+                }
             }
         }
         do {

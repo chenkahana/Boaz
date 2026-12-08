@@ -40,6 +40,7 @@
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/command.h"
 #include "ui/base/accelerators/accelerator.h"
@@ -224,7 +225,18 @@ class NativeExtensionActions::Impl final : public ExtensionsToolbarViewModel::De
 
   // ExtensionsToolbarViewModel::Observer
   void OnActionsInitialized() override {
-    for (const auto& id : toolbar_->GetAllActionIds()) ObserveIcon(id);
+    // Undo Chromium's automatic pins once. Later explicit pins keep their state.
+    auto* profile = browser_->GetProfile();
+    auto* prefs = extensions::ExtensionPrefs::Get(profile);
+    auto* model = ToolbarActionsModel::Get(profile);
+    for (const auto& id : toolbar_->GetAllActionIds()) {
+      ObserveIcon(id);
+      if (!profile->IsOffTheRecord() && prefs->WasPinnedByDefault(id).value_or(false) &&
+          !model->IsActionForcePinned(id)) {
+        if (model->IsActionPinned(id)) model->SetActionVisibility(id, false);
+        prefs->SetWasPinnedByDefault(id, false);
+      }
+    }
     Changed();
   }
   void OnActionAdded(const ToolbarActionsModel::ActionId& id) override { ObserveIcon(id); Changed(); }
@@ -253,7 +265,7 @@ class NativeExtensionActions::Impl final : public ExtensionsToolbarViewModel::De
     return Result::kOk;
   }
   ToolbarActionViewModel* Model(const std::string& id) const {
-    return toolbar_ && toolbar_->GetAllActionIds().contains(id) ? toolbar_->GetActionModelForId(id) : nullptr;
+    return toolbar_ && std::ranges::contains(toolbar_->GetAllActionIds(), id) ? toolbar_->GetActionModelForId(id) : nullptr;
   }
   Result GetActions(content::WebContents* expected, std::vector<Action>* output) const {
     output->clear();
@@ -263,7 +275,7 @@ class NativeExtensionActions::Impl final : public ExtensionsToolbarViewModel::De
     const auto requests = toolbar_->GetRequestAccessButtonParams(expected).extension_ids;
     std::vector<std::string> ordered;
     for (const auto& id : toolbar_->GetPinnedActionIds())
-      if (toolbar_->GetAllActionIds().contains(id)) ordered.push_back(id);
+      if (std::ranges::contains(toolbar_->GetAllActionIds(), id)) ordered.push_back(id);
     std::vector<Action> pinned;
     std::vector<Action> rest;
     for (const auto& id : toolbar_->GetAllActionIds()) {
@@ -332,6 +344,7 @@ class NativeExtensionActions::Impl final : public ExtensionsToolbarViewModel::De
     if (!toolbar_ || !model || !Model(id)) return Result::kUnavailable;
     if (browser_->GetProfile()->IsOffTheRecord() || model->IsActionForcePinned(id)) return Result::kUnsupported;
     if (model->IsActionPinned(id) != pinned) model->SetActionVisibility(id, pinned);
+    extensions::ExtensionPrefs::Get(browser_->GetProfile())->SetWasPinnedByDefault(id, false);
     return Result::kOk;
   }
   Result ShowMenu(content::WebContents* expected, const std::string& id, void* anchor, const gfx::Rect& bounds) {

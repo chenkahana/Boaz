@@ -10,24 +10,45 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         let perform: (BrowserState?) -> Void
         let title: ((BrowserState?) -> String)?
         let checked: ((BrowserState?) -> Bool)?
+        let hidden: (() -> Bool)?
     }
     private let activeBrowser: () -> BrowserState?
+    /// The browser for window-independent commands (Manage Extensions…) while a pop-up is the key window.
+    private let frontBrowser: () -> BrowserState?
     private let openScene: (String) -> Void
-    private let quit: () -> Void
+    private let quit: (Bool) -> Void
     private var entries: [Int: Entry] = [:]
+    /// Items that hide with a setting ("Show AI features"); `refreshHidden` re-reads it.
+    private var hideable: [NSMenuItem] = []
 
-    init(activeBrowser: @escaping () -> BrowserState?, openScene: @escaping (String) -> Void,
-         quit: @escaping () -> Void) {
+    init(activeBrowser: @escaping () -> BrowserState?, frontBrowser: @escaping () -> BrowserState?, openScene: @escaping (String) -> Void,
+         quit: @escaping (Bool) -> Void) {
         self.activeBrowser = activeBrowser
+        self.frontBrowser = frontBrowser
         self.openScene = openScene
         self.quit = quit
         super.init()
     }
 
-    @objc private func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) { quit() }
+    @objc private func handleQuit(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        quit(Self.sessionIsEnding(event))
+    }
+    private static func sessionIsEnding(_ event: NSAppleEventDescriptor) -> Bool {
+        let keyword = AEKeyword(kAEQuitReason)
+        guard let reason = event.paramDescriptor(forKeyword: keyword) ?? event.attributeDescriptor(forKeyword: keyword) else {
+            return false
+        }
+        switch reason.enumCodeValue {
+        case OSType(kAELogOut), OSType(kAEReallyLogOut), OSType(kAERestart), OSType(kAEShutDown), OSType(kAEQuitAll):
+            return true
+        default:
+            return false
+        }
+    }
 
     func install() {
         entries.removeAll()
+        hideable.removeAll()
         // Logout, restart and scripts send Quit as an Apple event; Chromium's own terminate path closes the windows
         // without requesting Boaz's shutdown, leaving the process running. Route it through Quit Boaz instead.
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleQuit(_:reply:)),
@@ -41,7 +62,11 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
             return result
         }
         let app = menu("Boaz")
-        responder(app, "About Boaz", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        // The panel shows the icon chosen in Settings (Sunset Drive, ...), not the bundle's Classic one.
+        add(app, "About Boaz", enabled: { _ in true }) { _ in
+            NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: MacAppIcon.image(MacAppIcon.selected)])
+            NSApp.activate(ignoringOtherApps: true)
+        }
 #if SPARKLE
         // Touching Updates.shared here also starts the updater and its daily checks.
         if Updates.isConfigured {
@@ -49,12 +74,14 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         }
 #endif
         add(app, "Settings…", enabled: { _ in true }, perform: { [weak self] _ in self?.openScene("settings") }, key: ",")
-        add(app, "Manage Extensions…", enabled: {
-            $0?.isIncognito == false && $0?.manageChromiumExtensions != nil
-        }) { $0?.manageChromiumExtensions?() }
-        add(app, "Review Previous Extensions…", enabled: {
-            $0?.isIncognito == false && $0?.reviewPreviousChromiumExtensions != nil
-        }) { $0?.reviewPreviousChromiumExtensions?() }
+        add(app, "Manage Extensions…", enabled: { [weak self] _ in
+            let browser = self?.frontBrowser()
+            return browser?.isIncognito == false && browser?.manageChromiumExtensions != nil
+        }) { [weak self] _ in self?.frontBrowser()?.manageChromiumExtensions?() }
+        add(app, "Review Previous Extensions…", enabled: { [weak self] _ in
+            let browser = self?.frontBrowser()
+            return browser?.isIncognito == false && browser?.reviewPreviousChromiumExtensions != nil
+        }) { [weak self] _ in self?.frontBrowser()?.reviewPreviousChromiumExtensions?() }
         app.addItem(.separator())
         let services = NSMenu(title: "Services")
         let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
@@ -65,7 +92,7 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         responder(app, "Hide Others", #selector(NSApplication.hideOtherApplications(_:)), key: "h", modifiers: [.command, .option])
         responder(app, "Show All", #selector(NSApplication.unhideAllApplications(_:)))
         app.addItem(.separator())
-        add(app, "Quit Boaz", enabled: { _ in true }, perform: { [weak self] _ in self?.quit() }, key: "q")
+        add(app, "Quit Boaz", enabled: { _ in true }, perform: { [weak self] _ in self?.quit(false) }, key: "q")
 
         let hasEnginePage: (BrowserState?) -> Bool = {
             $0?.activeEnginePage?.state.lifecycle == .active
@@ -146,8 +173,11 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         add(view, "Zoom In", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.in) }, key: "+")
         add(view, "Zoom Out", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.out) }, key: "-")
         add(view, "Actual Size", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.reset) }, key: "0")
+        add(view, "Ask Boaz", command: .askBoaz, enabled: { $0.map(AskChatPanel.isAvailable) == true },
+            hidden: { !AskChatPanel.isOffered }, title: { $0?.askPanelVisible == true ? "Hide Ask Boaz" : "Ask Boaz" }) { $0?.toggleAskPanel() }
         add(view, "Add Split View", command: .addSplitView, enabled: { $0?.activeTab != nil },
             title: { $0?.split == nil ? "Add Split View" : "Close Split View" }) { $0?.toggleSplit() }
+        add(view, "Edit Site Style…", enabled: SiteStyleEditorPresenter.canEdit) { SiteStyleEditorPresenter.present(in: $0) }
         responder(view, "Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), key: "f", modifiers: [.command, .control])
         add(view, "Archive", command: .showArchive, enabled: { _ in true }) { [weak self] _ in self?.openScene("archive") }
         add(view, "Downloads…", enabled: { $0?.chromiumProfileIdentity != nil }) { $0?.libraryPanelPresented = true }
@@ -160,6 +190,13 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
             title: { browser in browser?.activeTab.map { MacModel.shared.isPinned($0) } == true ? "Unpin Tab" : "Pin Tab" }) { $0?.togglePinActive() }
         add(tabs, "Next Tab", command: .nextTab) { $0?.cycleTab(by: 1) }
         add(tabs, "Previous Tab", command: .previousTab) { $0?.cycleTab(by: -1) }
+        tabs.addItem(.separator())
+        add(tabs, "Add Tab to New Group", command: .addTabToNewGroup, enabled: { $0?.canGroupActiveTab == true }) {
+            $0?.addActiveTabToNewGroup()
+        }
+        add(tabs, "Collapse Group", enabled: { $0?.activeGroup != nil },
+            title: { $0?.activeGroup?.isExpanded == false ? "Expand Group" : "Collapse Group" }) { $0?.toggleActiveGroup() }
+        tabs.addItem(.separator())
         for number in 1...9 {
             add(tabs, "Favorite \(number)", enabled: { browser in
                 guard let browser else { return false }
@@ -254,12 +291,24 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         }
         add(develop, "Disable JavaScript", enabled: { $0?.activeEnginePage?.state.lifecycle == .active },
             checked: { state($0).javaScriptDisabled }) { $0?.toggleJavaScript() }
+        develop.addItem(.separator())
+        // Hidden diagnostic (docs/devtools.md): writes freezes to ~/Library/Logs/Boaz only. Off at every launch.
+        add(develop, "Record Stalls and Hangs (Local File)", enabled: { _ in true },
+            checked: { _ in StallRecorder.shared.isOn }) { browser in
+            StallRecorder.shared.toggle { (browser?.activeTab?.url, nil) }
+        }
+        add(develop, "Mark Freeze Now (Samples All Processes)", enabled: { _ in StallRecorder.shared.isOn },
+            perform: { _ in StallRecorder.shared.markNow() }, key: "f", modifiers: [.command, .option, .control])
 
         let window = menu("Window")
         responder(window, "Minimize", #selector(NSWindow.performMiniaturize(_:)), key: "m")
         responder(window, "Zoom", #selector(NSWindow.performZoom(_:)))
         responder(window, "Bring All to Front", #selector(NSApplication.arrangeInFront(_:)))
         NSApp.windowsMenu = window
+
+        let help = menu("Help")
+        add(help, "Report a Problem…", enabled: { _ in true }) { _ in MacModel.shared.reportProblem() }
+        NSApp.helpMenu = help
         NSApp.mainMenu = bar
     }
 
@@ -271,6 +320,7 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
 
     private func add(_ menu: NSMenu, _ title: String, command: BrowserCommand? = nil,
                      enabled: @escaping (BrowserState?) -> Bool = { $0 != nil },
+                     hidden: (() -> Bool)? = nil,
                      title dynamicTitle: ((BrowserState?) -> String)? = nil,
                      checked: ((BrowserState?) -> Bool)? = nil,
                      perform: @escaping (BrowserState?) -> Void,
@@ -279,8 +329,13 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         item.target = self
         item.tag = entries.count + 1
         item.keyEquivalentModifierMask = modifiers
-        entries[item.tag] = Entry(command: command, enabled: enabled, perform: perform, title: dynamicTitle, checked: checked)
+        entries[item.tag] = Entry(command: command, enabled: enabled, perform: perform, title: dynamicTitle,
+                                  checked: checked, hidden: hidden)
         menu.addItem(item)
+        if let hidden {
+            item.isHidden = hidden()
+            hideable.append(item)
+        }
         _ = validateMenuItem(item)
     }
     private func responder(_ menu: NSMenu, _ title: String, _ selector: Selector,
@@ -300,6 +355,10 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
             item.keyEquivalentModifierMask = shortcut?.modifierFlags ?? []
         }
         return entry.enabled(browser)
+    }
+    /// Re-reads each `hidden` after a setting change.
+    func refreshHidden() {
+        for item in hideable { item.isHidden = entries[item.tag]?.hidden?() == true }
     }
     @objc private func invoke(_ item: NSMenuItem) {
         guard validateMenuItem(item), let entry = entries[item.tag] else { return }

@@ -22,7 +22,7 @@ struct ChromiumFindBar: View {
                         find(forward: !event.modifiers.contains(.shift))
                         return .handled
                     }
-                Text(status).font(.caption).foregroundStyle(.secondary)
+                Text(status).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     .accessibilityLabel(status)
                 Button { find(forward: false) } label: { Image(systemName: "chevron.up") }
                     .accessibilityLabel("Previous Match").help("Previous Match")
@@ -86,7 +86,9 @@ struct ChromiumFindBar: View {
     private func find(forward: Bool) {
         guard !query.isEmpty else { return }
         do {
-            searching = true
+            // Stepping through the same query keeps the last count on screen until the next one lands: the host's
+            // reset and its final result arrive together, so findFinal never changes and would leave this stuck.
+            if submitted != query { searching = true }
             try adapter.find(text: query, forward: forward)
             submitted = query
             error = nil

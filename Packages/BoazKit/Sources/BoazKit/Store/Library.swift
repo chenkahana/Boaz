@@ -109,6 +109,46 @@ extension BoazStore {
         }
     }
 
+    /// One entry per address in `profileID`'s history whose title or address contains any of `terms`, best match
+    /// first: a title hit counts 3, an address hit 2, then the most recent visit. Never reads another profile;
+    /// `profileID` nil reads every profile but Incognito. Only visits from `since` on, when given.
+    public func historyCandidates(profileID: String?, terms: [String], since: Date? = nil,
+                                  limit: Int = 20) async throws -> [HistoryVisit] {
+        guard !terms.isEmpty else { return [] }
+        let patterns = terms.map(Self.containsPattern)
+        let score = patterns.map { _ in "3 * (IFNULL(title, '') LIKE ? ESCAPE '\\') + 2 * (url LIKE ? ESCAPE '\\')" }
+            .joined(separator: " + ")
+        let match = patterns.map { _ in "title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'" }
+            .joined(separator: " OR ")
+        let pairs = patterns.flatMap { [$0, $0] }
+        let profile: StatementArguments = [profileID, profileID, PageMemoryPolicy.privateProfileID, since, since]
+        let arguments = StatementArguments(pairs) + profile + StatementArguments(pairs)
+        return try await writer.read { db in
+            try HistoryVisit.fetchAll(db, sql: """
+                SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt, \(score) AS score FROM historyVisit
+                WHERE (profileID = ? OR (? IS NULL AND profileID != ?)) AND (? IS NULL OR visitedAt >= ?)
+                  AND (\(match))
+                GROUP BY url ORDER BY score DESC, visitedAt DESC LIMIT \(max(1, limit))
+                """, arguments: arguments)
+        }
+    }
+
+    /// The profile's most recent visits, one entry per address, newest first, limited to `since`..<`until` when
+    /// given. Backs "which tabs did I close" (`AskHistoryListing`): the caller filters out whatever is open now.
+    /// Never reads another profile; `profileID` nil reads every profile but Incognito.
+    public func recentHistory(profileID: String?, since: Date? = nil, until: Date? = nil,
+                              limit: Int = 50) async throws -> [HistoryVisit] {
+        try await writer.read { db in
+            try HistoryVisit.fetchAll(db, sql: """
+                SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
+                WHERE (profileID = ? OR (? IS NULL AND profileID != ?))
+                  AND (? IS NULL OR visitedAt >= ?) AND (? IS NULL OR visitedAt < ?)
+                GROUP BY url ORDER BY visitedAt DESC LIMIT ?
+                """, arguments: [profileID, profileID, PageMemoryPolicy.privateProfileID, since, since, until, until,
+                                 max(1, limit)])
+        }
+    }
+
     /// A LIKE pattern for text containing `query`, with `%` and `_` in it matched as themselves.
     private static func containsPattern(_ query: String) -> String {
         let escaped = query.replacingOccurrences(of: "\\", with: "\\\\")
@@ -192,6 +232,17 @@ extension BoazStore {
                 .filter(SQL(sql: "COALESCE(lastActiveAt, createdAt) < ?", arguments: [cutoff]))
                 .fetchAll(db) + staleMobile
             for tab in stale { try Self.archive(tab, reason: "autoArchived", at: now, in: db) }
+            // A group the sweep emptied goes with its last tab; one already empty (made by hand, awaiting tabs) stays,
+            // and so does another device's.
+            for id in Set(stale.compactMap(\.parentID)).intersection(todayFolders) {
+                guard var group = try SidebarItem.fetchOne(db, key: id),
+                      group.deviceID == nil || group.deviceID == deviceID,
+                      try SidebarItem.filter(Column("parentID") == id && Column("deletedAt") == nil).fetchCount(db) == 0
+                else { continue }
+                group.deletedAt = now
+                group.modifiedAt = now
+                try group.save(db)
+            }
             return stale.count
         }
     }
