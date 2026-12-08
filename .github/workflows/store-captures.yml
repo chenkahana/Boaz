@@ -89,10 +89,10 @@ jobs:
                   for x in d[k]:
                       if x["name"]==w or (w=="Duo" and "Duo" in x["name"]): print(x["udid"]); sys.exit()
           ' "$@"; }
-          IPHONE=$(pick "iPhone 17 Pro" "iPhone 17")
+          IPHONE=$(pick "iPhone 18 Pro Max" "iPhone 17 Pro Max" "iPhone 17 Pro")
           DUO=$(pick Duo)
           echo "iphone=$IPHONE duo=$DUO"
-          for pair in "duo:$DUO"; do
+          for pair in "duo:$DUO" "iphone:$IPHONE"; do
             if [ "${pair%%:*}" = duo ]; then ONLY=testSplit; else ONLY=testPlain; fi
             set_name=${pair%%:*}; udid=${pair#*:}
             [ -n "$udid" ] || { echo "no device for $set_name"; continue; }
