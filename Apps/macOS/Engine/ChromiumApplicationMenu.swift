@@ -13,15 +13,18 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         let hidden: (() -> Bool)?
     }
     private let activeBrowser: () -> BrowserState?
+    /// The browser for window-independent commands (Manage Extensions…) while a pop-up is the key window.
+    private let frontBrowser: () -> BrowserState?
     private let openScene: (String) -> Void
     private let quit: (Bool) -> Void
     private var entries: [Int: Entry] = [:]
     /// Items that hide with a setting ("Show AI features"); `refreshHidden` re-reads it.
     private var hideable: [NSMenuItem] = []
 
-    init(activeBrowser: @escaping () -> BrowserState?, openScene: @escaping (String) -> Void,
+    init(activeBrowser: @escaping () -> BrowserState?, frontBrowser: @escaping () -> BrowserState?, openScene: @escaping (String) -> Void,
          quit: @escaping (Bool) -> Void) {
         self.activeBrowser = activeBrowser
+        self.frontBrowser = frontBrowser
         self.openScene = openScene
         self.quit = quit
         super.init()
@@ -59,7 +62,11 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
             return result
         }
         let app = menu("Boaz")
-        responder(app, "About Boaz", #selector(NSApplication.orderFrontStandardAboutPanel(_:)))
+        // The panel shows the icon chosen in Settings (Sunset Drive, ...), not the bundle's Classic one.
+        add(app, "About Boaz", enabled: { _ in true }) { _ in
+            NSApp.orderFrontStandardAboutPanel(options: [.applicationIcon: MacAppIcon.image(MacAppIcon.selected)])
+            NSApp.activate(ignoringOtherApps: true)
+        }
 #if SPARKLE
         // Touching Updates.shared here also starts the updater and its daily checks.
         if Updates.isConfigured {
@@ -67,12 +74,14 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         }
 #endif
         add(app, "Settings…", enabled: { _ in true }, perform: { [weak self] _ in self?.openScene("settings") }, key: ",")
-        add(app, "Manage Extensions…", enabled: {
-            $0?.isIncognito == false && $0?.manageChromiumExtensions != nil
-        }) { $0?.manageChromiumExtensions?() }
-        add(app, "Review Previous Extensions…", enabled: {
-            $0?.isIncognito == false && $0?.reviewPreviousChromiumExtensions != nil
-        }) { $0?.reviewPreviousChromiumExtensions?() }
+        add(app, "Manage Extensions…", enabled: { [weak self] _ in
+            let browser = self?.frontBrowser()
+            return browser?.isIncognito == false && browser?.manageChromiumExtensions != nil
+        }) { [weak self] _ in self?.frontBrowser()?.manageChromiumExtensions?() }
+        add(app, "Review Previous Extensions…", enabled: { [weak self] _ in
+            let browser = self?.frontBrowser()
+            return browser?.isIncognito == false && browser?.reviewPreviousChromiumExtensions != nil
+        }) { [weak self] _ in self?.frontBrowser()?.reviewPreviousChromiumExtensions?() }
         app.addItem(.separator())
         let services = NSMenu(title: "Services")
         let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")

@@ -233,6 +233,8 @@ private nonisolated final class Sampler: @unchecked Sendable {
             live.insert(pid)
             let ns = (info.pti_total_user &+ info.pti_total_system) &* timebase.numer / timebase.denom
             let kind = Self.name(of: pid)
+            // A helper seen for the first time has no CPU reading yet, but a freeze sample still needs it.
+            if previous[pid] == nil { fresh[pid] = (kind, 0) }
             if let before = previous[pid] {
                 let percent = StallLog.cpuPercent(previousNs: before.ns, currentNs: ns, elapsed: now.timeIntervalSince(before.at))
                 fresh[pid] = (kind, percent)

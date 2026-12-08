@@ -608,6 +608,13 @@ private final class ChromiumApplication: NSObject {
     private func installMenu() {
         let menu = ChromiumApplicationMenu(activeBrowser: { [weak self] in
             self?.windows.first(where: { $0.window.isKeyWindow })?.browser
+        }, frontBrowser: { [weak self] in
+            // With a pop-up or panel in front, the frontmost browser window.
+            guard let self else { return nil }
+            if let key = self.windows.first(where: { $0.window.isKeyWindow }) { return key.browser }
+            let order = NSApp.orderedWindows
+            return self.windows.filter { $0.window.isVisible }
+                .min { (order.firstIndex(of: $0.window) ?? .max) < (order.firstIndex(of: $1.window) ?? .max) }?.browser
         }, openScene: { [weak self] id in
             Task { @MainActor in await self?.openScene(id, url: nil) }
         }, quit: { [weak self] sessionEnding in self?.quit(sessionEnding: sessionEnding) })
