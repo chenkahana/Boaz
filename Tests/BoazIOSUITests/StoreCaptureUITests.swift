@@ -67,6 +67,8 @@ final class StoreCaptureUITests: XCTestCase {
 
     private func screens(from name: String, startWith first: String) {
         prefix = name
+        _ = app.webViews.staticTexts.firstMatch.waitForExistence(timeout: 90)
+        pause(5)
         shot("1-page")
         // 2 The tab switcher.
         if tap("Tabs") {
