@@ -1065,18 +1065,18 @@
       "files": [
         {
           "path": "extensions/renderer/api/messaging/gin_port.h",
-          "before": "5f5c3b0cadcb184b33e9e5f70c1b0439e5eecd25198c1095fcef7d7fa94ea7b5",
-          "after": "0918392f181bfc27cdb7cda2c853b85901c6cf004babe7a6ebcf71480ed815a3"
+          "before": "b9dfa5d1ad33049f17c2a110d99fa83eab47b8352852975ad7f4a0e57e23a793",
+          "after": "9448f95df633beb662c679b4df492ef59fefa53feb08ad43d411cf3f66e9f5c9"
         },
         {
           "path": "extensions/renderer/api/messaging/gin_port.cc",
-          "before": "2557ed49b575230619e3206a8f926e442f430abdde2d4230c8f31310769e7d05",
-          "after": "e0500e95d7893afffb111f1984800179e4f42b8f43e18d1ef5fdac05ea2739ae"
+          "before": "f22be8af9c7f167e532a6c890b596c57d5d989f2b5e6eab4b012b1f875604705",
+          "after": "8d9e799bdf2a99c248c2ddcfc10a317b6a8cbad09d689f6e30f30da14919e641"
         },
         {
           "path": "extensions/renderer/api/messaging/native_renderer_messaging_service.cc",
-          "before": "5a2febf5daba3c57c8c36c2bcf9101740801fa7aa97f2bc17ac4710884d86ef4",
-          "after": "067fb77e06c422a8369fa6211e16930ba773d5d8252b202d6695fdbe3f8dbab7"
+          "before": "64ee0f2d91146d513e3b4884d97b246c7502e4d434d3bcc85a55f56f97ded7b3",
+          "after": "20e93792d0315d8b6c8baeaa48f950c5a10b474472e108a44d759d74a6ad34c7"
         }
       ]
     }
