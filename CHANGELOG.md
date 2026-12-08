@@ -118,6 +118,9 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Fixed
 
+- Mac: After installing an extension, the confirmation says it "has been added to Boaz", not to Chromium.
+- Mac: Removing an extension from Manage Extensions asks on the window you removed it from, even while another
+  window, such as a sign-in popup, is in front.
 - Mac and iPhone: "Summarize this page", "explain this" and "what's the price here?" are answered from the page on
   screen. Ask used to be able to open another tab for them, even one in another space.
 - Mac: An Ask answer about the page on screen shows that page as its source, and keeps a time, price or number only
