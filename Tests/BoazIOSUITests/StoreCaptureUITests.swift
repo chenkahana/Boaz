@@ -85,7 +85,7 @@ final class StoreCaptureUITests: XCTestCase {
         // 4 Search over tabs.
         if tap("New Tab") {
             let field = app.textFields.firstMatch
-            if field.waitForExistence(timeout: 10) { field.typeText(app.buttons["Tabs"].firstMatch.exists ? "kitchen" : "journal") }
+            if field.waitForExistence(timeout: 10) { field.typeText(app.buttons["Tabs"].firstMatch.exists ? "studio" : "journal") }
             pause(3)
             shot("3-search")
         }

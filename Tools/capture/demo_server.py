@@ -13,13 +13,19 @@ PAGES = {
 
 def page(path):
     title, color, head, lead = PAGES.get(path, PAGES["/"])
-    paras = "".join(
-        f"<p>{t}</p>" for t in [
-            lead,
-            "Morning came slowly. The valley filled with a pale light and the stream below sounded closer than it was.",
-            "By noon the path turned to stone. We stopped often, mostly to look back at how far the day had already gone.",
-            "Nothing here is urgent. That was the point, and it took most of the first day to believe it.",
-        ])
+    body_paras = [
+        lead,
+        "Morning came slowly. The valley filled with a pale light and the stream below sounded closer than it was.",
+        "By noon the path turned to stone. We stopped often, mostly to look back at how far the day had already gone.",
+        "Nothing here is urgent. That was the point, and it took most of the first day to believe it.",
+        "There is a kind of tiredness that only arrives after a long, quiet effort. It does not ask for anything. It simply sits down beside you and waits for the light to change.",
+        "In the evening we cooked on a small stove and talked about nothing in particular. The conversation drifted from the weather to old friends to the names of the birds we could not see.",
+        "Later, the sky cleared and the cold came down all at once. We put on every layer we had and watched the first stars appear above the ridge.",
+        "Sleep was easy. Waking was easier. The tent glowed orange before the sun was even over the hill, and for a while nobody wanted to be the first to move.",
+        "On the way down we took a different path, longer and softer, through a stand of birch that had already lost most of its leaves. Each step was quiet on the damp ground.",
+        "By the time we reached the road, the whole trip had already started to feel like something remembered rather than something done. That, too, was part of the point.",
+    ]
+    paras = "".join(f"<p>{t}</p>" for t in body_paras)
     return f"""<!doctype html><html><head><meta charset=utf-8>
 <meta name=viewport content='width=device-width,initial-scale=1'><title>{title}</title>
 <meta name=theme-color content='{color}'>
@@ -27,7 +33,7 @@ def page(path):
 header{{background:{color};color:#fff;padding:64px 28px 36px}}h1{{margin:0;font-size:34px;line-height:1.15}}
 small{{opacity:.85;letter-spacing:.08em;text-transform:uppercase;font-size:13px}}
 main{{padding:8px 28px 80px}}p{{margin:22px 0}}</style></head>
-<body><header><small>{title}</small><h1>{head}</h1></header><main>{paras}</main></body></html>""".encode()
+<body><article><header><small>{title}</small><h1>{head}</h1></header><main>{paras}</main></article></body></html>""".encode()
 
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
