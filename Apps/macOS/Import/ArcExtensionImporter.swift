@@ -4,7 +4,7 @@ import BoazKit
 
 /// Reads Arc's installed-extension metadata, independently for each local profile.
 /// Executable files, storage and permission grants are never copied across browsers.
-enum ArcExtensionImporter {
+nonisolated enum ArcExtensionImporter {
     struct Item: Identifiable, Sendable {
         let id: String
         let name: String
