@@ -26,7 +26,7 @@ jobs:
           gh release download v0.5.0 --repo "$GITHUB_REPOSITORY" -p Boaz.dmg -D "$RUNNER_TEMP/dmg"
           [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
           "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
-          python3 Tools/perf/sitespeed.py "$RUNNER_TEMP/dmg/Boaz.dmg" "$out" 5 2>&1 | tee "$out/run.log"
+          python3 Tools/perf/sitespeed.py "$RUNNER_TEMP/dmg/Boaz.dmg" "$out" 3 2>&1 | tee "$out/run.log"
           cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()

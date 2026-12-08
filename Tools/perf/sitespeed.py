@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "chromium")
 import perf  # noqa
 import automation_client as ac  # noqa
 
-SITES = {"ebay": "https://www.ebay.com/", "amazon": "https://www.amazon.com/", "nyt": "https://www.nytimes.com/"}
+SITES = {"ebay": "https://www.ebay.com/", "amazon": "https://www.amazon.com/", "nyt": "https://www.nytimes.com/"}  # amazon/nyt serve a bot wall to datacenter IPs: only eBay is a valid comparison
 OBSERVER = """
 (() => { const m = window.__m = {fcp:null, lcp:null, longtasks:0, longms:0, cls:0};
  try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (e.name==='first-contentful-paint') m.fcp=e.startTime; }).observe({type:'paint', buffered:true}); } catch(e){}
@@ -83,24 +83,40 @@ def attach(port, token, wait=40):
     raise RuntimeError("no page target")
 
 SEED_HOME = None
+DIAG = []
+
+def diagnose(home, app):
+    lines = []
+    for cmd in (["ls", "-laR", str(home / "Library")], ["pgrep", "-fl", "Boaz"], ["sh", "-c", "ls -t ~/Library/Logs/DiagnosticReports 2>/dev/null | head -5"]):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        lines.append("$ " + " ".join(cmd) + "\n" + (r.stdout + r.stderr)[-3000:])
+    return "\n".join(lines)
 
 def run_boaz(app, blocking, url, blank):
     home = pathlib.Path(tempfile.mkdtemp(prefix="bz-home-")) / "h"
     shutil.copytree(SEED_HOME, home, symlinks=True)
-    args = ["--use-mock-keychain", "-onboardingCompleted", "YES", "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO",
-            "--boaz-automation", "-blockTrackers", "YES" if blocking else "NO"]
-    subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", "--args", *args], check=True)
-    pid = perf.wait_for_pid(app)
+    pid = None
     try:
-        perf.wait_for_automation_record(home, 60)
+        if blocking:
+            pid = perf.launch_app(app, home, automation=True)
+        else:
+            args = ["--use-mock-keychain", "-onboardingCompleted", "YES", "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO",
+                    "--boaz-automation", "-blockTrackers", "NO"]
+            subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", "--args", *args], check=True)
+            pid = perf.wait_for_pid(app); perf.wait_for_automation_record(home, 30)
         subprocess.run(["open", "-a", str(app), blank], check=True)
         time.sleep(3)
         port, token = ac.connection(str(perf.automation_record_dir(home)))
         ws = attach(port, token)
         return measure(ws, url)
+    except (Exception, perf.Abort) as e:
+        DIAG.append(dict(blocking=blocking, err=str(e)[:200], diag=diagnose(home, app)))
+        raise
     finally:
-        try: perf.quit_app(app, pid)
-        except Exception: subprocess.run(["kill", "-9", str(pid)])
+        if pid:
+            try: perf.quit_app(app, pid)
+            except Exception: subprocess.run(["kill", "-9", str(pid)])
+        subprocess.run(["pkill", "-f", "Boaz Chromium"], capture_output=True)
         shutil.rmtree(home.parent, ignore_errors=True)
 
 def run_chrome(url):
@@ -148,7 +164,9 @@ def main():
                     else: res[s].setdefault("_warm_" + c, r)
                 except (Exception, perf.Abort) as e:
                     errors.append(dict(site=s, cfg=c, round=i, err=str(e))); print("ERROR", s, c, i, e, flush=True)
-        (out / "results.json").write_text(json.dumps(dict(res=res, errors=errors), indent=1))
+        (out / "results.json").write_text(json.dumps(dict(res=res, errors=errors, diag=DIAG), indent=1))
+        if DIAG and i == 0 and not any(r for s_ in SITES for r in res[s_]["boaz_block_on"]) and len([e for e in errors if e["cfg"] == "boaz_block_on"]) >= 3:
+            print("Boaz never started under automation; stopping after warm-up round"); break
     md = ["| site | config | n | FCP ms | LCP ms | load ms | TTFB ms | requests | blocked | 3rd-party | MB | long-task ms | script s | layout s | last response s |", "|" + "---|" * 15]
     for s in SITES:
         for c in configs:
