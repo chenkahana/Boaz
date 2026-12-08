@@ -19,8 +19,14 @@ struct PDFDocumentItem: Identifiable {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Boaz PDF \(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         fileURL = folder.appendingPathComponent(name)
-        try data.write(to: fileURL, options: .atomic)
+        do { try data.write(to: fileURL, options: .atomic) } catch {
+            try? FileManager.default.removeItem(at: folder)
+            throw error
+        }
     }
+
+    /// Deletes the temporary copy once the viewer (and any share sheet opened from it) is gone.
+    func removeFiles() { try? FileManager.default.removeItem(at: fileURL.deletingLastPathComponent()) }
 
     /// A readable file name: the server's suggestion, else the page title, else "Document"; never a bare blob UUID.
     static func displayName(suggested: String?, url: URL?, pageTitle: String?) -> String {

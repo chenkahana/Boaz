@@ -67,7 +67,9 @@ final class AppModel {
     /// A window a page opened as a pop-up, such as a sign-in (`PagePopups`).
     var popup: PagePopup?
     /// The PDF Boaz's viewer is showing (see `handlePDF`).
-    var pdfDocument: PDFDocumentItem?
+    var pdfDocument: PDFDocumentItem? {
+        didSet { if oldValue?.id != pdfDocument?.id { oldValue?.removeFiles() } }
+    }
     var showOnboarding = false
     var toast: Toast?
     var hinge: DeviceHinge?
@@ -1006,6 +1008,7 @@ final class AppModel {
     private func handlePDF(_ response: URLResponse, tabID: String, dataStore: WKWebsiteDataStore) {
         Task { [weak self] in
             guard let self else { return }
+            let startedPrivate = incognitoTabs.contains { $0.id == tabID }
             do {
                 guard let url = response.url else { throw DownloadError.noFilename }
                 let data: Data
@@ -1015,6 +1018,8 @@ final class AppModel {
                     data = try await Downloads.fetchData(url, dataStore: dataStore)
                 }
                 guard data.starts(with: Data("%PDF".utf8)) else { throw DownloadError.saveFailed }
+                // A private PDF never opens once its Incognito tab or session is gone.
+                if startedPrivate, !incognitoTabs.contains(where: { $0.id == tabID }) { return }
                 let name = PDFDocumentItem.displayName(suggested: response.suggestedFilename, url: url,
                                                        pageTitle: pages[tabID]?.title)
                 let item = try PDFDocumentItem(data: data, name: name)
