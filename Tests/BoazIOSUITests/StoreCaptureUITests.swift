@@ -58,7 +58,7 @@ final class StoreCaptureUITests: XCTestCase {
 
     private func launch(split: Bool) {
         app = XCUIApplication()
-        app.launchArguments = ["-BoazUITest", "YES", "-BoazNoTips", "YES", "-BoazUITestOpen", "https://demo.page/"]
+        app.launchArguments = ["-BoazUITest", "YES", "-BoazNoTips", "YES", "-BoazUITestOpen", "https://demo.page/kitchen"]
             + (split ? ["-BoazForceSplit", "YES"] : [])
         app.launch()
         _ = app.webViews.firstMatch.waitForExistence(timeout: 60)
@@ -97,7 +97,7 @@ final class StoreCaptureUITests: XCTestCase {
         let name = ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain"
         launch(split: false)
         open("https://demo.page/studio", wantTabs: 2)
-        open("https://demo.page/kitchen", wantTabs: 3)
+        open("https://demo.page/", wantTabs: 3)
         pause(2)
         screens(from: name, startWith: "")
         app.terminate()
@@ -133,7 +133,11 @@ final class StoreCaptureUITests: XCTestCase {
             if field.waitForExistence(timeout: 10) { field.typeText("studio") }
             pause(3)
             let cont = app.buttons["Continue"].firstMatch
-            if cont.waitForExistence(timeout: 5) { cont.tap(); pause(2) }
+            if cont.waitForExistence(timeout: 5) {
+                cont.tap(); pause(2)
+                let again = app.textFields.firstMatch
+                if (again.value as? String ?? "") != "studio" { again.tap(); again.typeText("studio"); pause(3) }
+            }
             shot("3-search")
         }
         app.terminate()
