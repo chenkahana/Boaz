@@ -1,4 +1,5 @@
 #include "native_extension_store_dialogs.h"
+#include "native_extension_import.h"
 #include "native_extension_prompt.h"
 #include "native_extension_dialogs.h"
 #include "extension_optional_permissions.h"
@@ -129,6 +130,7 @@ struct State {
   uint64_t pending_emulations = 0;
   uint64_t pending_cache_clears = 0;
   uint64_t pending_cookie_imports = 0;
+  uint64_t pending_extension_imports = 0;
   uint64_t pending_profiles = 0;
   bool automatic_picture_in_picture_enabled = false;
   bool page_assistant_enabled = false;
@@ -234,7 +236,7 @@ void FinishIfDrained() {
     }
   }
   if (!state->exit_requested || !state->windows.empty() ||
-      state->pending_scripts || state->pending_captures || state->pending_emulations || state->pending_cache_clears || state->pending_cookie_imports || state->pending_profiles || PendingNativeExtensionPrompts() || PendingNativeExtensionStoreDialogs() || PendingNativeOptionalPermissionPrompts() || state->finished) return;
+      state->pending_scripts || state->pending_captures || state->pending_emulations || state->pending_cache_clears || state->pending_cookie_imports || state->pending_extension_imports || state->pending_profiles || PendingNativeExtensionPrompts() || PendingNativeExtensionStoreDialogs() || PendingNativeOptionalPermissionPrompts() || state->finished) return;
   state->finished = true;
   if (state->automation) state->automation->Stop();
   Notify([] { state->callbacks.shutdown_ready(state->callbacks.context); });
@@ -647,6 +649,23 @@ BoazHostResult InvokeExtension(BoazHostWindow id, BoazHostPage page,
   auto* actions = ExtensionActionsFor(id, page, &active, &result);
   if (!actions) return result;
   return ToHost(actions->Invoke(active, extension_id, anchor, gfx::Rect(x, y, width, height)));
+}
+BoazHostResult ImportStoreExtensionForProfile(BoazHostProfile profile, const char* extension_id, uint8_t enabled,
+    BoazHostExtensionImportCompletion completion, void* context) {
+  if (auto result = Check(); result != BOAZ_HOST_OK) return result;
+  if (!ValidExtensionID(extension_id) || enabled > 1 || !completion) return BOAZ_HOST_INVALID_ARGUMENT;
+  if (state->exit_requested || !state->profiles) return BOAZ_HOST_CLOSING;
+  Profile* resolved = state->profiles->Resolve(profile);
+  if (!resolved || resolved->IsOffTheRecord()) return BOAZ_HOST_INVALID_HANDLE;
+  ++state->pending_extension_imports;
+  ImportStoreExtension(resolved, extension_id, enabled != 0, base::BindOnce(
+      [](BoazHostExtensionImportCompletion completion, void* context, bool success, std::string error) {
+        Notify([&] { completion(context, success ? BOAZ_HOST_OK : BOAZ_HOST_UNAVAILABLE, error.c_str()); });
+        CHECK_GT(state->pending_extension_imports, 0u);
+        --state->pending_extension_imports;
+        FinishIfDrained();
+      }, completion, context));
+  return BOAZ_HOST_OK;
 }
 BoazHostResult SetExtensionPinned(BoazHostWindow id, const char* extension_id, uint8_t pinned) {
   if (auto r = Check(); r != BOAZ_HOST_OK) return r;
@@ -1277,7 +1296,8 @@ const BoazHostAPI kAPI = {sizeof(BoazHostAPI), BOAZ_HOST_ABI_VERSION,
   EnumerateExtensions, InvokeExtension, CaptureDocument, ReleaseDocument, ExecuteTrusted,
   WindowLayout, SetSplit, ClearSplit, PrepareProfile, CreateProfileWindow, ReleaseProfile, SetAudioMuted, GetZoomFactor, SetZoomFactor, FindText, StopFind, StopLoading, EnumerateHistory, GoToHistoryEntry, IsBusyForResidency, ShowDevTools, CaptureDocumentOrigin, CaptureVisible, CancelCapture, ApplyViewport, GetUserAgentDefaults, ApplyUserAgent, EnumerateDownloads, DownloadAction, Print, SetExternalTabCount, CapturePDF, CancelPDF, ApplyMedia, ClearCache, ReloadFromOrigin, ApplyNetwork, ApplyCPU, ApplySensors, SetJavaScriptDisabled, AutomationStatus, CaptureFullPage, CancelFullPage, CaptureFocusedDocumentOrigin, CloneDocument, SetDevToolsDockPreferences, ExtensionMetadata, TogglePictureInPicture, EnumerateSitePermissions, ResetSitePermission, SetAutomaticPictureInPictureEnabled, PrepareBlockingAssets, ConfigureProfileBlocking, ImportCookies, WidevineStatus, SetPageAssistantEnabled, SetMenuShortcuts, SetDefaultSearchProvider,
   SetExtensionPinned, ShowExtensionMenu, ExtensionAccessRequest, GrantExtensionAccessRequest, CloseExtensionSidePanel,
-  BringWindowForward, SetPageFrozen, SaveMHTML, ReadScrollPosition, ForceShutdown};
+  BringWindowForward, SetPageFrozen, SaveMHTML, ReadScrollPosition, ForceShutdown,
+  ImportStoreExtensionForProfile};
 
 class MainParts final : public ChromeBrowserMainExtraParts {
  public:
