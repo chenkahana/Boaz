@@ -1023,12 +1023,12 @@
     },
     {
       "file": "patches/native-extension-post-install-brand.patch",
-      "sha256": "6dbad9c4468fa52c2543ae4744a759234b6a8e12898ecb39bd69190eaa087d60",
+      "sha256": "58cebfb5721a2edc896be505c797a01f7e838614e35f2563bc98c5d0cd6b9aba",
       "files": [
         {
           "path": "chrome/browser/ui/extensions/extension_post_install_dialog.cc",
           "before": "0aac70d848aafbefd764351d72b264d589c572f47288cdbfe938824b0c57b8c1",
-          "after": "64454e9122be0942316c32ca6f86060343541292ac75f00dd16ca9a0894dad25"
+          "after": "21cdaff0867c394cd8f5cddd4737b51e95b31eb4c1571d91f6a12b336187471a"
         },
         {
           "path": "chrome/browser/ui/extensions/BUILD.gn",
@@ -1077,6 +1077,17 @@
           "path": "extensions/renderer/api/messaging/native_renderer_messaging_service.cc",
           "before": "64ee0f2d91146d513e3b4884d97b246c7502e4d434d3bcc85a55f56f97ded7b3",
           "after": "20e93792d0315d8b6c8baeaa48f950c5a10b474472e108a44d759d74a6ad34c7"
+        }
+      ]
+    },
+    {
+      "file": "patches/native-extension-post-install-timeout.patch",
+      "sha256": "bd07362d1f53724d73e7cc4944c71446c4b23de1200193d58d82ef3888e12812",
+      "files": [
+        {
+          "path": "chrome/browser/ui/extensions/extension_post_install_dialog.cc",
+          "before": "21cdaff0867c394cd8f5cddd4737b51e95b31eb4c1571d91f6a12b336187471a",
+          "after": "64454e9122be0942316c32ca6f86060343541292ac75f00dd16ca9a0894dad25"
         }
       ]
     },
