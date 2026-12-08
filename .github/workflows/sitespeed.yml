@@ -1,0 +1,36 @@
+name: Site speed profile (throwaway)
+on:
+  push:
+    branches: [perf/sitespeed]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  profile:
+    if: github.repository == 'chenkahana/Boaz' && github.ref == 'refs/heads/perf/sitespeed'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Profile eBay, Amazon, NYT
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          out="$RUNNER_TEMP/sitespeed"; mkdir -p "$out" "$RUNNER_TEMP/dmg"
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu
+          gh release download v0.5.0 --repo "$GITHUB_REPOSITORY" -p Boaz.dmg -D "$RUNNER_TEMP/dmg"
+          [ -d "/Applications/Google Chrome.app" ] || brew install --cask google-chrome
+          "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version
+          python3 Tools/perf/sitespeed.py "$RUNNER_TEMP/dmg/Boaz.dmg" "$out" 5 2>&1 | tee "$out/run.log"
+          cat "$out/summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: sitespeed
+          path: ${{ runner.temp }}/sitespeed
+          retention-days: 14
