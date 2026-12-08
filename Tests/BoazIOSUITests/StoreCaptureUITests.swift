@@ -130,6 +130,8 @@ final class StoreCaptureUITests: XCTestCase {
             let field = app.textFields.firstMatch
             if field.waitForExistence(timeout: 10) { field.typeText("studio") }
             pause(3)
+            let cont = app.buttons["Continue"].firstMatch
+            if cont.waitForExistence(timeout: 5) { cont.tap(); pause(2) }
             shot("3-search")
         }
         app.terminate()

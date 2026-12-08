@@ -92,7 +92,7 @@ jobs:
           IPHONE=$(pick "iPhone 17 Pro" "iPhone 17")
           DUO=$(pick Duo)
           echo "iphone=$IPHONE duo=$DUO"
-          for pair in "duo:$DUO" "iphone:$IPHONE"; do
+          for pair in "duo:$DUO"; do
             if [ "${pair%%:*}" = duo ]; then ONLY=testSplit; else ONLY=testPlain; fi
             set_name=${pair%%:*}; udid=${pair#*:}
             [ -n "$udid" ] || { echo "no device for $set_name"; continue; }
