@@ -82,14 +82,17 @@ def attach(port, token, wait=40):
         time.sleep(0.5)
     raise RuntimeError("no page target")
 
+SEED_HOME = None
+
 def run_boaz(app, blocking, url, blank):
-    home = pathlib.Path(tempfile.mkdtemp(prefix="bz-home-"))
+    home = pathlib.Path(tempfile.mkdtemp(prefix="bz-home-")) / "h"
+    shutil.copytree(SEED_HOME, home, symlinks=True)
     args = ["--use-mock-keychain", "-onboardingCompleted", "YES", "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO",
             "--boaz-automation", "-blockTrackers", "YES" if blocking else "NO"]
     subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", "--args", *args], check=True)
     pid = perf.wait_for_pid(app)
     try:
-        perf.wait_for_automation_record(home)
+        perf.wait_for_automation_record(home, 60)
         subprocess.run(["open", "-a", str(app), blank], check=True)
         time.sleep(3)
         port, token = ac.connection(str(perf.automation_record_dir(home)))
@@ -98,7 +101,7 @@ def run_boaz(app, blocking, url, blank):
     finally:
         try: perf.quit_app(app, pid)
         except Exception: subprocess.run(["kill", "-9", str(pid)])
-        shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(home.parent, ignore_errors=True)
 
 def run_chrome(url):
     chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -123,6 +126,9 @@ def main():
     dmg, out, n = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
     app = perf.stage_isolated_copy(dmg, out.parent / "stage")
+    global SEED_HOME
+    SEED_HOME = out.parent / "seedhome"
+    perf.seed_home(SEED_HOME, today_tabs=1)
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200); self.send_header("Content-Type", "text/html"); self.end_headers(); self.wfile.write(b"<title>blank</title>ok")
@@ -140,7 +146,7 @@ def main():
                     print("SAMPLE", s, c, i, json.dumps({k: r[k] for k in ("fcp_ms", "lcp_ms", "load_ms", "requests", "blocked", "bytes", "final")}), flush=True)
                     if i > 0: res[s][c].append(r)
                     else: res[s].setdefault("_warm_" + c, r)
-                except Exception as e:
+                except (Exception, perf.Abort) as e:
                     errors.append(dict(site=s, cfg=c, round=i, err=str(e))); print("ERROR", s, c, i, e, flush=True)
         (out / "results.json").write_text(json.dumps(dict(res=res, errors=errors), indent=1))
     md = ["| site | config | n | FCP ms | LCP ms | load ms | TTFB ms | requests | blocked | 3rd-party | MB | long-task ms | script s | layout s | last response s |", "|" + "---|" * 15]
