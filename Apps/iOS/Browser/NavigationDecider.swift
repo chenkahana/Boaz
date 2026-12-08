@@ -42,6 +42,12 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
         if action.target?.isMainFrame != false, let url = action.request.url,
            let scheme = url.scheme?.lowercased() {
             if scheme == "http" || scheme == "https" {
+                // An App Store address (a link, a badge, a redirect or a pop-up) opens the App Store app, whatever the
+                // site's Open in Apps setting says; if the system can't, Boaz loads the page.
+                if Self.isAppStoreAddress(url), ![.backForward, .reload].contains(action.navigationType),
+                   let store = Self.appStoreURL(for: url), await UIApplication.shared.open(store) {
+                    return .cancel
+                }
                 // A tapped link may leave Boaz for the site's app (a universal link) only when the
                 // destination's settings allow it; otherwise Boaz loads the page itself.
                 if action.navigationType == .linkActivated,
@@ -63,6 +69,21 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
             page()?.customUserAgent = PageSettings.userAgent(forHost: host, isPrivate: isPrivate)
         }
         return .allow
+    }
+
+    /// The App Store's own web addresses, the ones the App Store app is the destination of.
+    static func isAppStoreAddress(_ url: URL) -> Bool {
+        guard let host = url.host()?.lowercased() else { return false }
+        return host == "apps.apple.com" || host == "itunes.apple.com" || host == "appstore.com"
+            || host == "testflight.apple.com"
+    }
+
+    /// `itms-apps://` goes straight to the App Store app; TestFlight and short links keep their https form.
+    static func appStoreURL(for url: URL) -> URL? {
+        guard let host = url.host()?.lowercased(), host == "apps.apple.com" || host == "itunes.apple.com",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.scheme = "itms-apps"
+        return parts.url
     }
 
     @MainActor
