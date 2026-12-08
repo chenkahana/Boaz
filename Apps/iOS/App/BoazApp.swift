@@ -18,7 +18,7 @@ struct BoazApp: App {
 
     init() {
         // Gesture tips: each shows once, and at most one a day, so they stay out of the way.
-        try? Tips.configure([.displayFrequency(.daily)])
+        if !UserDefaults.standard.bool(forKey: "BoazNoTips") { try? Tips.configure([.displayFrequency(.daily)]) }
     }
 
     var body: some Scene {

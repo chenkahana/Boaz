@@ -26,57 +26,88 @@ final class StoreCaptureUITests: XCTestCase {
         return false
     }
 
-    private func open(_ address: String) {
-        guard tap("New Tab") else { return }
+    /// Taps the right-most button with this label (the second pane's, when two panes are open).
+    private func tapRightmost(_ label: String) -> Bool {
+        let all = app.buttons.matching(identifier: label).allElementsBoundByIndex
+        guard let pick = all.max(by: { $0.frame.midX < $1.frame.midX }) else { return false }
+        pick.tap()
+        return true
+    }
+
+    private func typeAddress(_ address: String) {
         let field = app.textFields.firstMatch
         if field.waitForExistence(timeout: 10) {
             field.typeText(address + "\n")
-            pause(6)
+            pause(7)
         }
     }
 
-    private func run(arguments: [String], name: String) {
-        prefix = name
+    private func tabCount() -> Int {
+        let v = app.buttons["Tabs"].firstMatch.value as? String ?? ""
+        return Int(v.split(separator: " ").first ?? "") ?? 0
+    }
+
+    private func open(_ address: String, wantTabs: Int) {
+        for _ in 0..<3 {
+            guard tap("New Tab") else { pause(2); continue }
+            typeAddress(address)
+            pause(2)
+            if tabCount() >= wantTabs { return }
+        }
+    }
+
+    private func launch(split: Bool) {
         app = XCUIApplication()
-        app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestOpen", "https://demo.page/"] + arguments
+        app.launchArguments = ["-BoazUITest", "YES", "-BoazNoTips", "YES", "-BoazUITestOpen", "https://demo.page/"]
+            + (split ? ["-BoazForceSplit", "YES"] : [])
         app.launch()
         _ = app.webViews.firstMatch.waitForExistence(timeout: 60)
-        pause(10)
-        open("https://demo.page/studio")
-        open("https://demo.page/kitchen")
-        pause(2)
-        // 1 The page, with the tab button and bar.
+        pause(12)
+    }
+
+    private func screens(from name: String, startWith first: String) {
+        prefix = name
         shot("1-page")
         // 2 The tab switcher.
         if tap("Tabs") {
-            pause(2)
+            pause(3)
             shot("2-tabs")
-            let c = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5))
-            c.tap()
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
             pause(2)
         }
-        // 3 Search over tabs.
-        if tap("New Tab") {
-            let field = app.textFields.firstMatch
-            if field.waitForExistence(timeout: 10) { field.typeText("journal") }
-            pause(2)
-            shot("3-search")
-            _ = tap("New Tab")
-            pause(1)
-        }
-        // 4 Page tools.
+        // 3 Page tools (before search, so the page behind is the loaded one).
         if tap("Page Settings") {
             pause(2)
             shot("4-tools")
+            _ = tap("Page Settings")
+            pause(1)
         }
-        app.terminate()
+        // 4 Search over tabs.
+        if tap("New Tab") {
+            let field = app.textFields.firstMatch
+            if field.waitForExistence(timeout: 10) { field.typeText("journal") }
+            pause(3)
+            shot("3-search")
+        }
     }
 
     func testPlain() throws {
-        run(arguments: [], name: ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain")
+        let name = ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain"
+        launch(split: false)
+        open("https://demo.page/studio", wantTabs: 2)
+        open("https://demo.page/kitchen", wantTabs: 3)
+        pause(2)
+        screens(from: name, startWith: "")
+        app.terminate()
     }
 
     func testSplit() throws {
-        run(arguments: ["-BoazForceSplit", "YES"], name: (ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain") + "-split")
+        let name = (ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain") + "-split"
+        launch(split: true)
+        // The second pane starts empty: open a page there.
+        if tapRightmost("New Tab") { typeAddress("https://demo.page/kitchen") }
+        pause(3)
+        screens(from: name, startWith: "")
+        app.terminate()
     }
 }
