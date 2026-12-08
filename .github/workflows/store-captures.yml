@@ -1,0 +1,130 @@
+name: Store captures (throwaway)
+
+# Raw simulator captures for the App Store listing. Lives on the capture/store-shots branch only.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["capture/store-shots"]
+    paths:
+      - ".github/workflows/store-captures.yml"
+      - "Tools/capture/**"
+      - "Tests/BoazIOSUITests/StoreCaptureUITests.swift"
+
+permissions:
+  contents: read
+
+jobs:
+  captures:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+          xcrun simctl list devices available | grep -E "iPhone|Duo" | head -40
+
+      - name: Install XcodeGen
+        env:
+          VERSION: "2.46.0"
+          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Neutral demo site on https://demo.page
+        run: |
+          D="$RUNNER_TEMP/demo"; mkdir -p "$D"; cd "$D"
+          cat > ca.cnf <<'CNF'
+          [req]
+          distinguished_name=dn
+          x509_extensions=v3
+          prompt=no
+          [dn]
+          CN=Demo Root
+          [v3]
+          basicConstraints=critical,CA:TRUE
+          keyUsage=critical,keyCertSign,cRLSign
+          CNF
+          sed -i '' 's/^          //' ca.cnf
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -config ca.cnf
+          cat > leaf.cnf <<'CNF'
+          subjectAltName=DNS:demo.page
+          extendedKeyUsage=serverAuth
+          basicConstraints=CA:FALSE
+          keyUsage=digitalSignature,keyEncipherment
+          CNF
+          sed -i '' 's/^          //' leaf.cnf
+          openssl req -newkey rsa:2048 -nodes -keyout leaf.key -out leaf.csr -subj "/CN=demo.page"
+          openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 30 -extfile leaf.cnf
+          echo "127.0.0.1 demo.page" | sudo tee -a /etc/hosts
+          sudo nohup python3 "$GITHUB_WORKSPACE/Tools/capture/demo_server.py" "$D/leaf.pem" "$D/leaf.key" > "$D/server.log" 2>&1 &
+          sleep 3
+          curl -s --cacert "$D/ca.pem" https://demo.page/ | head -c 200; echo
+          cat "$D/server.log" | head
+
+      - name: Build for testing
+        run: |
+          make project
+          xcodebuild build-for-testing -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/CapDerived \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet
+
+      - name: Capture on each device
+        run: |
+          set -x
+          D="$RUNNER_TEMP/demo"; OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          pick() { xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          want=sys.argv[1:]
+          d=json.load(sys.stdin)["devices"]
+          for w in want:
+              for k in sorted(d, reverse=True):
+                  if "iOS" not in k: continue
+                  for x in d[k]:
+                      if x["name"]==w or (w=="Duo" and "Duo" in x["name"]): print(x["udid"]); sys.exit()
+          ' "$@"; }
+          IPHONE=$(pick "iPhone 17 Pro" "iPhone 17")
+          DUO=$(pick Duo)
+          echo "iphone=$IPHONE duo=$DUO"
+          for pair in "iphone:$IPHONE" "duo:$DUO"; do
+            set_name=${pair%%:*}; udid=${pair#*:}
+            [ -n "$udid" ] || { echo "no device for $set_name"; continue; }
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl keychain "$udid" add-root-cert "$D/ca.pem" || true
+            xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --wifiBars 3 --cellularBars 4 || true
+            TEST_RUNNER_CAPTURE_SET=$set_name xcodebuild test-without-building -project Boaz.xcodeproj -scheme Boaz-iOS \
+              -destination "id=$udid" -derivedDataPath build/CapDerived \
+              -only-testing:BoazIOSUITests/StoreCaptureUITests \
+              -resultBundlePath "$RUNNER_TEMP/$set_name.xcresult" 2>&1 | tail -60 || true
+            mkdir -p "$OUT/$set_name"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$set_name.xcresult" --output-path "$OUT/$set_name" || true
+            xcrun simctl shutdown "$udid" || true
+          done
+          python3 - "$OUT" <<'PY'
+          import json,os,shutil,struct,sys
+          out=sys.argv[1]; final=os.path.join(out,"final"); os.makedirs(final,exist_ok=True)
+          for s in ("iphone","duo"):
+              d=os.path.join(out,s); m=os.path.join(d,"manifest.json")
+              if not os.path.exists(m): continue
+              for t in json.load(open(m)):
+                  for a in t.get("attachments",[]):
+                      name=a.get("suggestedHumanReadableName","").rsplit("_",2)[0]
+                      src=os.path.join(d,a["exportedFileName"])
+                      dst=os.path.join(final,name+".png"); shutil.copy(src,dst)
+                      w,h=struct.unpack(">II",open(dst,"rb").read()[16:24]); print(name,w,h)
+          PY
+          cp "$D/server.log" "$OUT/final/" || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: store-captures
+          path: ${{ runner.temp }}/out
+          retention-days: 7

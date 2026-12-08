@@ -21,8 +21,11 @@ struct RootView: View {
     }
 
     private var arrangement: PostureLayout.Arrangement {
-        guard let fold else { return .single }
-        if model.isSplit { return .split(fold: fold) }
+        let forced = UserDefaults.standard.bool(forKey: "BoazForceSplit")
+        var seam: CGRect? = self.fold
+        if seam == nil, forced, window.width > 0 { seam = CGRect(x: window.width / 2 - 6, y: 0, width: 12, height: window.height) }
+        guard let seam else { return .single }
+        if model.isSplit || forced { return .split(fold: seam) }
         return .single
     }
 
