@@ -128,7 +128,7 @@ final class StoreCaptureUITests: XCTestCase {
         // Search over tabs.
         if tap("New Tab") {
             let field = app.textFields.firstMatch
-            if field.waitForExistence(timeout: 10) { field.typeText("trailhead") }
+            if field.waitForExistence(timeout: 10) { field.typeText("studio") }
             pause(3)
             shot("3-search")
         }
