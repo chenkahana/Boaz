@@ -319,9 +319,13 @@ private final class ChromiumApplication: NSObject {
         }
     }
 
+    /// Profiles (by id) that a window open is still preparing. Another open finishing first must not release them.
+    private var openingProfileIDs: [String] = []
+
     /// `profile` is released once no window, pending or adopted, still uses it.
     private func releaseProfileIfUnused(_ profile: ChromiumProfile) {
-        guard !windows.contains(where: { $0.uses(profile) }),
+        guard !openingProfileIDs.contains(profile.identity.id),
+              !windows.contains(where: { $0.uses(profile) }),
               !quickWindows.contains(where: { $0.profile == profile }),
               !devToolsWindows.contains(where: { $0.profile == profile }),
               !backgroundWindows.contains(where: { $0.profile == profile }),
@@ -490,6 +494,14 @@ private final class ChromiumApplication: NSObject {
             // A private window is its profile's off-the-record session, shared by that profile's private
             // windows (as Chrome's incognito), so the profile itself opens first.
             let identity = EngineProfileIdentity(id: profileID, isPrivate: isPrivate)
+            openingProfileIDs.append(profileID)
+            var holdingProfile = true
+            func endHold() {
+                guard holdingProfile else { return }
+                holdingProfile = false
+                if let index = openingProfileIDs.firstIndex(of: profileID) { openingProfileIDs.remove(at: index) }
+            }
+            defer { endHold() }
             do {
                 try await runtime.prepareBlockingAssets()
                 guard !finished else { return }
@@ -498,6 +510,7 @@ private final class ChromiumApplication: NSObject {
                 do {
                     profile = try await runtime.prepareProfile(identity)
                 } catch {
+                    endHold()
                     if let parentProfile { releaseProfileIfUnused(parentProfile) }
                     throw error
                 }
@@ -506,6 +519,7 @@ private final class ChromiumApplication: NSObject {
                 }
                 LaunchTrace.mark("cookies-imported")
                 guard !finished else {
+                    endHold()
                     releaseProfileIfUnused(profile)
                     if let parentProfile { releaseProfileIfUnused(parentProfile) }
                     return
@@ -513,6 +527,7 @@ private final class ChromiumApplication: NSObject {
                 if let tabID {
                     guard let tab = model.item(tabID), tab.kind == .tab, (tab.profileID ?? "default") == profile.identity.id,
                           model.sidebar.profiles.contains(where: { $0.id == profile.identity.id }) else {
+                        endHold()
                         releaseProfileIfUnused(profile)
                         showError("This tab or its profile is no longer available.")
                         return
@@ -527,6 +542,7 @@ private final class ChromiumApplication: NSObject {
                     created = true
                     if let url { window.browser.openTab(url) }
                 } catch {
+                    endHold()
                     releaseProfileIfUnused(profile)
                     if let parentProfile { releaseProfileIfUnused(parentProfile) }
                     throw error

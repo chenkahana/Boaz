@@ -19,11 +19,17 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
     let onExternalLinkFailure: @MainActor () -> Void
     /// A script-opened window the site's settings blocked: reported so the block is never invisible.
     let onPopupBlocked: @MainActor (URL?) -> Void
+    /// The HTTP method of the latest main-frame navigation. A PDF that a form POST returned can't be fetched again
+    /// (the same request would be a GET without the form), so WebKit keeps showing it.
+    private let lastMethod = NavigationMethod()
+
+    @MainActor private final class NavigationMethod { var value = "GET" }
 
     @MainActor
     func decidePolicy(for action: WebPage.NavigationAction,
                        preferences: inout WebPage.NavigationPreferences) async -> WKNavigationActionPolicy {
         hostPopups()
+        if action.target?.isMainFrame != false { lastMethod.value = (action.request.httpMethod ?? "GET").uppercased() }
         if action.navigationType == .backForward { onBackForward() }
         // A pop-up is decided by the page that opened it: its destination is often a sign-in host the user has
         // never set anything for. A script-opened window (no target frame) has nowhere else to go — Boaz has no
@@ -62,6 +68,8 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
     @MainActor
     func decidePolicy(for response: WebPage.NavigationResponse) async -> WKNavigationResponsePolicy {
         if response.response.mimeType?.lowercased() == "application/pdf" {
+            // A form POST's PDF can't be replayed, so WebKit keeps showing it.
+            if lastMethod.value != "GET" { return .allow }
             onPDF(response.response)
             return .cancel
         }
