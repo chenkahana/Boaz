@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "chromium")
 import perf  # noqa
 import automation_client as ac  # noqa
 
-SITES = {"ebay": "https://www.ebay.com/", "amazon": "https://www.amazon.com/", "nyt": "https://www.nytimes.com/"}  # amazon/nyt serve a bot wall to datacenter IPs: only eBay is a valid comparison
+SITES = {"ebay": "https://www.ebay.com/", "cnn": "https://www.cnn.com/", "yad2": "https://www.yad2.co.il/"}  # amazon/nyt serve a bot wall to datacenter IPs: only eBay is a valid comparison
 OBSERVER = """
 (() => { const m = window.__m = {fcp:null, lcp:null, longtasks:0, longms:0, cls:0};
  try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (e.name==='first-contentful-paint') m.fcp=e.startTime; }).observe({type:'paint', buffered:true}); } catch(e){}
@@ -97,16 +97,14 @@ def run_boaz(app, blocking, url, blank):
     shutil.copytree(SEED_HOME, home, symlinks=True)
     pid = None
     try:
-        if blocking:
-            pid = perf.launch_app(app, home, automation=True)
-        else:
-            args = ["--use-mock-keychain", "-onboardingCompleted", "YES", "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO",
-                    "--boaz-automation", "-blockTrackers", "NO"]
-            subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", "--args", *args], check=True)
-            pid = perf.wait_for_pid(app); perf.wait_for_automation_record(home, 30)
-        subprocess.run(["open", "-a", str(app), blank], check=True)
-        time.sleep(3)
+        args = ["--use-mock-keychain", "-onboardingCompleted", "YES", "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO",
+                "--boaz-automation", "-BoazAutomationControl", "YES", "-boaz.chromium.automation.enabled", "YES",
+                "-blockTrackers", "YES" if blocking else "NO"]
+        subprocess.run(["open", "-n", "-a", str(app), "--env", f"HOME={home}", "--env", f"CFFIXED_USER_HOME={home}", "--args", *args], check=True)
+        pid = perf.wait_for_pid(app)
+        perf.wait_for_automation_record(home, 60)
         port, token = ac.connection(str(perf.automation_record_dir(home)))
+        ctl = ac.Control(pid); ctl.wait(60); ctl.open(blank)
         ws = attach(port, token)
         return measure(ws, url)
     except (Exception, perf.Abort) as e:
