@@ -85,7 +85,7 @@ final class StoreCaptureUITests: XCTestCase {
         // 4 Search over tabs.
         if tap("New Tab") {
             let field = app.textFields.firstMatch
-            if field.waitForExistence(timeout: 10) { field.typeText("journal") }
+            if field.waitForExistence(timeout: 10) { field.typeText(app.buttons["Tabs"].firstMatch.exists ? "kitchen" : "journal") }
             pause(3)
             shot("3-search")
         }
@@ -105,8 +105,10 @@ final class StoreCaptureUITests: XCTestCase {
         let name = (ProcessInfo.processInfo.environment["CAPTURE_SET"] ?? "plain") + "-split"
         launch(split: true)
         // The second pane starts empty: open a page there.
-        if tapRightmost("New Tab") { typeAddress("https://demo.page/kitchen") }
-        pause(3)
+        let pill = app.buttons["Search or enter address"].firstMatch
+        if pill.waitForExistence(timeout: 15) { pill.tap(); typeAddress("https://demo.page/kitchen") }
+        else if tapRightmost("New Tab") { typeAddress("https://demo.page/kitchen") }
+        pause(4)
         screens(from: name, startWith: "")
         app.terminate()
     }
