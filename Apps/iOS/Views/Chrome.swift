@@ -76,6 +76,19 @@ struct SearchPanel: View {
         .animation(BottomPanelStyle.motion, value: model.ask.isAsking)
     }
 
+    /// The shipping type is webSearch; UI tests (`-BoazUITest YES -BoazUITestKeyboardType <name>`, see
+    /// KeyboardEvidenceUITests) swap it to compare bottom rows without rebuilding. Unknown names keep webSearch.
+    private var fieldKeyboardType: UIKeyboardType {
+        guard UserDefaults.standard.bool(forKey: "BoazUITest"),
+              let name = UserDefaults.standard.string(forKey: "BoazUITestKeyboardType") else { return .webSearch }
+        return switch name {
+        case "url": .URL
+        case "default": .default
+        case "email": .emailAddress
+        default: .webSearch
+        }
+    }
+
     /// A query grows the panel to its full height on the first keystroke and keeps it there, so the field doesn't
     /// jump as suggestions come and go. Without engine suggestions (an address, Incognito, turned off) the panel
     /// fits its few local rows.
@@ -111,7 +124,7 @@ struct SearchPanel: View {
                 .focused($focused)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-                .keyboardType(.webSearch)
+                .keyboardType(fieldKeyboardType)
                 .submitLabel(asking ? .search : .go)
                 .onSubmit { asking ? ask.submit() : submit() }
             if asking {
