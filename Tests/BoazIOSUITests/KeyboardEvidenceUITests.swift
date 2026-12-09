@@ -46,7 +46,7 @@ final class KeyboardEvidenceUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(2))
         attach("1 search keyboard")
 
-        let labels = keyboard.buttons.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+        let labels = keyboard.buttons.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
         attachText("keyboard-buttons", labels)
 
         // Type and delete: some keyboards swap a key once text is present, so capture that state too.
@@ -54,7 +54,7 @@ final class KeyboardEvidenceUITests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         attach("2 after typing")
 
-        let labelsAfter = keyboard.buttons.allElementsBoundByIndex.map(\.label).joined(separator: " | ")
+        let labelsAfter = keyboard.buttons.allElementsBoundByIndex.map { $0.label }.joined(separator: " | ")
         attachText("keyboard-buttons-after-typing", labelsAfter)
     }
 }
