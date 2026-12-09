@@ -35,6 +35,7 @@ final class KeyboardEvidenceUITests: XCTestCase {
     func testURLKeyboardBottomRow() throws { try capture(override: "url", name: "URL") }
     func testDefaultKeyboardBottomRow() throws { try capture(override: "default", name: "default") }
     func testEmailKeyboardBottomRow() throws { try capture(override: "email", name: "emailAddress") }
+    func testAsciiKeyboardBottomRow() throws { try capture(override: "ascii", name: "asciiCapable") }
 
     private func capture(override type: String?, name: String) throws {
         var args = ["-BoazUITest", "YES"]

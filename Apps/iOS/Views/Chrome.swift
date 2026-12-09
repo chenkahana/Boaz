@@ -85,6 +85,7 @@ struct SearchPanel: View {
         case "url": .URL
         case "default": .default
         case "email": .emailAddress
+        case "ascii": .asciiCapable
         default: .webSearch
         }
     }
