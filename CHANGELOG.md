@@ -24,6 +24,8 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: Auto-collapse sidebar, in Settings › Theme › Sidebar. The sidebar folds to a narrow rail of your spaces,
   pinned tabs and New Tab, and opens over the page when you rest the pointer on it.
   A pinned folder on the rail opens its tabs in a flyout. Expanded stays the default.
+- iPhone: Touch and hold a link for Safari's menu: a live preview of the page (tap it to open there), Open in New Tab,
+  Open in Background, Open in Incognito Tab, then Add to Reading List, Copy Link and Share.
 
 ## [0.5.0] - 2026-12-08
 

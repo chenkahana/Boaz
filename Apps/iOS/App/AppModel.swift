@@ -586,6 +586,31 @@ final class AppModel {
             self?.popup = PagePopups.remaining(after: closed, shown: self?.popup)
         }, fallback: { [weak page] action in page?.load(action.request) },
            blocked: { [weak self] action in self?.popupBlocked(action.request.url, tabID: tabID) })
+        PagePopups.setLinkMenu(on: page) { [weak self] url in self?.linkActions(url, from: tabID, isPrivate: isPrivate) ?? [] }
+    }
+
+    /// A long-pressed link's own actions, as Safari's: open it in a new tab, behind this one, or in Incognito. The
+    /// tab keeps the website data of the tab it came from.
+    private func linkActions(_ url: URL, from tabID: String, isPrivate: Bool) -> [UIMenuElement] {
+        let profileID = isPrivate ? nil : item(withID: tabID)?.profileID
+        var actions = [
+            UIAction(title: String(localized: "Open in New Tab"), image: UIImage(systemName: "plus.square.on.square"),
+                     identifier: .init("boaz.link.newTab")) { [weak self] _ in
+                self?.openNewTab(url, profileID: profileID)
+            },
+            UIAction(title: String(localized: "Open in Background"), image: UIImage(systemName: "square.on.square"),
+                     identifier: .init("boaz.link.background")) { [weak self] _ in
+                self?.openNewTab(url, profileID: profileID, inBackground: true)
+            },
+        ]
+        if !isPrivate {
+            actions.append(UIAction(title: String(localized: "Open in Incognito Tab"), image: UIImage(systemName: "eyeglasses"),
+                                    identifier: .init("boaz.link.incognito")) { [weak self] _ in
+                self?.setIncognito(true)
+                self?.openNewTab(url)
+            })
+        }
+        return actions
     }
 
     // MARK: Picture in Picture
@@ -1142,21 +1167,21 @@ final class AppModel {
     }
 
     /// Opens a page in a new tab, on top of the stack. It browses with `profileID`'s website data, else the default
-    /// profile's.
-    func openNewTab(_ url: URL, title: String? = nil, profileID: String? = nil) {
-        searchTarget = nil
+    /// profile's. `inBackground`, the current tab stays in front (a link's Open in Background).
+    func openNewTab(_ url: URL, title: String? = nil, profileID: String? = nil, inBackground: Bool = false) {
+        if !inBackground { searchTarget = nil }
         if isIncognito {
             let tab = SidebarItem(id: UUID().uuidString, spaceID: nil, profileID: "incognito",
                                   parentID: Self.incognitoParent, kind: .tab, title: title ?? url.host(), url: url,
                                   position: Double(incognitoTabs.count), lastActiveAt: .now)
             incognitoTabs.append(tab)
-            activeTabID = tab.id
+            if !inBackground { activeTabID = tab.id }
             return
         }
         guard let profileID = profileID ?? defaultProfileID else { return }
         let tab = SidebarItem.mobileTab(url: url, title: title, profileID: profileID, deviceID: deviceID)
         commit(tab)
-        activate(tab)
+        if !inBackground { activate(tab) }
     }
 
     func activate(_ tab: SidebarItem) {
