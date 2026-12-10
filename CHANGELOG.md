@@ -6,7 +6,6 @@ All notable changes to Boaz are recorded here. The format follows
 
 ## [0.5.4] - 2026-12-10
 
-
 ### Fixed
 
 - Mac: The Chrome Web Store no longer asks you to switch to Chrome. Its install button works in Boaz, so the prompt only
