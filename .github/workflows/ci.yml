@@ -82,6 +82,12 @@ jobs:
       - name: Test that a tab's saved page shows once
         run: make tab-snapshots-test
 
+      - name: Test switch-driven Chromium tab freezing
+        run: |
+          xcrun swiftc -swift-version 6 Apps/macOS/Model/ChromiumIdleFreeze.swift \
+            Tests/ChromiumIdleFreezeTests/main.swift -o "$RUNNER_TEMP/ChromiumIdleFreezeTests"
+          "$RUNNER_TEMP/ChromiumIdleFreezeTests"
+
       - name: Build iPhone app and extensions
         run: make ios
 

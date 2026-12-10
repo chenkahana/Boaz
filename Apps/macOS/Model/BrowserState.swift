@@ -56,12 +56,16 @@ final class BrowserState {
     var activeTabID: String? {
         didSet {
             if oldValue != activeTabID {
-                pagesInViewChanged(from: Self.pagesInView(oldValue, split))
+                let previous = Self.pagesInView(oldValue, split)
+                pagesInViewChanged(from: previous)
                 #if BOAZ_CHROMIUM
                 if !applyingChromiumActivation, let activeTabID, let engine = enginePages[activeTabID], engine.kind == .chromium {
                     activateChromiumPage?(engine)
                 }
                 chromiumLayoutChanged?()
+                if ChromiumIdleFreeze.needsPass(previous: previous, current: pagesInView) {
+                    scheduleChromiumIdleFreeze()
+                }
                 #endif
             }
         }
@@ -69,9 +73,13 @@ final class BrowserState {
     var split: Split? {
         didSet {
             if oldValue != split {
-                pagesInViewChanged(from: Self.pagesInView(activeTabID, oldValue))
+                let previous = Self.pagesInView(activeTabID, oldValue)
+                pagesInViewChanged(from: previous)
                 #if BOAZ_CHROMIUM
                 chromiumLayoutChanged?()
+                if ChromiumIdleFreeze.needsPass(previous: previous, current: pagesInView) {
+                    scheduleChromiumIdleFreeze()
+                }
                 #endif
             }
         }
@@ -747,6 +755,30 @@ final class BrowserState {
     }
 
     #if BOAZ_CHROMIUM
+    /// Reapply the live-page limit when view selection thaws a cached page. A view change does not run
+    /// the resident-page eviction policy or unload WebKit pages.
+    private func scheduleChromiumIdleFreeze() {
+        guard createChromiumPage != nil else { return }
+        // The window queues its native layout first; wait for the outgoing page to be hidden.
+        DispatchQueue.main.async { [weak self] in self?.freezeIdleChromiumPages() }
+    }
+
+    private func freezeIdleChromiumPages() {
+        guard createChromiumPage != nil else { return }
+        let live = enginePages.lazy.filter { id, engine in
+            engine.kind == .chromium && engine.state.lifecycle != .closed && !self.pendingChromiumUnloads.contains(id)
+                && !self.frozenChromiumPages.contains(id)
+        }.count
+        ChromiumIdleFreeze.apply(recency: recency, liveCount: live, limit: maxLivePages, inView: pagesInView) { id in
+            guard !pendingChromiumUnloads.contains(id), pendingEngineSwitches[id] == nil,
+                  !frozenChromiumPages.contains(id), let page = cachedChromiumPage(for: id),
+                  !page.state.isLoading, !page.isBusyForResidency, (try? page.setFrozen(true)) != nil else { return false }
+            frozenChromiumPages.insert(id)
+            watchMemoryPressure()
+            return true
+        }
+    }
+
     /// When memory runs low, frozen pages close, oldest first. On a warning half of them close one at a time, each
     /// leaving its saved page behind (`saveChromiumArchive`); on a critical warning all close at once, unsaved, since
     /// saving a page takes memory.
