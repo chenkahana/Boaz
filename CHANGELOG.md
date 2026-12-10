@@ -9,7 +9,7 @@ All notable changes to Boaz are recorded here. The format follows
 ### Fixed
 
 - Mac: Switching between already loaded tabs reapplies the background-tab freeze limit. The existing tab unload
-  limits are unchanged.
+  limits are unchanged. The existing macOS memory-pressure handler can still reclaim frozen tabs.
 
 ## [0.5.0] - 2026-12-08
 

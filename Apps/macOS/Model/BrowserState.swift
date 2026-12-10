@@ -63,7 +63,9 @@ final class BrowserState {
                     activateChromiumPage?(engine)
                 }
                 chromiumLayoutChanged?()
-                if !previous.isSubset(of: pagesInView) { scheduleChromiumIdleFreeze() }
+                if ChromiumIdleFreeze.needsPass(previous: previous, current: pagesInView) {
+                    scheduleChromiumIdleFreeze()
+                }
                 #endif
             }
         }
@@ -75,7 +77,9 @@ final class BrowserState {
                 pagesInViewChanged(from: previous)
                 #if BOAZ_CHROMIUM
                 chromiumLayoutChanged?()
-                if !previous.isSubset(of: pagesInView) { scheduleChromiumIdleFreeze() }
+                if ChromiumIdleFreeze.needsPass(previous: previous, current: pagesInView) {
+                    scheduleChromiumIdleFreeze()
+                }
                 #endif
             }
         }
@@ -759,19 +763,17 @@ final class BrowserState {
 
     private func freezeIdleChromiumPages() {
         guard createChromiumPage != nil else { return }
-        var live = enginePages.lazy.filter { id, engine in
+        let live = enginePages.lazy.filter { id, engine in
             engine.kind == .chromium && engine.state.lifecycle != .closed && !self.pendingChromiumUnloads.contains(id)
                 && !self.frozenChromiumPages.contains(id)
         }.count
-        for id in recency {
-            guard live > maxLivePages else { break }
-            guard !pagesInView.contains(id), !pendingChromiumUnloads.contains(id),
-                  pendingEngineSwitches[id] == nil, !frozenChromiumPages.contains(id),
-                  let page = cachedChromiumPage(for: id), !page.state.isLoading, !page.isBusyForResidency,
-                  (try? page.setFrozen(true)) != nil else { continue }
+        ChromiumIdleFreeze.apply(recency: recency, liveCount: live, limit: maxLivePages, inView: pagesInView) { id in
+            guard !pendingChromiumUnloads.contains(id), pendingEngineSwitches[id] == nil,
+                  !frozenChromiumPages.contains(id), let page = cachedChromiumPage(for: id),
+                  !page.state.isLoading, !page.isBusyForResidency, (try? page.setFrozen(true)) != nil else { return false }
             frozenChromiumPages.insert(id)
             watchMemoryPressure()
-            live -= 1
+            return true
         }
     }
 
