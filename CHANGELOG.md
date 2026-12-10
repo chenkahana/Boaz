@@ -4,7 +4,7 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.1] - 2026-12-10
+## [0.5.3] - 2026-12-10
 
 ### Changed
 
@@ -26,6 +26,15 @@ All notable changes to Boaz are recorded here. The format follows
   A pinned folder on the rail opens its tabs in a flyout. Expanded stays the default.
 - iPhone: Touch and hold a link for Safari's menu: a live preview of the page (tap it to open there), Open in New Tab,
   Open in Background, Open in Incognito Tab, then Add to Reading List, Copy Link and Share.
+
+## [0.5.2] - 2026-12-10
+
+### Fixed
+
+- Mac: Pages that restyle constantly, like yad2's apartment map, are much smoother to zoom and pan.
+  Boaz's Chromium is now built the way Chrome is (official build with link-time and profile-guided optimization),
+  which halves the time pages spend recalculating style: 150 ms to 70 ms on a yad2-sized page, against 77 ms in
+  Chrome.
 
 ## [0.5.0] - 2026-12-08
 
