@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-10
+
+### Fixed
+
+- Mac: The Chrome Web Store no longer asks you to switch to Chrome. Its install button works in Boaz, so the prompt only
+  got in the way; notices about extensions that really can't be installed still show.
+
 ## [0.5.3] - 2026-12-10
 
 ### Fixed
