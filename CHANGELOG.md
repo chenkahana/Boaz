@@ -9,7 +9,8 @@ All notable changes to Boaz are recorded here. The format follows
 ### Changed
 
 - Mac: The sidebar is a floating glass card, tinted by the space and lit from its top edge. The open tab flows into
-  the page beside it, other tabs stay flat, and favorites and space dots are glass beads; switching space moves the whole
+  the page beside it, other tabs stay flat, and the spaces sit in one Liquid Glass pill: gray until
+  chosen, in color on a white bead that slides to the space you pick; switching space moves the whole
   sidebar to the new color in one motion. With Reduce
   Transparency it turns solid, with Reduce Motion the switch cuts, and Incognito keeps its violet.
 - Mac: Click the chevron beside the space's name to see every space and switch.

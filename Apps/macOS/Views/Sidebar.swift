@@ -1095,11 +1095,7 @@ private struct SidebarBottomBar: View {
                 LibraryPanel().environment(model).environment(browser)
             }
             Spacer(minLength: 4)
-            if !browser.isIncognito {
-                HStack(spacing: 6) {
-                    ForEach(model.sidebar.spaces) { space in SpaceDot(space: space) }
-                }
-            }
+            if !browser.isIncognito { SpacePill() }
             Spacer(minLength: 4)
             Menu {
                 Button("New Space") { browser.newSpace() }
@@ -1126,8 +1122,48 @@ private struct SidebarBottomBar: View {
     }
 }
 
+/// Every space in one Liquid Glass pill. The other spaces' icons are gray; the current one's is in color, on a white
+/// bead that slides to the space you pick.
+private struct SpacePill: View {
+    @Environment(MacModel.self) private var model
+    @Environment(BrowserState.self) private var browser
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The bead's slide: a soft spring that settles without a bounce.
+    static let slide = Animation.spring(response: 0.38, dampingFraction: 0.86)
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(model.sidebar.spaces) { space in SpaceDot(space: space) }
+        }
+        // The bead lies under every icon, so it slides behind the ones it passes, to the current space's slot.
+        .backgroundPreferenceValue(SpaceSlots.self) { slots in
+            GeometryReader { proxy in
+                if let id = browser.spaceID, let slot = slots[id].map({ proxy[$0] }) {
+                    GlassBead(shape: Capsule(), selected: true)
+                        .frame(width: slot.width, height: slot.height)
+                        .offset(x: slot.minX, y: slot.minY)
+                }
+            }
+        }
+        .padding(3)
+        .glassEffect(.regular, in: .capsule)
+        .animation(reduceMotion ? nil : Self.slide, value: browser.spaceID)
+    }
+}
+
+/// Where each space's slot lies in the pill, for the bead to slide to.
+private struct SpaceSlots: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: [Space.ID: Anchor<CGRect>] = [:]
+
+    nonisolated static func reduce(value: inout [Space.ID: Anchor<CGRect>], nextValue: () -> [Space.ID: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 private struct SpaceDot: View {
     @Environment(BrowserState.self) private var browser
+    @Environment(\.colorScheme) private var scheme
     let space: Space
     @State private var hovering = false
 
@@ -1136,21 +1172,27 @@ private struct SpaceDot: View {
         Button { browser.switchSpace(to: space.id) } label: {
             Group {
                 if space.icon != nil {
-                    SpaceIcon(space: space, size: 13)
+                    SpaceIcon(space: space, size: 15)
                 } else {
-                    Circle().frame(width: 6, height: 6)
+                    Circle().frame(width: 7, height: 7)
                 }
             }
-            .foregroundStyle(selected ? .primary : .secondary)
-            .selectedInk(selected)
-            .frame(width: 26, height: 26)
-            // A row of glass beads; the current space's is white.
-            .background { GlassBead(shape: Circle(), selected: selected).opacity(selected || hovering ? 1 : 0.75) }
+            // In color only when current: a symbol takes the space's color, an emoji its own.
+            .foregroundStyle(selected ? SpaceStyle(space, scheme: .light).tint : Color.secondary)
+            .grayscale(selected ? 0 : 1)
+            .opacity(selected ? 1 : hovering ? 0.85 : 0.55)
+            .scaleEffect(selected ? 1.08 : 1)
+            // Wider than tall: 7.5 pt above and below the icon, up to 13.5 pt each side, down to 7.5 when crowded.
+            .frame(minWidth: 30, maxWidth: 42)
+            .frame(height: 30)
+            .background {
+                if hovering && !selected { Capsule().fill(SidebarStyle.hover) }
+            }
             .animation(SidebarStyle.motion, value: hovering)
-            .animation(SidebarStyle.motion, value: selected)
-            .contentShape(Circle())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .anchorPreference(key: SpaceSlots.self, value: .bounds) { [space.id: $0] }
         .accessibilityLabel(space.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovering = $0 }

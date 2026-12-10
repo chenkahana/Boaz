@@ -52,8 +52,11 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   where it meets the card, so tab and page read as one surface (`MergingTabShape`). The sidebar draws it
   (`OpenTabMerge`), not the row: the tab list's scroll view clips its rows. Floating over the page (the rail's
   sidebar, the peek) it can't reach the page, so it's a white glass pill.
-- Favorites, the address field and the space dots are glass (`GlassBead`): a white sheen top to bottom, a rim lit
-  from the top and a small shadow. Favorites are washed with the site's color; the current space's dot is white.
+- Favorites and the address field are glass (`GlassBead`): a white sheen top to bottom, a rim lit from the top and a
+  small shadow. Favorites are washed with the site's color.
+- The spaces sit in one Liquid Glass pill (`SpacePill`, `.glassEffect`). Each slot is 30 pt tall and up to 42 pt
+  wide (30 when crowded); the other spaces' icons are gray at 55%, the current one's in color, on a white bead that
+  slides behind the icons to the space you pick (spring, response 0.38, damping 0.86; Reduce Motion cuts).
 - The tint is four vertical stops from the space's color (`SidebarTint` in BoazKit): the color at 24% at the top,
   40% toward gray at 13% (30% down), 70% toward black at 12% (62%), 85% toward black at 36% at the bottom, under
   the card's rim. Text is measured over the tint as well as the backdrop (`SpaceStyle(glass: true)`).
