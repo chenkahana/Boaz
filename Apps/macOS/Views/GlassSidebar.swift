@@ -533,6 +533,7 @@ struct AutoCollapseSidebar: View {
     @State private var acted = false
     @State private var expanded = false
     @State private var showsFull = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     static let spring = Animation.spring(response: 0.35, dampingFraction: 0.86)
 
@@ -541,7 +542,7 @@ struct AutoCollapseSidebar: View {
 
     var body: some View {
         let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true)
+        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true, solid: reduceTransparency)
         ZStack(alignment: .topLeading) {
             SidebarRail { if hovering { acted = true } }
                 .opacity(showsFull ? 0 : 1)
@@ -622,11 +623,12 @@ struct SidebarRail: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let acted: () -> Void
 
     var body: some View {
         let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true)
+        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true, solid: reduceTransparency)
         let pinned = browser.currentSpace.map { model.pinnedItems(in: $0) } ?? []
         VStack(spacing: 6) {
             // The traffic lights' corner, and a place to drag the window by.

@@ -2,7 +2,7 @@
 /// Successfully frozen pages join the existing memory-pressure policy.
 @MainActor enum ChromiumIdleFreeze {
     static func needsPass(previous: Set<String>, current: Set<String>) -> Bool {
-        !previous.isSubset(of: current)
+        previous != current
     }
 
     static func apply(recency: [String], liveCount: Int, limit: Int, inView: Set<String>,

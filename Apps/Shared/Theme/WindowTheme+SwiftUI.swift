@@ -37,11 +37,14 @@ struct SpaceStyle {
     let dark: Bool
     /// Text is measured over the Mac's glass sidebar tint as well as the backdrop.
     let glass: Bool
+    /// Reduce Transparency: the glass sidebar is solid (`SidebarTint.solid`), and its text is measured on that.
+    let solid: Bool
 
-    init(_ space: Space?, scheme: ColorScheme, glass: Bool = false) {
+    init(_ space: Space?, scheme: ColorScheme, glass: Bool = false, solid: Bool = false) {
         theme = space?.theme
         dark = (Self.fixedScheme(theme) ?? scheme) == .dark
         self.glass = glass
+        self.solid = solid
     }
 
     /// The appearance an Arc theme pins its space to on the Mac (a light theme stays light in Dark Mode, as in
@@ -110,6 +113,12 @@ struct SpaceStyle {
         let base = (dark ? Color.black : Color.white).resolve(in: environment)
         let plain = stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base) }
         guard glass else { return plain }
+        if solid {
+            let back = background.resolve(in: environment)
+            let fill = SidebarTint.solid(color: tintRGBA,
+                                         over: WindowTheme.RGBA(red: Double(back.red), green: Double(back.green), blue: Double(back.blue)))
+            return [Color.Resolved(red: Float(fill.red), green: Float(fill.green), blue: Float(fill.blue))]
+        }
         let tint = SidebarTint(color: tintRGBA).stops.map {
             Color.Resolved(red: Float($0.color.red), green: Float($0.color.green), blue: Float($0.color.blue),
                            opacity: Float($0.color.alpha))

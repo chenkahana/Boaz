@@ -102,13 +102,15 @@ struct SidebarView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
 
     var body: some View {
         // An Arc theme pinned to light or dark keeps the sidebar in that appearance, as Arc does.
         let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance, glass: true)
+        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance, glass: true,
+                               solid: reduceTransparency)
         let glassColor = browser.isIncognito ? SidebarGlass.incognitoColor : style.tintRGBA
         VStack(alignment: .leading, spacing: 8) {
             SidebarTopBar()
@@ -1097,10 +1099,13 @@ private struct SidebarBottomBar: View {
             }
             Spacer(minLength: 4)
             if !browser.isIncognito {
-                // Too many spaces for a narrow sidebar: the pill scrolls instead of pushing Library and New out.
+                // Too many spaces for a narrow sidebar: narrower slots, then the current space alone (the chevron and a
+                // sideways swipe still reach the others), so Library and New stay in. No scroll view: a sideways
+                // scroll over the sidebar switches spaces.
                 ViewThatFits(in: .horizontal) {
                     SpacePill()
-                    ScrollView(.horizontal) { SpacePill() }.scrollIndicators(.never)
+                    SpacePill(slot: 22)
+                    SpacePill(slot: 30, currentOnly: true)
                 }
             }
             Spacer(minLength: 4)
@@ -1139,9 +1144,15 @@ private struct SpacePill: View {
     /// The bead's slide: a soft spring that settles without a bounce.
     static let slide = Animation.spring(response: 0.38, dampingFraction: 0.86)
 
+    /// A fixed slot width when crowded; nil, slots from 30 to 42 pt.
+    var slot: CGFloat?
+    var currentOnly = false
+
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(model.sidebar.spaces) { space in SpaceDot(space: space) }
+        HStack(spacing: slot == nil ? 2 : 0) {
+            ForEach(model.sidebar.spaces.filter { !currentOnly || $0.id == browser.spaceID }) { space in
+                SpaceDot(space: space, slot: slot)
+            }
         }
         // The bead lies under every icon, so it slides behind the ones it passes, to the current space's slot.
         .backgroundPreferenceValue(SpaceSlots.self) { slots in
@@ -1173,6 +1184,7 @@ private struct SpaceDot: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.self) private var environment
     let space: Space
+    let slot: CGFloat?
     @State private var hovering = false
 
     var body: some View {
@@ -1191,7 +1203,7 @@ private struct SpaceDot: View {
             .opacity(selected ? 1 : hovering ? 0.85 : 0.55)
             .scaleEffect(selected ? 1.08 : 1)
             // Wider than tall: 7.5 pt above and below the icon, up to 13.5 pt each side, down to 7.5 when crowded.
-            .frame(minWidth: 30, maxWidth: 42)
+            .frame(minWidth: slot ?? 30, maxWidth: slot ?? 42)
             .frame(height: 30)
             .background {
                 if hovering && !selected { Capsule().fill(SidebarStyle.hover) }

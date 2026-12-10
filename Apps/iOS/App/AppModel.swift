@@ -586,7 +586,11 @@ final class AppModel {
             self?.popup = PagePopups.remaining(after: closed, shown: self?.popup)
         }, fallback: { [weak page] action in page?.load(action.request) },
            blocked: { [weak self] action in self?.popupBlocked(action.request.url, tabID: tabID) })
-        PagePopups.setLinkMenu(on: page) { [weak self] url in self?.linkActions(url, from: tabID, isPrivate: isPrivate) ?? [] }
+        PagePopups.setLinkMenu(on: page, rules: { [weak self] url in
+            // The tab's own test (`webPage(for:)`), for the page the preview shows.
+            guard Preferences.blockTrackers, PageSettings.settings(for: url, isPrivate: isPrivate).contentBlocking else { return [] }
+            return self?.contentBlockLists ?? []
+        }) { [weak self] url in self?.linkActions(url, from: tabID, isPrivate: isPrivate) ?? [] }
     }
 
     /// A long-pressed link's own actions, as Safari's: open it in a new tab, behind this one, or in Incognito. The
@@ -1175,13 +1179,14 @@ final class AppModel {
                                   parentID: Self.incognitoParent, kind: .tab, title: title ?? url.host(), url: url,
                                   position: Double(incognitoTabs.count), lastActiveAt: .now)
             incognitoTabs.append(tab)
-            if !inBackground { activeTabID = tab.id }
+            if inBackground { swipeOrder = nil } else { activeTabID = tab.id }
             return
         }
         guard let profileID = profileID ?? defaultProfileID else { return }
         let tab = SidebarItem.mobileTab(url: url, title: title, profileID: profileID, deviceID: deviceID)
         commit(tab)
-        if !inBackground { activate(tab) }
+        // The front tab stays, so the swipe order, kept while it does, must take the new tab in.
+        if inBackground { swipeOrder = nil } else { activate(tab) }
     }
 
     func activate(_ tab: SidebarItem) {

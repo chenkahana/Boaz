@@ -84,9 +84,13 @@ enum PagePopups {
 
     #if os(iOS)
     /// Safari's long-press on a link: `menu`'s actions (open in a new tab, in the background…) above WebKit's own
-    /// (Copy Link, Share…), and a tap on the preview opens the link. Needs `install` first.
-    static func setLinkMenu(on page: WebPage, _ menu: @escaping (URL) -> [UIMenuElement]) {
-        (backingWebView(of: page)?.uiDelegate as? PopupOpener)?.linkMenu = menu
+    /// (Copy Link, Share…), and a tap on the preview opens the link. `rules` are the content blockers the link's
+    /// preview loads with, as its tab would. Needs `install` first.
+    static func setLinkMenu(on page: WebPage, rules: @escaping (URL) -> [WKContentRuleList],
+                            _ menu: @escaping (URL) -> [UIMenuElement]) {
+        guard let opener = backingWebView(of: page)?.uiDelegate as? PopupOpener else { return }
+        opener.linkMenu = menu
+        opener.previewRules = rules
     }
     #endif
 
@@ -175,6 +179,7 @@ private final class PopupOpener: NSObject, WKUIDelegate {
 
     #if os(iOS)
     var linkMenu: ((URL) -> [UIMenuElement])?
+    var previewRules: ((URL) -> [WKContentRuleList])?
 
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
                  completionHandler: @escaping @MainActor @Sendable (UIContextMenuConfiguration?) -> Void) {
@@ -194,6 +199,7 @@ private final class PopupOpener: NSObject, WKUIDelegate {
         // scripts and message handlers stay out of a page it hasn't opened.
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = webView.configuration.websiteDataStore
+        previewRules?(url).forEach(configuration.userContentController.add)
         let preview = { () -> UIViewController? in
             let controller = UIViewController()
             let page = WKWebView(frame: .zero, configuration: configuration)

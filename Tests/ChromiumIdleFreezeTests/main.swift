@@ -8,6 +8,7 @@ let cachedView: Set<String> = ["cached", "split"]
 check(ChromiumIdleFreeze.needsPass(previous: firstView, current: cachedView), "switching to a cached tab reruns freezing")
 check(!ChromiumIdleFreeze.needsPass(previous: firstView, current: firstView), "no view change needs no pass")
 check(ChromiumIdleFreeze.needsPass(previous: firstView, current: ["original"]), "closing a split reruns freezing")
+check(ChromiumIdleFreeze.needsPass(previous: ["original"], current: firstView), "opening a cached page in a split reruns freezing")
 
 // Returning to a cached frozen page thaws it: after the switch the live count is one over budget.
 // The oldest candidate is busy and refuses to freeze. Keep both visible pages and freeze one eligible replacement.
