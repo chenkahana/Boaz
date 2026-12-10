@@ -1,0 +1,44 @@
+--- a/net/socket/udp_socket_posix.cc
++++ b/net/socket/udp_socket_posix.cc
+@@ -37,6 +37,8 @@
+ #include "base/rand_util.h"
+ #include "base/task/current_thread.h"
+ #include "base/task/thread_pool.h"
++#include "base/task/thread_pool/thread_pool_instance.h"
++#include "base/threading/scoped_blocking_call.h"
+ #include "base/trace_event/trace_event.h"
+ #include "net/base/cronet_buildflags.h"
+ #include "net/base/features.h"
+@@ -394,9 +396,29 @@
+   // https://crbug.com/41271555: Guard against a file descriptor being closed
+   // out from underneath the socket.
+   guardid_t guardid = reinterpret_cast<guardid_t>(this);
+-  // See the comment in ConfigureOpenedSocket(), above, for information about
+-  // guarded_close_np().
+-  if (IGNORE_EINTR(guarded_close_np(socket_, &guardid)) != 0) {
++  // Boaz: close() of a UDP socket can block in the kernel for about a second
++  // (seen with network extensions such as VPN clients filtering the flow).
++  // QUIC closes idle sessions on the network IO thread, so cookie reads and
++  // URL loads queue behind each close and pages hang for seconds. Drop the
++  // guard and close on a worker instead; the socket is already unwatched.
++  if (base::ThreadPoolInstance::Get() &&
++      change_fdguard_np(socket_, &guardid, GUARD_CLOSE | GUARD_DUP, nullptr, 0,
++                        nullptr) == 0) {
++    base::ThreadPool::PostTask(
++        FROM_HERE,
++        {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++         base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++        base::BindOnce(
++            [](int fd) {
++              base::ScopedBlockingCall scoped_blocking_call(
++                  FROM_HERE, base::BlockingType::MAY_BLOCK);
++              TRACE_EVENT("base", "CloseSocketUDPOffThread");
++              IGNORE_EINTR(close(fd));
++            },
++            socket_));
++  } else if (IGNORE_EINTR(guarded_close_np(socket_, &guardid)) != 0) {
++    // See the comment in ConfigureOpenedSocket(), above, for information about
++    // guarded_close_np().
+     // There is a bug in the macOS kernel that it can return an ENOTCONN,
+     // EPROTOTYPE, or EINVAL error from soclose_locked() after
+     // fp_close_and_unlock() has already closed and freed the file descriptor.

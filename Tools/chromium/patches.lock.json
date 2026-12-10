@@ -1101,6 +1101,28 @@
           "after": "9bbd73dff86d3b1fa2f8b64fa6217a2d0acdadb6e0d3b3237961df7c33c6a164"
         }
       ]
+    },
+    {
+      "file": "patches/native-udp-close-off-io-thread.patch",
+      "sha256": "c22284922e1edcd5083481536455962a8805dcbc21ef7915de650f4a0f6eb7bf",
+      "files": [
+        {
+          "path": "net/socket/udp_socket_posix.cc",
+          "before": "c83c1c813536b1ed2a3b6eeb8dffb12231a0e9ecc2648d0ddf53a96b6b9f5b31",
+          "after": "a3b98e7b43c2dfdcc76aad3d8f1a18041edd46008b08ca96d0e2ebc22c8382ef"
+        }
+      ]
+    },
+    {
+      "file": "patches/native-udp-close-connected-only.patch",
+      "sha256": "3efe2851e0df71ad8042179b7d41af7cb03b70b4a19488b83392ab7c3ad1b366",
+      "files": [
+        {
+          "path": "net/socket/udp_socket_posix.cc",
+          "before": "a3b98e7b43c2dfdcc76aad3d8f1a18041edd46008b08ca96d0e2ebc22c8382ef",
+          "after": "27045cc18fd0b43db506471792ead69f79508b8888b8db483ec41eb8d381aa39"
+        }
+      ]
     }
   ]
 }

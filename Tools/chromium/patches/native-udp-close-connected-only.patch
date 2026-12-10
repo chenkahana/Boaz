@@ -1,0 +1,13 @@
+--- a/net/socket/udp_socket_posix.cc
++++ b/net/socket/udp_socket_posix.cc
+@@ -401,7 +401,9 @@
+   // QUIC closes idle sessions on the network IO thread, so cookie reads and
+   // URL loads queue behind each close and pages hang for seconds. Drop the
+   // guard and close on a worker instead; the socket is already unwatched.
+-  if (base::ThreadPoolInstance::Get() &&
++  // Only connected client sockets: their local port is ephemeral, so a bound
++  // socket's port is still released before Close() returns.
++  if (remote_address_ && base::ThreadPoolInstance::Get() &&
+       change_fdguard_np(socket_, &guardid, GUARD_CLOSE | GUARD_DUP, nullptr, 0,
+                         nullptr) == 0) {
+     base::ThreadPool::PostTask(
