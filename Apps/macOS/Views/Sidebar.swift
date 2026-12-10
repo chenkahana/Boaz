@@ -62,6 +62,11 @@ enum SidebarStyle {
     static func selection(increasedContrast: Bool = false) -> Color { .primary.opacity(increasedContrast ? 0.24 : 0.12) }
     /// Half the selection.
     static let hover = Color.primary.opacity(0.06)
+    /// The open tab's and the hover wash's corner.
+    nonisolated static let selectionRadius: CGFloat = 12
+    /// How far the open tab runs past its row to reach the page: the sidebar's 8 pt inner margin, the 6 pt resize
+    /// handle, and 1 pt over the page card's edge.
+    nonisolated static let pageReach: CGFloat = 15
     /// The one curve for hover, selection and list changes.
     static let motion = Motion.quick.animation
 }
@@ -132,14 +137,19 @@ struct SidebarView: View {
             .animation(reduceMotion ? nil : SidebarGlass.switchAnimation, value: browser.currentSpace?.id)
             .offset(x: swipe)
             .frame(maxHeight: .infinity, alignment: .top)
+            // Clipped above and below, not on the right: the open tab runs out to the page.
             .clipped()
+            .transformAnchorPreference(key: OpenTabAnchors.self, value: .bounds) { $0.list = $1 }
             SidebarBottomBar()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar.root")
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
+        // The open tab, docked beside the page, flowing into it (`ItemRow` marks where it is).
+        .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabMerge(anchors: $0) }
         .environment(\.colorScheme, appearance)
+        .environment(\.pageColorScheme, scheme)
         .environment(\.sidebarTextSize, textSize)
         // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
         // takes the system's label color.
@@ -696,6 +706,8 @@ struct ItemRow: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sidebarTextSize) private var textSize
+    @Environment(\.selectionMergesIntoPage) private var merges
+    @Environment(\.pageColorScheme) private var pageScheme
     let item: SidebarItem
     let depth: Int
     let tint: Color
@@ -712,8 +724,6 @@ struct ItemRow: View {
     /// A folder in Today (`MacModel.isGroup`).
     private var isGroup: Bool { model.isGroup(item) }
 
-    /// A top-level pinned tab or folder: drawn as a glass pill even at rest, as the reference's nav items are.
-    private var pinnedPill: Bool { depth == 0 && model.isPinned(item) && !isGroup }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
@@ -803,13 +813,18 @@ struct ItemRow: View {
         }
         .padding(.trailing, 4)
         .frame(height: SidebarStyle.rowHeight)
-        // The active tab is the one white pill; a pinned tab or folder is a glass pill, and a Today row turns to glass
-        // under the pointer.
-        .selectedInk(active)
+        // The open tab takes the page's color and flows into the page's card; floating over the page, it's a white
+        // pill. Other rows stay flat, with a faint wash under the pointer.
+        .selectedInk(active, scheme: merges ? pageScheme : .light)
+        .anchorPreference(key: OpenTabAnchors.self, value: .bounds) { active && merges ? OpenTabAnchors(tabs: [$0]) : OpenTabAnchors() }
         .background {
-            if active || hovering || pinnedPill {
-                GlassBead(shape: Capsule(), selected: active, raised: active || pinnedPill)
-                    .opacity(active || pinnedPill ? 1 : 0.8)
+            let shape = RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
+            if active && merges {
+                // Drawn by the sidebar (`OpenTabMerge`): the list's scroll view would cut it off at its edge.
+            } else if active {
+                GlassBead(shape: shape, selected: true)
+            } else if hovering {
+                shape.fill(SidebarStyle.hover)
             }
         }
         // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one already

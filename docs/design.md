@@ -47,11 +47,13 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   in more blur: a thin material, the space's tint (`SidebarGlass`), a soft inner glow of the tint, a 2 pt rim lit
   from the top and a deep two-layer shadow. Never add a blur view per row. 6 pt, not the page card's 8, keeps the
   card's corner curve clear of the traffic lights.
-- Inside the card everything is a glass bead or pill (`GlassBead`): a white sheen top to bottom, a rim lit from the
-  top and a small shadow. The one solid white pill is the open tab (dark ink, `selectedInk`); pinned tabs and
-  folders are glass pills at rest, Today rows turn to glass under the pointer. Favorites are rounded beads washed
-  with the site's color, the address field is a flat pill, the space dots are 26 pt beads with the current one
-  white.
+- Tab rows are flat; under the pointer they take a faint wash (`SidebarStyle.hover`). The open tab takes the page
+  card's color and runs out to the page, over the sidebar's edge and the resize gap, with concave 12 pt fillets
+  where it meets the card, so tab and page read as one surface (`MergingTabShape`). The sidebar draws it
+  (`OpenTabMerge`), not the row: the tab list's scroll view clips its rows. Floating over the page (the rail's
+  sidebar, the peek) it can't reach the page, so it's a white glass pill.
+- Favorites, the address field and the space dots are glass (`GlassBead`): a white sheen top to bottom, a rim lit
+  from the top and a small shadow. Favorites are washed with the site's color; the current space's dot is white.
 - The tint is four vertical stops from the space's color (`SidebarTint` in BoazKit): the color at 24% at the top,
   40% toward gray at 13% (30% down), 70% toward black at 12% (62%), 85% toward black at 36% at the bottom, under
   the card's rim. Text is measured over the tint as well as the backdrop (`SpaceStyle(glass: true)`).

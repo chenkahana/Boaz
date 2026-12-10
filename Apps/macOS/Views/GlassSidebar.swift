@@ -62,13 +62,89 @@ extension View {
         modifier(GlassPanel(shape: shape, color: color, base: base))
     }
 
-    /// Rows drawn on a selected (white) pill: dark ink in any appearance.
-    func selectedInk(_ selected: Bool) -> some View { modifier(SelectedInk(selected: selected)) }
+    /// Rows drawn on the selection: ink for its fill, a white pill's (light) unless it takes the page's color.
+    func selectedInk(_ selected: Bool, scheme: ColorScheme = .light) -> some View {
+        modifier(SelectedInk(selected: selected, scheme: scheme))
+    }
 }
 
 extension EnvironmentValues {
     /// A view that would float in its own glass card is inside one already (the auto-collapsing sidebar's).
     @Entry var insideGlassPanel = false
+    /// The open tab flows into the page's card beside it: true for the docked sidebar. Floating over the page (the
+    /// rail's or the peek's), it's a white pill.
+    @Entry var selectionMergesIntoPage = false
+    /// The appearance the page's card is drawn in, which a merging selection takes with its color.
+    @Entry var pageColorScheme: ColorScheme = .light
+}
+
+/// The open tab when it flows into the page: rounded on the left, running `reach` past its row to overlap the page
+/// card's edge, with concave fillets above and below where it meets it, so tab and page read as one surface.
+nonisolated struct MergingTabShape: Shape {
+    var radius: CGFloat
+    var reach: CGFloat
+    var flare: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let r = min(radius, rect.height / 2), right = rect.maxX + reach, f = flare
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        path.addLine(to: CGPoint(x: right - f, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: right, y: rect.minY), tangent2End: CGPoint(x: right, y: rect.minY - f), radius: f)
+        path.addLine(to: CGPoint(x: right, y: rect.maxY + f))
+        path.addArc(tangent1End: CGPoint(x: right, y: rect.maxY), tangent2End: CGPoint(x: right - f, y: rect.maxY), radius: f)
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY), tangent2End: CGPoint(x: rect.minX, y: rect.maxY - r), radius: r)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addArc(tangent1End: rect.origin, tangent2End: CGPoint(x: rect.minX + r, y: rect.minY), radius: r)
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Where the open tabs (two in a split) and the tab list lie, for the sidebar to draw the merging tabs: the list's
+/// scroll view clips what's in it, so the tabs that run out to the page are drawn by the sidebar, over the list.
+struct OpenTabAnchors: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue = OpenTabAnchors()
+    var tabs: [Anchor<CGRect>] = []
+    var list: Anchor<CGRect>?
+
+    nonisolated static func reduce(value: inout OpenTabAnchors, nextValue: () -> OpenTabAnchors) {
+        let next = nextValue()
+        value.tabs += next.tabs
+        value.list = value.list ?? next.list
+    }
+}
+
+/// The open tabs in the page's color, each flowing into the page, cut off where the tab list ends above and below.
+struct OpenTabMerge: View {
+    @Environment(\.pageColorScheme) private var pageScheme
+    let anchors: OpenTabAnchors
+
+    var body: some View {
+        GeometryReader { proxy in
+            OpenTabMergeShape(tabs: anchors.tabs.map { proxy[$0] }, list: anchors.list.map { proxy[$0] })
+                .fill(Color(nsColor: .textBackgroundColor))
+                .environment(\.colorScheme, pageScheme)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private nonisolated struct OpenTabMergeShape: Shape {
+    let tabs: [CGRect]
+    let list: CGRect?
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        for tab in tabs {
+            path.addPath(MergingTabShape(radius: SidebarStyle.selectionRadius, reach: SidebarStyle.pageReach, flare: 12).path(in: tab))
+        }
+        guard let list, !tabs.isEmpty else { return path }
+        return path.intersection(Path(CGRect(x: list.minX - 1, y: list.minY, width: list.width + SidebarStyle.pageReach + 2,
+                                             height: list.height)))
+    }
 }
 
 private struct GlassPanel<S: Shape>: ViewModifier {
@@ -98,19 +174,16 @@ private struct GlassPanel<S: Shape>: ViewModifier {
                     if !reduceTransparency {
                         shape.stroke(color.color.opacity(dark ? 0.4 : 0.3), lineWidth: 28).blur(radius: 22)
                     }
+                    // The rim, under the rows: the open tab passes over it on its way to the page.
+                    shape.stroke(LinearGradient(colors: [.white.opacity(dark ? 0.34 : 0.85), .white.opacity(dark ? 0.06 : 0.3),
+                                                         .white.opacity(dark ? 0.1 : 0.4)],
+                                                startPoint: .top, endPoint: .bottom),
+                                 lineWidth: 2)
+                    if contrast == .increased { shape.stroke(.primary.opacity(0.5), lineWidth: 2) }
                 }
                 .clipShape(shape)
                 .shadow(color: .black.opacity(dark ? 0.55 : 0.2), radius: 28, y: 18)
                 .shadow(color: .black.opacity(dark ? 0.35 : 0.1), radius: 8, y: 4)
-            }
-            .overlay {
-                shape.stroke(LinearGradient(colors: [.white.opacity(dark ? 0.34 : 0.85), .white.opacity(dark ? 0.06 : 0.3),
-                                                     .white.opacity(dark ? 0.1 : 0.4)],
-                                            startPoint: .top, endPoint: .bottom),
-                             lineWidth: 2)
-                    .clipShape(shape)
-                    .overlay { if contrast == .increased { shape.stroke(.primary.opacity(0.5), lineWidth: 2).clipShape(shape) } }
-                    .allowsHitTesting(false)
             }
             // Floating in from the window's edges.
             .padding(.leading, glassPanelInset)
@@ -144,12 +217,14 @@ struct GlassBead<S: Shape>: View {
 
 private struct SelectedInk: ViewModifier {
     let selected: Bool
+    let scheme: ColorScheme
 
     func body(content: Content) -> some View {
         if selected {
             content
-                .environment(\.colorScheme, .light)
-                .foregroundStyle(Color(white: 0.1), Color(white: 0.36))
+                .environment(\.colorScheme, scheme)
+                .foregroundStyle(scheme == .dark ? Color(white: 0.95) : Color(white: 0.1),
+                                 scheme == .dark ? Color(white: 0.68) : Color(white: 0.36))
         } else {
             content
         }

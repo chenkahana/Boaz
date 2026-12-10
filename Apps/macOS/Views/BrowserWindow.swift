@@ -53,6 +53,8 @@ struct BrowserWindow: View {
                 } else if browser.sidebarVisible {
                     SidebarView()
                         .frame(width: sidebarWidth)
+                        // Docked beside the page, the open tab flows into the page's card.
+                        .environment(\.selectionMergesIntoPage, true)
                         .zIndex(1)
                         .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     SidebarResizeHandle(width: $sidebarWidth)
