@@ -9,7 +9,6 @@ import SwiftUI
 struct SidebarGlass: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.self) private var environment
     let color: WindowTheme.RGBA
     /// What Reduce Transparency's solid sidebar starts from: the space's own background, which its text was
@@ -26,12 +25,7 @@ struct SidebarGlass: View {
                 SidebarTint.solid(color: color, over: solidBase).color
             } else {
                 GlassTint(tint)
-                // The glass's lit top edge.
-                Rectangle().fill(.white.opacity(SidebarTint.highlightOpacity)).frame(height: 1)
             }
-        }
-        .overlay(alignment: .trailing) {
-            if contrast == .increased { Rectangle().fill(.primary.opacity(0.35)).frame(width: 1) }
         }
         .animation(reduceMotion ? nil : Self.switchAnimation, value: tint)
         .allowsHitTesting(false)
@@ -49,6 +43,116 @@ struct SidebarGlass: View {
         environment.colorScheme = .dark
         let violet = Theme.violet.resolve(in: environment)
         return WindowTheme.RGBA(red: Double(violet.red), green: Double(violet.green), blue: Double(violet.blue))
+    }
+}
+
+// MARK: Glass panel and beads
+
+/// The sidebar's shape: a card floating `glassPanelInset` in from the window's edges, its corners concentric with the
+/// window's, as the page's card is.
+let glassPanelShape = ConcentricRectangle(corners: .concentric(minimum: .fixed(Radius.tile)), isUniform: true)
+/// 6 pt, not the page card's 8: at 8 the card's corner curve runs through the traffic lights, which macOS places.
+let glassPanelInset: CGFloat = 6
+
+extension View {
+    /// A floating glass card: frost over what's behind it, the space's tint, a soft inner glow of the tint, a rim lit
+    /// from the top and a deep shadow. The glass is in the lighting, as in the codexrui reference: the shadow lifts
+    /// the card off the window, and the rim and glow give it an edge and a body.
+    func glassPanel<S: Shape>(_ shape: S, color: WindowTheme.RGBA, base: Color) -> some View {
+        modifier(GlassPanel(shape: shape, color: color, base: base))
+    }
+
+    /// Rows drawn on a selected (white) pill: dark ink in any appearance.
+    func selectedInk(_ selected: Bool) -> some View { modifier(SelectedInk(selected: selected)) }
+}
+
+extension EnvironmentValues {
+    /// A view that would float in its own glass card is inside one already (the auto-collapsing sidebar's).
+    @Entry var insideGlassPanel = false
+}
+
+private struct GlassPanel<S: Shape>: ViewModifier {
+    @Environment(\.insideGlassPanel) private var inside
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let shape: S
+    let color: WindowTheme.RGBA
+    let base: Color
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if inside { content } else { card(content) }
+    }
+
+    private func card(_ content: Content) -> some View {
+        let dark = scheme == .dark
+        return content
+            .background {
+                ZStack {
+                    if !reduceTransparency {
+                        Rectangle().fill(.ultraThinMaterial)
+                        // A little lighter than the window around it, so the card stands off the space's color.
+                        Color.white.opacity(dark ? 0.04 : 0.18)
+                    }
+                    SidebarGlass(color: color, base: base)
+                    if !reduceTransparency {
+                        shape.stroke(color.color.opacity(dark ? 0.4 : 0.3), lineWidth: 28).blur(radius: 22)
+                    }
+                }
+                .clipShape(shape)
+                .shadow(color: .black.opacity(dark ? 0.55 : 0.2), radius: 28, y: 18)
+                .shadow(color: .black.opacity(dark ? 0.35 : 0.1), radius: 8, y: 4)
+            }
+            .overlay {
+                shape.stroke(LinearGradient(colors: [.white.opacity(dark ? 0.34 : 0.85), .white.opacity(dark ? 0.06 : 0.3),
+                                                     .white.opacity(dark ? 0.1 : 0.4)],
+                                            startPoint: .top, endPoint: .bottom),
+                             lineWidth: 2)
+                    .clipShape(shape)
+                    .overlay { if contrast == .increased { shape.stroke(.primary.opacity(0.5), lineWidth: 2).clipShape(shape) } }
+                    .allowsHitTesting(false)
+            }
+            // Floating in from the window's edges.
+            .padding(.leading, glassPanelInset)
+            .padding(.vertical, glassPanelInset)
+    }
+}
+
+/// A glass bead or pill, as the reference's buttons: a white sheen from top to bottom, a rim lit from the top and a
+/// small shadow under it. Selected, it's solid white, the one bright thing in the sidebar.
+struct GlassBead<S: Shape>: View {
+    @Environment(\.colorScheme) private var scheme
+    let shape: S
+    var selected = false
+    var raised = true
+
+    var body: some View {
+        let dark = scheme == .dark
+        let sheen: [Color] = selected ? [.white, Color(white: 0.96)]
+            : dark ? [.white.opacity(0.16), .white.opacity(0.045)] : [.white.opacity(0.62), .white.opacity(0.3)]
+        shape.fill(LinearGradient(colors: sheen, startPoint: .top, endPoint: .bottom))
+            .overlay {
+                shape.stroke(LinearGradient(colors: [.white.opacity(dark && !selected ? 0.28 : 0.95),
+                                                     .white.opacity(dark && !selected ? 0.05 : 0.25)],
+                                            startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            }
+            .overlay { if !dark || selected { shape.stroke(.black.opacity(selected ? 0.06 : 0.05), lineWidth: 0.5) } }
+            .shadow(color: .black.opacity(raised ? (selected ? (dark ? 0.45 : 0.16) : (dark ? 0.4 : 0.08)) : 0),
+                    radius: selected ? 8 : 5, y: selected ? 5 : 3)
+    }
+}
+
+private struct SelectedInk: ViewModifier {
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        if selected {
+            content
+                .environment(\.colorScheme, .light)
+                .foregroundStyle(Color(white: 0.1), Color(white: 0.36))
+        } else {
+            content
+        }
     }
 }
 
@@ -104,91 +208,13 @@ nonisolated struct TintVector: VectorArithmetic {
     var magnitudeSquared: Double { values.reduce(0) { $0 + $1 * $1 } }
 }
 
-// MARK: Context tab
+// MARK: Tint probe
 
-/// The current space's name on the sidebar's outer edge, turned on its side, in the space's color. A click opens
-/// the space switcher.
-struct SpaceContextTab: View {
-    @Environment(MacModel.self) private var model
-    @Environment(BrowserState.self) private var browser
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.self) private var environment
-    @State private var switching = false
-    @State private var hovering = false
-    /// The sidebar's width, when a drag on the tab should resize the sidebar as the edge under it does.
-    var resizing: Binding<Double>?
-
-    static let width: CGFloat = 14
-
-    var body: some View {
-        if !browser.isIncognito, let space = browser.currentSpace {
-            let style = SpaceStyle(space, scheme: scheme)
-            let tint = style.tint
-            // The capsule is the space's color, a little deeper at the bottom; the name reads at 4.5:1 on both ends.
-            let top = tint.resolve(in: environment)
-            let bottom = Contrast.mix(top, Color.Resolved(red: 0, green: 0, blue: 0), 0.15)
-            let text = Color(Contrast.legible(Color.Resolved(red: 1, green: 1, blue: 1), on: [top, bottom]))
-            Button { switching.toggle() } label: {
-                SidewaysLayout {
-                    Text(space.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        .tracking(0.4)
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .rotationEffect(.degrees(90))
-                }
-                .frame(width: Self.width)
-                .frame(maxHeight: 132)
-                .foregroundStyle(text)
-                .background {
-                    Capsule()
-                        .fill(LinearGradient(colors: [Color(top), Color(bottom)], startPoint: .top, endPoint: .bottom))
-                        .overlay(Capsule().strokeBorder(.white.opacity(SidebarTint.highlightOpacity), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(hovering ? 0.25 : 0.15), radius: hovering ? 5 : 3, y: 1)
-                }
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .modifier(SidebarResizing(width: resizing, minimumDistance: 3))
-            .onHover { hovering = $0 }
-            .glassTooltip("Switch Space", edge: .trailing, dismissOn: browser.spaceID)
-            .popover(isPresented: $switching, arrowEdge: .trailing) {
-                SpaceSwitcher { switching = false }.environment(model).environment(browser)
-            }
-            .onChange(of: browser.spaceID) { switching = false }
-            .motion(.quick, value: hovering)
-            .animation(reduceMotion ? nil : SidebarGlass.switchAnimation, value: space.id)
-            .accessibilityLabel("\(space.title) Space")
-            .accessibilityHint("Shows every space to switch to")
-            // UI tests read the tint the sidebar is drawing, as its top stop's color.
-            .accessibilityValue(UITestMode.isActive ? Self.probe(style.tintRGBA) : "")
-            .accessibilityIdentifier("sidebar.contextTab")
-        }
-    }
-}
-
-extension SpaceContextTab {
-    static func probe(_ color: WindowTheme.RGBA) -> String {
+enum SidebarTintProbe {
+    /// What UI tests read to see the tint the sidebar is drawing: its top stop's color.
+    static func value(_ color: WindowTheme.RGBA) -> String {
         let top = SidebarTint(color: color).stops[0].color
         return String(format: "%.3f,%.3f,%.3f", top.red, top.green, top.blue)
-    }
-}
-
-/// Lays out its one subview turned a quarter turn: the subview is measured lying down and the layout takes its
-/// height as width and its width as height. The subview draws itself turned (`rotationEffect`).
-private struct SidewaysLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let view = subviews.first else { return .zero }
-        let size = view.sizeThatFits(ProposedViewSize(width: proposal.height, height: proposal.width))
-        return CGSize(width: size.height, height: size.width)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let view = subviews.first else { return }
-        let size = view.sizeThatFits(ProposedViewSize(width: bounds.height, height: bounds.width))
-        view.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
-                   proposal: ProposedViewSize(width: size.width, height: size.height))
     }
 }
 
@@ -407,10 +433,11 @@ enum SidebarLayout: String, CaseIterable, Identifiable {
     }
 }
 
-/// The auto-collapsing sidebar: the rail in its own 72 pt column, opening over the page to the full sidebar. It
+/// The auto-collapsing sidebar: the rail in its own 80 pt column, opening over the page to the full sidebar. It
 /// widens first and then shows the rows; closing, the rows go first and then it narrows.
 struct AutoCollapseSidebar: View {
     @Environment(BrowserState.self) private var browser
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let expandedWidth: Double
     @State private var hovering = false
@@ -425,6 +452,8 @@ struct AutoCollapseSidebar: View {
     private var wantsOpen: Bool { (hovering && !acted) || browser.libraryPanelPresented }
 
     var body: some View {
+        let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
+        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true)
         ZStack(alignment: .topLeading) {
             SidebarRail { if hovering { acted = true } }
                 .opacity(showsFull ? 0 : 1)
@@ -432,21 +461,17 @@ struct AutoCollapseSidebar: View {
                 .accessibilityHidden(showsFull)
             if expanded {
                 SidebarView()
-                    .frame(width: expandedWidth)
+                    .frame(width: expandedWidth - glassPanelInset)
                     .opacity(showsFull ? 1 : 0)
                     .allowsHitTesting(showsFull)
             }
         }
-        .frame(width: expanded ? expandedWidth : SidebarRail.width, alignment: .leading)
+        .environment(\.insideGlassPanel, true)
+        // One glass card for the rail and the sidebar it opens to: the card widens, then the rows show.
+        .frame(width: expanded ? expandedWidth - glassPanelInset : SidebarRail.width - 2 * glassPanelInset, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
-        // Open, the sidebar lies over the page: the page blurs through it as the desktop does through the window.
-        .background { if expanded { WindowBackdrop(blending: .withinWindow) } }
-        .clipped()
-        .shadow(color: .black.opacity(expanded ? 0.22 : 0), radius: 18, x: 4)
-        // Open, the space's name rides the open sidebar's edge; the rail itself already shows every space.
-        .overlay(alignment: .trailing) {
-            if showsFull { SpaceContextTab().offset(x: SpaceContextTab.width / 2).transition(.opacity) }
-        }
+        .clipShape(glassPanelShape)
+        .glassPanel(glassPanelShape, color: style.tintRGBA, base: style.background)
         .onHover { inside in
             hovering = inside
             if !inside { acted = false }
@@ -502,7 +527,8 @@ struct AutoCollapseSidebar: View {
 /// The collapsed sidebar: every space's icon (the current one raised in its color), the current space's pinned
 /// tabs and folders, and New Tab.
 struct SidebarRail: View {
-    static let width: CGFloat = 72
+    /// The rail's column: a card wide enough for the traffic lights in its top corner, and its 6 pt gaps.
+    static let width: CGFloat = 80
 
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
@@ -515,7 +541,7 @@ struct SidebarRail: View {
         let pinned = browser.currentSpace.map { model.pinnedItems(in: $0) } ?? []
         VStack(spacing: 6) {
             // The traffic lights' corner, and a place to drag the window by.
-            Color.clear.frame(height: 40).contentShape(Rectangle()).gesture(WindowDragGesture())
+            Color.clear.frame(height: 32).contentShape(Rectangle()).gesture(WindowDragGesture())
             ForEach(model.sidebar.spaces) { space in
                 RailButton(selected: space.id == browser.spaceID, tint: SpaceStyle(space, scheme: appearance).tint) {
                     acted()
@@ -536,6 +562,9 @@ struct SidebarRail: View {
                         Text("No pins").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 4)
                     }
                 }
+                // The scroll view's full width and a margin, so it doesn't clip the beads' shadows.
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
             }
             .scrollIndicators(.never)
             RailButton(selected: false, tint: style.tint) {
@@ -547,11 +576,11 @@ struct SidebarRail: View {
             .accessibilityLabel("New Tab")
         }
         .padding(.bottom, 8)
-        .frame(width: Self.width)
+        .frame(width: Self.width - 2 * glassPanelInset)
         .frame(maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, appearance)
         .foregroundStyle(style.foreground, style.secondaryOnFills)
-        .background { SidebarGlass(color: style.tintRGBA, base: style.background) }
+
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar, collapsed")
         .accessibilityIdentifier("sidebar.rail")
@@ -587,7 +616,7 @@ private struct RailItem: View {
     }
 }
 
-/// A 36 pt rail button; selected, it's raised and filled with the space's color.
+/// A 40 pt glass bead; selected, it's white.
 private struct RailButton<Label: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selected: Bool
@@ -599,13 +628,10 @@ private struct RailButton<Label: View>: View {
     var body: some View {
         Button(action: action) {
             label
-                .frame(width: 36, height: 36)
-                .background {
-                    RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                        .fill(selected ? AnyShapeStyle(tint.opacity(0.35)) : AnyShapeStyle(hovering ? SidebarStyle.hover : .clear))
-                        .shadow(color: .black.opacity(selected ? 0.2 : 0), radius: 4, y: 2)
-                }
-                .offset(y: selected && !reduceMotion ? -1 : 0)
+                .selectedInk(selected)
+                .frame(width: 40, height: 40)
+                .background { GlassBead(shape: Circle(), selected: selected).opacity(selected || hovering ? 1 : 0.8) }
+                .offset(y: hovering && !reduceMotion ? -1 : 0)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

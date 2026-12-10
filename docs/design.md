@@ -42,20 +42,27 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 
 ## Glass sidebar
 
-- The sidebar is glass: the window's one blur (`WindowBackdrop`) shows through it, and the space's tint lies on top
-  (`SidebarGlass`, [`GlassSidebar.swift`](../Apps/macOS/Views/GlassSidebar.swift)). Never add a blur view per row.
+- The sidebar is a glass card floating 6 pt in from the window's edges, its corners concentric with the window's
+  (`glassPanel`, [`GlassSidebar.swift`](../Apps/macOS/Views/GlassSidebar.swift)). The glass is in the lighting, not
+  in more blur: a thin material, the space's tint (`SidebarGlass`), a soft inner glow of the tint, a 2 pt rim lit
+  from the top and a deep two-layer shadow. Never add a blur view per row. 6 pt, not the page card's 8, keeps the
+  card's corner curve clear of the traffic lights.
+- Inside the card everything is a glass bead or pill (`GlassBead`): a white sheen top to bottom, a rim lit from the
+  top and a small shadow. The one solid white pill is the open tab (dark ink, `selectedInk`); pinned tabs and
+  folders are glass pills at rest, Today rows turn to glass under the pointer. Favorites are rounded beads washed
+  with the site's color, the address field is a flat pill, the space dots are 26 pt beads with the current one
+  white.
 - The tint is four vertical stops from the space's color (`SidebarTint` in BoazKit): the color at 24% at the top,
-  40% toward gray at 13% (30% down), 70% toward black at 12% (62%), 85% toward black at 36% at the bottom, under a
-  1 pt white top edge at 32%. Text is measured over the tint as well as the backdrop (`SpaceStyle(glass: true)`).
+  40% toward gray at 13% (30% down), 70% toward black at 12% (62%), 85% toward black at 36% at the bottom, under
+  the card's rim. Text is measured over the tint as well as the backdrop (`SpaceStyle(glass: true)`).
 - A space switch moves the tint's stops and cross-fades the rows in one 0.28 s ease-out
   (`SidebarGlass.switchAnimation`). Incognito tints with its violet. Reduce Transparency makes the sidebar solid,
-  the window background 8% toward the space color; Increase Contrast adds a 1 pt edge and takes the label color.
-- The space's name rides the sidebar's outer edge, turned on its side (`SpaceContextTab`); it and the header's
-  chevron open the space switcher. Flyouts and tooltips are glass too and close when the space changes; tooltips
-  wait 300 ms.
-- Settings › Theme › Sidebar: Expanded (the default) or Auto-collapse, a 72 pt rail that opens over the page after
-  the pointer rests on it for 300 ms and closes 200 ms after it leaves (the keyboard works the rail's own buttons). It widens with
-  a spring (response 0.35, damping 0.86, `AutoCollapseSidebar.spring`) and then shows its rows; closing, the rows go
+  the window background 8% toward the space color; Increase Contrast adds a 2 pt edge and takes the label color.
+- The header's chevron opens the space switcher. Flyouts and tooltips are glass too and close when the space
+  changes; tooltips wait 300 ms.
+- Settings › Theme › Sidebar: Expanded (the default) or Auto-collapse, an 80 pt rail of 40 pt glass beads (the selected one white) that opens over the page after
+  the pointer rests on it for 300 ms and closes 200 ms after it leaves (the keyboard works the rail's own buttons). The rail and the
+  sidebar it opens to are one glass card, which widens with a spring (response 0.35, damping 0.86, `AutoCollapseSidebar.spring`) and then shows its rows; closing, the rows go
   first. A click in the rail just does what it asks, without opening it.
 
 ## Motion

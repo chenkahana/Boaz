@@ -1,10 +1,10 @@
 import XCTest
 
-/// The glass sidebar: a space switch re-tints the whole sidebar, and the context tab opens the space switcher.
+/// The glass sidebar: a space switch re-tints the whole sidebar, and the header's chevron opens the space switcher.
 /// The standard fixture gives Work the Sky palette and Personal the Peach one.
 final class GlassSidebarUITests: BoazUITestCase {
-    /// The context tab carries the sidebar's tint as its value in UI test mode.
-    private var tint: XCUIElement { element("sidebar.contextTab") }
+    /// The header's Switch Space chevron carries the sidebar's tint as its value in UI test mode.
+    private var tint: XCUIElement { element("sidebar.switchSpace") }
 
     private func tintValue() -> String { tint.value as? String ?? "" }
 
@@ -35,19 +35,17 @@ final class GlassSidebarUITests: BoazUITestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [back], timeout: 3), .completed, "Work's tint didn't come back")
     }
 
-    func testContextTabOpensTheSpaceSwitcher() {
+    func testChevronOpensTheSpaceSwitcher() {
         launch()
         XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
-        let tab = element("sidebar.contextTab")
-        XCTAssertTrue(tab.waitForExistence(timeout: 5), "No context tab on the sidebar's edge")
-        XCTAssertEqual(tab.label, "Work Space")
-        tab.click()
+        let chevron = element("sidebar.switchSpace")
+        XCTAssertTrue(chevron.waitForExistence(timeout: 5), "No Switch Space chevron in the header")
+        chevron.click()
         let personal = app.buttons["Personal Space"].firstMatch
         XCTAssertTrue(personal.waitForExistence(timeout: 5), "The space switcher didn't open")
         personal.click()
         XCTAssertTrue(waitForSpace("Personal", timeout: 5), "Picking Personal in the switcher didn't switch")
         XCTAssertTrue(waitForDisappearance(app.descendants(matching: .any)["sidebar.spaceSwitcher"].firstMatch),
                       "The switcher outlived the space switch")
-        XCTAssertEqual(tab.label, "Personal Space")
     }
 }

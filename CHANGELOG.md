@@ -8,11 +8,11 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
-- Mac: The sidebar is glass, tinted by the space. The page and desktop blur through it, and the space's color
-  washes it from top to bottom; switching space moves the whole sidebar to the new color in one motion. With Reduce
+- Mac: The sidebar is a floating glass card, tinted by the space and lit from its top edge. The open tab is a white
+  pill, pinned tabs are glass pills, and favorites and space dots are glass beads; switching space moves the whole
+  sidebar to the new color in one motion. With Reduce
   Transparency it turns solid, with Reduce Motion the switch cuts, and Incognito keeps its violet.
-- Mac: The space's name runs along the sidebar's edge. Click it, or the chevron beside the space's name, to see
-  every space and switch. Dragging the name resizes the sidebar, as its edge does.
+- Mac: Click the chevron beside the space's name to see every space and switch.
 - Mac: The address field shows its shortcut (⌘L, or ⌘T with no tab open), and the space dots' names show in a glass
   tooltip.
 

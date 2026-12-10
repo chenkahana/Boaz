@@ -145,7 +145,7 @@ struct SidebarView: View {
         // takes the system's label color.
         .foregroundStyle(browser.isIncognito ? .white : contrast == .increased ? style.highContrastForeground : style.foreground,
                          browser.isIncognito ? Color(white: 0.78) : style.secondaryOnFills)
-        .background { SidebarGlass(color: glassColor, base: browser.isIncognito ? Color(white: 0.09) : style.background) }
+        .glassPanel(glassPanelShape, color: glassColor, base: browser.isIncognito ? Color(white: 0.09) : style.background)
         .background {
             HorizontalSwipeReader { dx in
                 swipe = max(-90, min(90, dx * 0.4))
@@ -168,7 +168,7 @@ private struct SidebarTopBar: View {
         let page = browser.activePage
         let keys = browser.model.keyBindings
         HStack(spacing: 2) {
-            Spacer().frame(width: fullScreen ? 6 : 70) // traffic lights, hidden in full screen
+            Spacer().frame(width: fullScreen ? 6 : 64) // traffic lights, hidden in full screen
             HoverIconButton(symbol: "sidebar.left", help: "Toggle Sidebar", hint: keys.hint("Toggle Sidebar", .toggleSidebar)) {
                 browser.toggleSidebar()
             }
@@ -199,6 +199,8 @@ private struct SidebarTopBar: View {
         }
         .frame(height: 40)
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+        // Level with the traffic lights, which sit in the floating sidebar's top corner.
+        .padding(.top, -glassPanelInset)
         .onAppear { fullScreen = browser.window?.styleMask.contains(.fullScreen) == true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
             if note.object as? NSWindow === browser.window { fullScreen = true }
@@ -288,13 +290,12 @@ private struct AddressPill: View {
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 8).frame(height: SidebarStyle.rowHeight)
-            .background(hovering ? SidebarStyle.selection() : SidebarStyle.hover,
-                        in: .rect(cornerRadius: Radius.row, style: .continuous))
+            .padding(.horizontal, 12).frame(height: SidebarStyle.rowHeight)
+            .background { GlassBead(shape: Capsule(), raised: false).brightness(hovering ? 0.03 : 0) }
             .overlay(alignment: .bottom) {
-                if showsProgress { PillProgress().transition(.opacity) }
+                if showsProgress { PillProgress().padding(.horizontal, 10).transition(.opacity) }
             }
-            .clipShape(.rect(cornerRadius: Radius.row, style: .continuous))
+            .clipShape(Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -399,15 +400,17 @@ private struct FavoriteTile: View {
         // The icon's own color, once its icon is known; a black, white or gray icon keeps the neutral fill.
         let color = Favicons.shared.resolved(for: tab.url)?.color
         // Flat at rest; only hovering lifts a tile.
+        let tile = RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous)
         return SiteMonogram(url: tab.url, tint: tint, size: 24)
                 .frame(maxWidth: .infinity).frame(height: 44)
-                .background(color.map { $0.opacity(active ? 0.42 : 0.24) }
-                                ?? (active ? SidebarStyle.selection() : SidebarStyle.hover),
-                            in: .rect(cornerRadius: Radius.tile, style: .continuous))
+                // A glass bead washed with the site's color; the open one is white.
+                .background {
+                    GlassBead(shape: tile, selected: active)
+                        .overlay { if !active, let color { tile.fill(color.opacity(0.22)) } }
+                }
                 .overlay {
                     if targeted { RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).strokeBorder(tint, lineWidth: 2) }
                 }
-                .shadow(color: .black.opacity(hovering ? 0.12 : 0), radius: 4, y: 2)
                 .offset(y: hovering && !reduceMotion ? -1 : 0)
                 .animation(SidebarStyle.motion, value: hovering)
                 .animation(SidebarStyle.motion, value: active)
@@ -512,6 +515,7 @@ private struct SpaceHeader: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.sidebarTextSize) private var textSize
     @Environment(MacModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     let space: Space
     @State private var hovering = false
     @State private var switching = false
@@ -535,6 +539,8 @@ private struct SpaceHeader: View {
             .help("Switch Space")
             .accessibilityLabel("Switch Space")
             .accessibilityIdentifier("sidebar.switchSpace")
+            // UI tests read the tint the sidebar is drawing from here.
+            .accessibilityValue(UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : "")
             .popover(isPresented: $switching, arrowEdge: .trailing) {
                 SpaceSwitcher { switching = false }.environment(model).environment(browser)
             }
@@ -706,6 +712,9 @@ struct ItemRow: View {
     /// A folder in Today (`MacModel.isGroup`).
     private var isGroup: Bool { model.isGroup(item) }
 
+    /// A top-level pinned tab or folder: drawn as a glass pill even at rest, as the reference's nav items are.
+    private var pinnedPill: Bool { depth == 0 && model.isPinned(item) && !isGroup }
+
     var body: some View {
         VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
             row
@@ -794,10 +803,14 @@ struct ItemRow: View {
         }
         .padding(.trailing, 4)
         .frame(height: SidebarStyle.rowHeight)
+        // The active tab is the one white pill; a pinned tab or folder is a glass pill, and a Today row turns to glass
+        // under the pointer.
+        .selectedInk(active)
         .background {
-            RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
-                .fill(active ? SidebarStyle.selection(increasedContrast: contrast == .increased)
-                      : hovering ? SidebarStyle.hover : .clear)
+            if active || hovering || pinnedPill {
+                GlassBead(shape: Capsule(), selected: active, raised: active || pinnedPill)
+                    .opacity(active || pinnedPill ? 1 : 0.8)
+            }
         }
         // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one already
         // unloaded leaves Pinned.
@@ -1068,7 +1081,7 @@ private struct SidebarBottomBar: View {
             }
             Spacer(minLength: 4)
             if !browser.isIncognito {
-                HStack(spacing: 10) {
+                HStack(spacing: 6) {
                     ForEach(model.sidebar.spaces) { space in SpaceDot(space: space) }
                 }
             }
@@ -1114,8 +1127,10 @@ private struct SpaceDot: View {
                 }
             }
             .foregroundStyle(selected ? .primary : .secondary)
-            .frame(width: 24, height: 24)
-            .background(selected ? SidebarStyle.selection() : hovering ? SidebarStyle.hover : .clear, in: .circle)
+            .selectedInk(selected)
+            .frame(width: 26, height: 26)
+            // A row of glass beads; the current space's is white.
+            .background { GlassBead(shape: Circle(), selected: selected).opacity(selected || hovering ? 1 : 0.75) }
             .animation(SidebarStyle.motion, value: hovering)
             .animation(SidebarStyle.motion, value: selected)
             .contentShape(Circle())

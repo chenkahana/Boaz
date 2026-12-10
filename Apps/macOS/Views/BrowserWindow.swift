@@ -53,9 +53,6 @@ struct BrowserWindow: View {
                 } else if browser.sidebarVisible {
                     SidebarView()
                         .frame(width: sidebarWidth)
-                        // In the gutter between the sidebar and the page.
-                        // A drag on it still resizes the sidebar, as the edge under it does.
-                        .overlay(alignment: .trailing) { SpaceContextTab(resizing: $sidebarWidth).offset(x: 6) }
                         .zIndex(1)
                         .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     SidebarResizeHandle(width: $sidebarWidth)
@@ -344,13 +341,9 @@ private struct PeekingSidebar: View {
                     if inside { withMotion(.emphasized) { browser.sidebarPeeking = true } }
                 }
             if browser.sidebarPeeking {
+                // The sidebar is its own floating glass card; here it floats over the page.
                 SidebarView()
                     .frame(width: width)
-                    .background { WindowBackdrop(blending: .withinWindow) }
-                    .clipShape(.rect(cornerRadius: Radius.card, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(.white.opacity(0.25)))
-                    .shadow(color: .black.opacity(0.3), radius: 24, x: 6)
-                    .padding(6)
                     .onHover { inside in
                         if !inside { withMotion(.emphasized) { browser.sidebarPeeking = false } }
                     }
