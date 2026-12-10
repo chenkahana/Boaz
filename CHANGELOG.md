@@ -4,6 +4,15 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-10
+
+### Fixed
+
+- Mac: Pages that restyle constantly, like yad2's apartment map, are much smoother to zoom and pan.
+  Boaz's Chromium is now built the way Chrome is (official build with link-time and profile-guided optimization),
+  which halves the time pages spend recalculating style: 150 ms to 70 ms on a yad2-sized page, against 77 ms in
+  Chrome.
+
 ## [0.5.0] - 2026-12-08
 
 ### Fixed

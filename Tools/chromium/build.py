@@ -172,6 +172,16 @@ def main():
     if not settings.exists():
         with settings.open("x") as stream:
             stream.write(contents)
+    if values.get("chrome_pgo_phase") == 2:
+        # The source tarball names Chrome's PGO profile but doesn't carry it; fetch it from Chromium's public bucket.
+        name = (source / "chrome/build/mac-arm.pgo.txt").read_text().strip()
+        profile = source / "chrome/build/pgo_profiles" / name
+        if not profile.is_file():
+            partial = profile.with_name(name + ".part")
+            subprocess.run(["curl", "-sfL", "-o", str(partial),
+                            "https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/" + name],
+                           check=True)
+            partial.rename(profile)
     if args.configure or not (output / "build.ninja").exists():
         subprocess.run([str(gn), "gen", str(output), "--fail-on-unused-args"],
                        cwd=source, env=env, check=True)
