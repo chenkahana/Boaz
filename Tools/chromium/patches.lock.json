@@ -1112,6 +1112,17 @@
           "after": "a3b98e7b43c2dfdcc76aad3d8f1a18041edd46008b08ca96d0e2ebc22c8382ef"
         }
       ]
+    },
+    {
+      "file": "patches/native-udp-close-connected-only.patch",
+      "sha256": "3efe2851e0df71ad8042179b7d41af7cb03b70b4a19488b83392ab7c3ad1b366",
+      "files": [
+        {
+          "path": "net/socket/udp_socket_posix.cc",
+          "before": "a3b98e7b43c2dfdcc76aad3d8f1a18041edd46008b08ca96d0e2ebc22c8382ef",
+          "after": "27045cc18fd0b43db506471792ead69f79508b8888b8db483ec41eb8d381aa39"
+        }
+      ]
     }
   ]
 }
