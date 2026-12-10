@@ -453,7 +453,9 @@ final class BrowserState {
     private let maxLivePages = 10
     #if BOAZ_CHROMIUM
     /// A frozen page keeps its memory: 30 Wikipedia articles measured 3.6 GB across Boaz's processes (~110 MB each).
-    private let maxResidentPages = 20
+    /// Pages stay resident up to a fifth of the Mac's memory at that size, never fewer than 20 (67 on 36 GB): past
+    /// the limit a page closes and reloads when you come back. Memory pressure still closes frozen pages earlier.
+    private let maxResidentPages = max(20, Int(ProcessInfo.processInfo.physicalMemory / 5 / (110 << 20)))
     #endif
 
     init(incognito: Bool) {

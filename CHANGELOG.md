@@ -4,6 +4,14 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-10
+
+### Changed
+
+- Mac: Switching back to a tab reloads it far less. Boaz keeps as many pages in memory as your Mac's memory allows
+  (a fifth of it, at least 20 pages), up from 20 on every Mac, so a 36 GB Mac keeps about 67 before it reloads one.
+  When memory runs low, pages still close early.
+
 ## [0.5.0] - 2026-12-08
 
 ### Fixed
