@@ -1673,6 +1673,8 @@ final class BrowserState {
         }
         if event == BOAZ_HOST_PAGE_CHANGED, !entry.value.state.isLoading,
            cancelledEvictionsAwaitingLoad.remove(id) != nil {
+            // The reason this page was skipped is gone. Keep other failed candidates excluded.
+            skippedResidencyUnloads.remove(id)
             closeIdlePages(retryingSharedEviction: true)
         }
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
