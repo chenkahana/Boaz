@@ -1,13 +1,13 @@
 {
   "configuration": "BoazDevelopment",
-  "purpose": "Native host feasibility, not performance or release acceptance",
+  "purpose": "The Chromium the Mac DMG ships: optimized like Chrome (official build, ThinLTO, PGO)",
   "gn_args": {
     "root_extra_deps": [
       "//boaz:host"
     ],
     "target_cpu": "arm64",
     "is_debug": false,
-    "is_official_build": false,
+    "is_official_build": true,
     "is_component_build": false,
     "dcheck_always_on": false,
     "enable_expensive_dchecks": false,
@@ -15,8 +15,8 @@
     "blink_symbol_level": 0,
     "v8_symbol_level": 0,
     "enable_dsyms": false,
-    "use_thin_lto": false,
-    "chrome_pgo_phase": 0,
+    "use_thin_lto": true,
+    "chrome_pgo_phase": 2,
     "use_lld": true,
     "use_system_xcode": true,
     "use_remoteexec": false,
