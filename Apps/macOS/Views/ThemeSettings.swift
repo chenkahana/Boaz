@@ -6,6 +6,7 @@ import SwiftUI
 struct ThemeSettings: View {
     @Environment(MacModel.self) private var model
     @AppStorage(Preferences.sidebarTextSizeKey) private var sidebarTextSize = SidebarStyle.defaultTextSize
+    @AppStorage(Preferences.sidebarLayoutKey) private var sidebarLayout = SidebarLayout.expanded
     @State private var spaceID: String?
 
     private var space: Space? { model.space(spaceID) ?? model.sidebar.spaces.first }
@@ -30,12 +31,20 @@ struct ThemeSettings: View {
                 Text("Changes show in every window right away and sync with the space.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Sidebar") {
+            Section {
+                Picker("Sidebar", selection: $sidebarLayout) {
+                    ForEach(SidebarLayout.allCases) { Text($0.label).tag($0) }
+                }
                 Picker("Sidebar Text Size", selection: $sidebarTextSize) {
                     Text("Small").tag(14.0)
                     Text("Medium").tag(15.0)
                     Text("Large").tag(17.0)
                 }
+            } header: {
+                Text("Sidebar")
+            } footer: {
+                Text("Auto-collapse folds the sidebar to a narrow rail that opens over the page when you rest the pointer on it.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

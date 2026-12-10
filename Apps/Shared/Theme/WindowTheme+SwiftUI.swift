@@ -35,10 +35,16 @@ extension WindowTheme.RGBA {
 struct SpaceStyle {
     let theme: WindowTheme?
     let dark: Bool
+    /// Text is measured over the Mac's glass sidebar tint as well as the backdrop.
+    let glass: Bool
+    /// Reduce Transparency: the glass sidebar is solid (`SidebarTint.solid`), and its text is measured on that.
+    let solid: Bool
 
-    init(_ space: Space?, scheme: ColorScheme) {
+    init(_ space: Space?, scheme: ColorScheme, glass: Bool = false, solid: Bool = false) {
         theme = space?.theme
         dark = (Self.fixedScheme(theme) ?? scheme) == .dark
+        self.glass = glass
+        self.solid = solid
     }
 
     /// The appearance an Arc theme pins its space to on the Mac (a light theme stays light in Dark Mode, as in
@@ -59,10 +65,23 @@ struct SpaceStyle {
 
     var background: Color { theme?.color("background", dark: dark)?.color.opacity(1) ?? Theme.indigo(3) }
     var tint: Color { theme?.primaryColorPalette?["midTone"]?.color ?? Theme.brand }
+    /// `tint` as components: the color the Mac's glass sidebar tints from.
+    var tintRGBA: WindowTheme.RGBA {
+        if let accent = theme?.primaryColorPalette?["midTone"] { return accent }
+        let brand = Theme.brand.resolve(in: environment)
+        return WindowTheme.RGBA(red: Double(brand.red), green: Double(brand.green), blue: Double(brand.blue))
+    }
     /// Text on the backdrop: Arc's `title` role (its sidebar text color; `foregroundPrimary` is closer to an
     /// accent) where it reads at 4.5:1 (WCAG AA) on every part of the backdrop, else that color pushed toward
     /// black or white until it does.
     var foreground: Color { Color(primaryText) }
+
+    /// Increase Contrast's primary text: black or white (whichever the appearance uses) where it reads at 7:1 on the
+    /// backdrop, else the least shift toward the other that does.
+    var highContrastForeground: Color {
+        let label = dark ? Color.Resolved(red: 1, green: 1, blue: 1) : Color.Resolved(red: 0, green: 0, blue: 0)
+        return Color(Contrast.legible(label, on: backdrop, minimum: 7))
+    }
 
     /// Secondary text (headers, hints, captions): a step from `foreground` toward the backdrop, kept at 4.5:1.
     var secondary: Color {
@@ -84,10 +103,27 @@ struct SpaceStyle {
 
     private var primaryText: Color.Resolved { Contrast.legible(themeText.resolve(in: environment), on: backdrop) }
 
-    /// The gradient's stops as drawn: over the window's own background.
+    /// The text is light: the sidebar reads as dark, whatever the space's appearance, so glass beads on it take
+    /// their dark sheen.
+    var lightInk: Bool { Contrast.luminance(primaryText) > 0.5 }
+
+    /// The gradient's stops as drawn: over the window's own background, and under the glass tint's stops when the
+    /// text sits on the glass sidebar.
     private var backdrop: [Color.Resolved] {
         let base = (dark ? Color.black : Color.white).resolve(in: environment)
-        return stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base) }
+        let plain = stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base) }
+        guard glass else { return plain }
+        if solid {
+            let back = background.resolve(in: environment)
+            let fill = SidebarTint.solid(color: tintRGBA,
+                                         over: WindowTheme.RGBA(red: Double(back.red), green: Double(back.green), blue: Double(back.blue)))
+            return [Color.Resolved(red: Float(fill.red), green: Float(fill.green), blue: Float(fill.blue))]
+        }
+        let tint = SidebarTint(color: tintRGBA).stops.map {
+            Color.Resolved(red: Float($0.color.red), green: Float($0.color.green), blue: Float($0.color.blue),
+                           opacity: Float($0.color.alpha))
+        }
+        return plain.flatMap { stop in tint.map { Contrast.over($0, stop) } }
     }
 
     private var environment: EnvironmentValues {

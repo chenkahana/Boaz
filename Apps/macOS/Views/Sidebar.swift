@@ -62,6 +62,11 @@ enum SidebarStyle {
     static func selection(increasedContrast: Bool = false) -> Color { .primary.opacity(increasedContrast ? 0.24 : 0.12) }
     /// Half the selection.
     static let hover = Color.primary.opacity(0.06)
+    /// The open tab's and the hover wash's corner.
+    nonisolated static let selectionRadius: CGFloat = 12
+    /// How far the open tab runs past its row to reach the page: the sidebar's 8 pt inner margin, the 6 pt resize
+    /// handle, and 1 pt over the page card's edge.
+    nonisolated static let pageReach: CGFloat = 15
     /// The one curve for hover, selection and list changes.
     static let motion = Motion.quick.animation
 }
@@ -96,13 +101,17 @@ struct SidebarView: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
 
     var body: some View {
         // An Arc theme pinned to light or dark keeps the sidebar in that appearance, as Arc does.
         let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance)
+        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance, glass: true,
+                               solid: reduceTransparency)
+        let glassColor = browser.isIncognito ? SidebarGlass.incognitoColor : style.tintRGBA
         VStack(alignment: .leading, spacing: 8) {
             SidebarTopBar()
             GeometryReader { proxy in
@@ -121,23 +130,36 @@ struct SidebarView: View {
                 } else if let space = browser.currentSpace {
                     SpaceColumn(space: space, tint: style.tint)
                         .id(space.id)
-                        .transition(reduceMotion ? .opacity : .push(from: browser.spaceEdge))
+                        // A cross-fade with a nudge from the side the space lies on; Reduce Motion cuts.
+                        .transition(reduceMotion ? .identity : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: browser.spaceEdge == .trailing ? 14 : -14)),
+                            removal: .opacity))
                 }
             }
+            .animation(reduceMotion ? nil : SidebarGlass.switchAnimation, value: browser.currentSpace?.id)
             .offset(x: swipe)
             .frame(maxHeight: .infinity, alignment: .top)
+            // Clipped above and below, not on the right: the open tab runs out to the page.
             .clipped()
+            .transformAnchorPreference(key: OpenTabAnchors.self, value: .bounds) { $0.list = $1 }
             SidebarBottomBar()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar.root")
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
+        // The open tab, docked beside the page, flowing into it (`ItemRow` marks where it is).
+        .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabMerge(anchors: $0) }
         .environment(\.colorScheme, appearance)
+        .environment(\.pageColorScheme, scheme)
+        // Incognito's text is always white on its violet, whatever space it falls back to.
+        .environment(\.glassBeadsOnDark, browser.isIncognito || style.lightInk)
         .environment(\.sidebarTextSize, textSize)
-        // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1.
-        .foregroundStyle(browser.isIncognito ? .white : style.foreground,
+        // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
+        // takes the system's label color.
+        .foregroundStyle(browser.isIncognito ? .white : contrast == .increased ? style.highContrastForeground : style.foreground,
                          browser.isIncognito ? Color(white: 0.78) : style.secondaryOnFills)
+        .glassPanel(glassPanelShape, color: glassColor, base: browser.isIncognito ? Color(white: 0.09) : style.background)
         .background {
             HorizontalSwipeReader { dx in
                 swipe = max(-90, min(90, dx * 0.4))
@@ -160,7 +182,7 @@ private struct SidebarTopBar: View {
         let page = browser.activePage
         let keys = browser.model.keyBindings
         HStack(spacing: 2) {
-            Spacer().frame(width: fullScreen ? 6 : 70) // traffic lights, hidden in full screen
+            Spacer().frame(width: fullScreen ? 6 : 64) // traffic lights, hidden in full screen
             HoverIconButton(symbol: "sidebar.left", help: "Toggle Sidebar", hint: keys.hint("Toggle Sidebar", .toggleSidebar)) {
                 browser.toggleSidebar()
             }
@@ -191,6 +213,8 @@ private struct SidebarTopBar: View {
         }
         .frame(height: 40)
         .background(Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()))
+        // Level with the traffic lights, which sit in the floating sidebar's top corner.
+        .padding(.top, -glassPanelInset)
         .onAppear { fullScreen = browser.window?.styleMask.contains(.fullScreen) == true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
             if note.object as? NSWindow === browser.window { fullScreen = true }
@@ -271,15 +295,21 @@ private struct AddressPill: View {
                     Image(systemName: "link").font(.system(size: ChromeType(base: textSize).scaled(11))).foregroundStyle(.secondary)
                         .onTapGesture { browser.copyActiveURL() }
                         .help(browser.model.keyBindings.hint("Copy URL", .copyURL))
+                } else if let shortcut = browser.model.keyBindings.shortcut(browser.activeTab == nil ? .newTab : .openLocation) {
+                    // The pill opens the command bar: its shortcut, so the keyboard way is in view.
+                    Text(shortcut.displayString)
+                        .font(SidebarStyle.sectionFont(size: textSize))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
                 }
             }
-            .padding(.horizontal, 8).frame(height: SidebarStyle.rowHeight)
-            .background(hovering ? SidebarStyle.selection() : SidebarStyle.hover,
-                        in: .rect(cornerRadius: Radius.row, style: .continuous))
+            .padding(.horizontal, 12).frame(height: SidebarStyle.rowHeight)
+            .background { GlassBead(shape: Capsule(), raised: false).brightness(hovering ? 0.03 : 0) }
             .overlay(alignment: .bottom) {
-                if showsProgress { PillProgress().transition(.opacity) }
+                if showsProgress { PillProgress().padding(.horizontal, 10).transition(.opacity) }
             }
-            .clipShape(.rect(cornerRadius: Radius.row, style: .continuous))
+            .clipShape(Capsule())
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -384,15 +414,17 @@ private struct FavoriteTile: View {
         // The icon's own color, once its icon is known; a black, white or gray icon keeps the neutral fill.
         let color = Favicons.shared.resolved(for: tab.url)?.color
         // Flat at rest; only hovering lifts a tile.
+        let tile = RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous)
         return SiteMonogram(url: tab.url, tint: tint, size: 24)
                 .frame(maxWidth: .infinity).frame(height: 44)
-                .background(color.map { $0.opacity(active ? 0.42 : 0.24) }
-                                ?? (active ? SidebarStyle.selection() : SidebarStyle.hover),
-                            in: .rect(cornerRadius: Radius.tile, style: .continuous))
+                // A glass bead washed with the site's color; the open one is white.
+                .background {
+                    GlassBead(shape: tile, selected: active)
+                        .overlay { if !active, let color { tile.fill(color.opacity(0.22)) } }
+                }
                 .overlay {
                     if targeted { RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).strokeBorder(tint, lineWidth: 2) }
                 }
-                .shadow(color: .black.opacity(hovering ? 0.12 : 0), radius: 4, y: 2)
                 .offset(y: hovering && !reduceMotion ? -1 : 0)
                 .animation(SidebarStyle.motion, value: hovering)
                 .animation(SidebarStyle.motion, value: active)
@@ -496,8 +528,11 @@ private struct SpaceColumn: View {
 private struct SpaceHeader: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.sidebarTextSize) private var textSize
+    @Environment(MacModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
     let space: Space
     @State private var hovering = false
+    @State private var switching = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -507,6 +542,23 @@ private struct SpaceHeader: View {
                 .onTapGesture(count: 2) { browser.spaceEditor = .init(spaceID: space.id) }
                 .help("Double-click to customize")
                 .accessibilityAddTraits(.isHeader)
+            Button { switching.toggle() } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: ChromeType(base: textSize).scaled(9), weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Switch Space")
+            .accessibilityLabel("Switch Space")
+            .accessibilityIdentifier("sidebar.switchSpace")
+            // UI tests read the tint the sidebar is drawing from here.
+            .accessibilityValue(UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : "")
+            .popover(isPresented: $switching, arrowEdge: .trailing) {
+                SpaceSwitcher { switching = false }.environment(model).environment(browser)
+            }
+            .onChange(of: browser.spaceID) { switching = false }
             Spacer()
             Menu {
                 SpaceMenu(space: space)
@@ -658,6 +710,8 @@ struct ItemRow: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sidebarTextSize) private var textSize
+    @Environment(\.selectionMergesIntoPage) private var merges
+    @Environment(\.pageColorScheme) private var pageScheme
     let item: SidebarItem
     let depth: Int
     let tint: Color
@@ -673,6 +727,7 @@ struct ItemRow: View {
 
     /// A folder in Today (`MacModel.isGroup`).
     private var isGroup: Bool { model.isGroup(item) }
+
 
     var body: some View {
         VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
@@ -762,10 +817,19 @@ struct ItemRow: View {
         }
         .padding(.trailing, 4)
         .frame(height: SidebarStyle.rowHeight)
+        // The open tab takes the page's color and flows into the page's card; floating over the page, it's a white
+        // pill. Other rows stay flat, with a faint wash under the pointer.
+        .selectedInk(active, scheme: merges ? pageScheme : .light)
+        .anchorPreference(key: OpenTabAnchors.self, value: .bounds) { active && merges ? OpenTabAnchors(tabs: [$0]) : OpenTabAnchors() }
         .background {
-            RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
-                .fill(active ? SidebarStyle.selection(increasedContrast: contrast == .increased)
-                      : hovering ? SidebarStyle.hover : .clear)
+            let shape = RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
+            if active && merges {
+                // Drawn by the sidebar (`OpenTabMerge`): the list's scroll view would cut it off at its edge.
+            } else if active {
+                GlassBead(shape: shape, selected: true)
+            } else if hovering {
+                shape.fill(SidebarStyle.hover)
+            }
         }
         // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one already
         // unloaded leaves Pinned.
@@ -1036,8 +1100,13 @@ private struct SidebarBottomBar: View {
             }
             Spacer(minLength: 4)
             if !browser.isIncognito {
-                HStack(spacing: 10) {
-                    ForEach(model.sidebar.spaces) { space in SpaceDot(space: space) }
+                // Too many spaces for a narrow sidebar: narrower slots, then the current space alone (the chevron and a
+                // sideways swipe still reach the others), so Library and New stay in. No scroll view: a sideways
+                // scroll over the sidebar switches spaces.
+                ViewThatFits(in: .horizontal) {
+                    SpacePill()
+                    SpacePill(slot: 22)
+                    SpacePill(slot: 30, currentOnly: true)
                 }
             }
             Spacer(minLength: 4)
@@ -1066,9 +1135,57 @@ private struct SidebarBottomBar: View {
     }
 }
 
+/// Every space in one Liquid Glass pill. The other spaces' icons are gray; the current one's is in color, on a white
+/// bead that slides to the space you pick.
+private struct SpacePill: View {
+    @Environment(MacModel.self) private var model
+    @Environment(BrowserState.self) private var browser
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// The bead's slide: a soft spring that settles without a bounce.
+    static let slide = Animation.spring(response: 0.38, dampingFraction: 0.86)
+
+    /// A fixed slot width when crowded; nil, slots from 30 to 42 pt.
+    var slot: CGFloat?
+    var currentOnly = false
+
+    var body: some View {
+        HStack(spacing: slot == nil ? 2 : 0) {
+            ForEach(model.sidebar.spaces.filter { !currentOnly || $0.id == browser.spaceID }) { space in
+                SpaceDot(space: space, slot: slot)
+            }
+        }
+        // The bead lies under every icon, so it slides behind the ones it passes, to the current space's slot.
+        .backgroundPreferenceValue(SpaceSlots.self) { slots in
+            GeometryReader { proxy in
+                if let id = browser.spaceID, let slot = slots[id].map({ proxy[$0] }) {
+                    GlassBead(shape: Capsule(), selected: true)
+                        .frame(width: slot.width, height: slot.height)
+                        .offset(x: slot.minX, y: slot.minY)
+                }
+            }
+        }
+        .padding(3)
+        .glassEffect(.regular, in: .capsule)
+        .animation(reduceMotion ? nil : Self.slide, value: browser.spaceID)
+    }
+}
+
+/// Where each space's slot lies in the pill, for the bead to slide to.
+private struct SpaceSlots: PreferenceKey {
+    nonisolated(unsafe) static var defaultValue: [Space.ID: Anchor<CGRect>] = [:]
+
+    nonisolated static func reduce(value: inout [Space.ID: Anchor<CGRect>], nextValue: () -> [Space.ID: Anchor<CGRect>]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
 private struct SpaceDot: View {
     @Environment(BrowserState.self) private var browser
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.self) private var environment
     let space: Space
+    let slot: CGFloat?
     @State private var hovering = false
 
     var body: some View {
@@ -1076,24 +1193,38 @@ private struct SpaceDot: View {
         Button { browser.switchSpace(to: space.id) } label: {
             Group {
                 if space.icon != nil {
-                    SpaceIcon(space: space, size: 13)
+                    SpaceIcon(space: space, size: 15)
                 } else {
-                    Circle().frame(width: 6, height: 6)
+                    Circle().frame(width: 7, height: 7)
                 }
             }
-            .foregroundStyle(selected ? .primary : .secondary)
-            .frame(width: 24, height: 24)
-            .background(selected ? SidebarStyle.selection() : hovering ? SidebarStyle.hover : .clear, in: .circle)
+            // In color only when current: a symbol takes the space's color, an emoji its own.
+            .foregroundStyle(selected ? onBead : Color.secondary)
+            .grayscale(selected ? 0 : 1)
+            .opacity(selected ? 1 : hovering ? 0.85 : 0.55)
+            .scaleEffect(selected ? 1.08 : 1)
+            // Wider than tall: 7.5 pt above and below the icon, up to 13.5 pt each side, down to 7.5 when crowded.
+            .frame(minWidth: slot ?? 30, maxWidth: slot ?? 42)
+            .frame(height: 30)
+            .background {
+                if hovering && !selected { Capsule().fill(SidebarStyle.hover) }
+            }
             .animation(SidebarStyle.motion, value: hovering)
-            .animation(SidebarStyle.motion, value: selected)
-            .contentShape(Circle())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .anchorPreference(key: SpaceSlots.self, value: .bounds) { [space.id: $0] }
         .accessibilityLabel(space.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovering = $0 }
-        .help(space.title)
+        .glassTooltip(space.title, dismissOn: browser.spaceID)
         .contextMenu { SpaceMenu(space: space) }
+    }
+
+    /// The space's color, darkened as little as it takes to read at 3:1 on the white bead (a white theme color).
+    private var onBead: Color {
+        let white = Color.Resolved(red: 1, green: 1, blue: 1)
+        return Color(Contrast.legible(SpaceStyle(space, scheme: .light).tint.resolve(in: environment), on: [white], minimum: 3))
     }
 }
 
@@ -1148,11 +1279,13 @@ private struct MouseDownReader: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ReaderView {
         let view = ReaderView()
-        view.action = action
+        updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: ReaderView, context: Context) { view.action = action }
+    func updateNSView(_ view: ReaderView, context: Context) {
+        view.action = context.environment.sidebarAcceptsClicks ? action : nil
+    }
 
     final class ReaderView: NSView {
         var action: (() -> Void)?

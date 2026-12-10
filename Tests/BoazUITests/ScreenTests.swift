@@ -470,10 +470,26 @@ final class ScreenTests: BoazUITestCase {
     private func openSidebarTab(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let row = sidebar.buttons[title].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "No \(title) row in the sidebar", file: file, line: line)
+        scrollIntoView(row)
         row.click()
         let page = mainWindow.webViews.firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 10), "\(title) didn't open a page", file: file, line: line)
         return page
+    }
+
+    /// Scrolls the sidebar's list until `row` is inside it. XCUITest reports a row below the fold as hittable and
+    /// clicks where it would be, which at the minimum window size is the bottom bar.
+    private func scrollIntoView(_ row: XCUIElement) {
+        guard let list = sidebar.scrollViews.allElementsBoundByIndex
+            .filter({ $0.exists && $0.frame.minX <= row.frame.midX && row.frame.midX <= $0.frame.maxX })
+            .max(by: { $0.frame.height < $1.frame.height }) else { return }
+        var step: CGFloat = row.frame.midY > list.frame.midY ? -80 : 80
+        for _ in 0..<8 {
+            guard !list.frame.contains(row.frame) else { return }
+            let before = abs(row.frame.midY - list.frame.midY)
+            list.scroll(byDeltaX: 0, deltaY: step)
+            if abs(row.frame.midY - list.frame.midY) > before { step = -step }
+        }
     }
 
     /// Right-clicks the space's title in the sidebar and chooses `item` from its menu.

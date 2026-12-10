@@ -23,10 +23,11 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 
 ## Fills
 
-- Selection is one flat fill: the label color at 12% (24% with Increase Contrast). Hover is half that, 6%.
-- No glow, shadow or border on a selected row or tile. A drop target may outline itself in the space's tint.
-- Favorites are flat tiles in their icon's main color at 24% (42% selected), or the hover fill (the selection fill)
-  for black, white and gray icons, and until an icon loads; only hovering lifts one (1 pt and a soft shadow).
+- Outside the glass sidebar (flyouts, lists, Settings), selection is one flat fill: the label color at 12% (24% with
+  Increase Contrast). Hover is half that, 6%. No glow, shadow or border on a selected row. A drop target may outline
+  itself in the space's tint.
+- In the glass sidebar, tab rows stay flat, and favorites, the address field, the rail and the space bead are glass
+  beads with a rim and a small shadow: see [Glass sidebar](#glass-sidebar).
 
 ## Contrast
 
@@ -40,13 +41,46 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 - The window wears the space's theme (Customize Space) and nothing else: pages never tint the sidebar.
 - Grain and the light streak from the top corner are theme options (Customize Space), off by default.
 
+## Glass sidebar
+
+- The sidebar is a glass card floating 6 pt in from the window's edges, its corners concentric with the window's
+  (`glassPanel`, [`GlassSidebar.swift`](../Apps/macOS/Views/GlassSidebar.swift)). The glass is in the lighting, not
+  in more blur: a thin material, the space's tint (`SidebarGlass`), a soft inner glow of the tint, a 2 pt rim lit
+  from the top and a deep two-layer shadow. Never add a blur view per row. 6 pt, not the page card's 8, keeps the
+  card's corner curve clear of the traffic lights.
+- Tab rows are flat; under the pointer they take a faint wash (`SidebarStyle.hover`). The open tab takes the page
+  card's color and runs out to the page, over the sidebar's edge and the resize gap, with concave 12 pt fillets
+  where it meets the card, so tab and page read as one surface (`MergingTabShape`). The sidebar draws it
+  (`OpenTabMerge`), not the row: the tab list's scroll view clips its rows. Floating over the page (the rail's
+  sidebar, the peek) it can't reach the page, so it's a white glass pill.
+- Favorites and the address field are glass (`GlassBead`): a white sheen top to bottom, a rim lit from the top and a
+  small shadow. Favorites are washed with the site's color.
+- The spaces sit in one Liquid Glass pill (`SpacePill`, `.glassEffect`). Each slot is 30 pt tall and up to 42 pt
+  wide (30 when crowded, 22 when that doesn't fit, then only the current space; never a scroll view, since a
+  sideways scroll over the sidebar switches spaces); the other spaces' icons are gray at 55%, the current one's in color, on a white bead that
+  slides behind the icons to the space you pick (spring, response 0.38, damping 0.86; Reduce Motion cuts).
+- The tint is four vertical stops from the space's color (`SidebarTint` in BoazKit): the color at 24% at the top,
+  40% toward gray at 13% (30% down), 70% toward black at 12% (62%), 85% toward black at 36% at the bottom, under
+  the card's rim. Text is measured over the tint as well as the backdrop (`SpaceStyle(glass: true)`).
+- A space switch moves the tint's stops and cross-fades the rows in one 0.28 s ease-out
+  (`SidebarGlass.switchAnimation`). Incognito tints with its violet. Reduce Transparency makes the sidebar solid,
+  the window background 8% toward the space color; Increase Contrast adds a 2 pt edge and takes the label color.
+- The header's chevron opens the space switcher. Flyouts and tooltips are glass too and close when the space
+  changes; tooltips wait 300 ms.
+- Settings › Theme › Sidebar: Expanded (the default) or Auto-collapse, an 80 pt rail of 40 pt glass beads (the selected one white) that opens over the page after
+  the pointer rests on it for 300 ms and closes 200 ms after it leaves (the keyboard works the rail's own buttons). The rail and the
+  sidebar it opens to are one glass card, which widens with a spring (response 0.35, damping 0.86, `AutoCollapseSidebar.spring`) and then shows its rows; closing, the rows go
+  first. A click in the rail just does what it asks, without opening it.
+
 ## Motion
 
 - Curves come from the tokens in `Apps/Shared/Theme/Motion.swift`, never from literals: `quick` for hover, press and
   selection (`SidebarStyle.motion`, smooth 0.2 s on the Mac), `standard` for panels, list changes and toasts (smooth
-  0.2 s), `emphasized` for presenting a hero and the space switch (a 0.25 s spring), and `gesture(velocity:)` for
+  0.2 s), `emphasized` for presenting a hero and the space switch (a 0.25 s spring; the sidebar's own re-tint is the
+  glass sidebar's 0.28 s ease-out), and `gesture(velocity:)` for
   anything a finger lets go of, carrying its speed. A transition takes about 0.2 s: longer reads as the app being slow.
-- With Reduce Motion, nothing moves or scales: hover lifts stay put and the space switch cross-fades. The tokens
+- With Reduce Motion, nothing moves or scales: hover lifts stay put, and the space switch and the auto-collapse
+  rail cut instead of moving. The tokens
   read the setting themselves (`withMotion(_:)` in models, `.motion(_:value:)` in views).
 
 ## Haptics

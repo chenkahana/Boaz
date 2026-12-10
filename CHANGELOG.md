@@ -4,6 +4,28 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.8] - 2026-12-11
+
+### Changed
+
+- Mac: The sidebar is a floating glass card, tinted by the space and lit from its top edge. The open tab flows into
+  the page beside it, other tabs stay flat, and the spaces sit in one Liquid Glass pill: gray until chosen, in color
+  on a white bead that slides to the space you pick. Switching space moves the whole sidebar to the new color in one
+  motion. With Reduce Transparency it turns solid, with Reduce Motion the switch cuts, and Incognito keeps its violet.
+- Mac: Click the chevron beside the space's name to see every space and switch.
+- Mac: The address field shows its shortcut (⌘L, or ⌘T with no tab open), and the space dots' names show in a glass
+  tooltip.
+- Mac: Switching back to a tab reloads it far less. Boaz keeps as many pages in memory as your Mac's memory allows
+  (a fifth of it, at least 20 pages), up from 20 on every Mac, so a 36 GB Mac keeps about 67 before it reloads one.
+  When memory runs low, pages still close early, and switching tabs freezes pages past the live limit again.
+
+### Added
+
+- Mac: Auto-collapse sidebar, in Settings › Theme › Sidebar. The sidebar folds to a narrow rail of your spaces,
+  pinned tabs and New Tab, and opens over the page when you rest the pointer on it.
+  A pinned folder on the rail opens its tabs in a flyout. Expanded stays the default.
+- iPhone: Touch and hold a link for Safari's menu: a live preview of the page (tap it to open there), Open in New Tab,
+  Open in Background, Open in Incognito Tab, then Add to Reading List, Copy Link and Share.
 ## [0.5.7] - 2026-12-10
 
 ### Changed

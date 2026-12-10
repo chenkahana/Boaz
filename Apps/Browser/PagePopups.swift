@@ -82,6 +82,18 @@ enum PagePopups {
         return true
     }
 
+    #if os(iOS)
+    /// Safari's long-press on a link: `menu`'s actions (open in a new tab, in the background…) above WebKit's own
+    /// (Copy Link, Share…), and a tap on the preview opens the link. `rules` are the content blockers the link's
+    /// preview loads with, as its tab would. Needs `install` first.
+    static func setLinkMenu(on page: WebPage, rules: @escaping (URL) -> [WKContentRuleList],
+                            _ menu: @escaping (URL) -> [UIMenuElement]) {
+        guard let opener = backingWebView(of: page)?.uiDelegate as? PopupOpener else { return }
+        opener.linkMenu = menu
+        opener.previewRules = rules
+    }
+    #endif
+
     /// The pop-up to show once `closed` closes, given the one on screen: unchanged unless `closed` is that one or
     /// opened it, then the nearest pop-up up the chain that's still open, or none.
     static func remaining(after closed: PagePopup, shown: PagePopup?) -> PagePopup? {
@@ -164,6 +176,57 @@ private final class PopupOpener: NSObject, WKUIDelegate {
         return (original as? WKUIDelegate)?.webView?(webView, createWebViewWith: configuration, for: action,
                                                      windowFeatures: windowFeatures)
     }
+
+    #if os(iOS)
+    var linkMenu: ((URL) -> [UIMenuElement])?
+    var previewRules: ((URL) -> [WKContentRuleList])?
+
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+                 completionHandler: @escaping @MainActor @Sendable (UIContextMenuConfiguration?) -> Void) {
+        guard let url = elementInfo.linkURL, let linkMenu else {
+            if let original = original as? WKUIDelegate, original.responds(to: Self.configureMenu) {
+                original.webView?(webView, contextMenuConfigurationForElement: elementInfo,
+                                  completionHandler: completionHandler)
+            } else {
+                // WebKit's own menu and preview, as without a delegate.
+                completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) {
+                    UIMenu(children: $0)
+                })
+            }
+            return
+        }
+        // The preview is the page itself, with this tab's website data, as Safari's. Only the data: the tab's
+        // scripts and message handlers stay out of a page it hasn't opened.
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = webView.configuration.websiteDataStore
+        previewRules?(url).forEach(configuration.userContentController.add)
+        let preview = { () -> UIViewController? in
+            let controller = UIViewController()
+            let page = WKWebView(frame: .zero, configuration: configuration)
+            page.load(URLRequest(url: url))
+            controller.view = page
+            return controller
+        }
+        completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: preview) { suggested in
+            // WebKit's Open Link goes: a tap on the preview opens the link, as in Safari.
+            let kept = suggested.filter { ($0 as? UIAction)?.identifier.rawValue != "WKElementActionTypeOpen" }
+            return UIMenu(children: [UIMenu(options: .displayInline, children: linkMenu(url))] + kept)
+        })
+    }
+
+    func webView(_ webView: WKWebView, contextMenuForElement elementInfo: WKContextMenuElementInfo,
+                 willCommitWithAnimator animator: any UIContextMenuInteractionCommitAnimating) {
+        guard let url = elementInfo.linkURL, linkMenu != nil else {
+            (original as? WKUIDelegate)?.webView?(webView, contextMenuForElement: elementInfo,
+                                                 willCommitWithAnimator: animator)
+            return
+        }
+        animator.addCompletion { [weak webView] in webView?.load(URLRequest(url: url)) }
+    }
+
+    private static let configureMenu = #selector(
+        WKUIDelegate.webView(_:contextMenuConfigurationForElement:completionHandler:))
+    #endif
 
     override nonisolated func responds(to selector: Selector!) -> Bool {
         super.responds(to: selector) || original.responds(to: selector)
