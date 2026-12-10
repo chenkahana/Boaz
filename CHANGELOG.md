@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.7] - 2026-12-10
+
+### Changed
+
+- Mac and iPhone: The Dark site style paints a dark page instead of inverting the page's colors, so pages no longer
+  flash white or move their fixed headers. It stays out of the style editor until it passes its contrast checks.
+
 ## [0.5.6] - 2026-12-10
 
 ### Fixed

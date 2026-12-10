@@ -89,7 +89,7 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    /// Editor buttons; Dark waits for the host InsertStyleSheet follow-up (white flash before it applies).
+    /// Editor buttons. Keep Dark out until the Chromium first-paint and contrast gates both pass (#203).
     public static let offered: [SiteStylePreset] = [.hideCookieBanners, .biggerText]
 
     public var title: String {
@@ -103,11 +103,13 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
     public var css: String {
         switch self {
         case .dark:
+            // Use a dark canvas even before compositing. A white canvas plus a root filter paints white
+            // between some Chromium navigations, even when that CSS is in the document's own head.
+            // Do not filter the body instead: filters can change the containing block of fixed elements.
             """
-            html { filter: invert(1) hue-rotate(180deg); background-color: #fff !important; }
-            img, picture, video, canvas, iframe, embed, object, svg image, [style*="background-image"] {
-              filter: invert(1) hue-rotate(180deg);
-            }
+            html { color-scheme: dark; background-color: #121212 !important; color: #f1f1f1 !important; }
+            body { background-color: transparent !important; color: inherit !important; }
+            :where(a:any-link) { color: #adc8ff; }
             """
         case .hideCookieBanners:
             """

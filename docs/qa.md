@@ -120,6 +120,12 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
   a received CloudKit push when changing a synced tab. Check that the change arrives before the 120-second
   poll with neither Sync Now nor refocusing the app. Repeat after a cold launch and confirm polling still
   catches a deliberately missed push. The device token and push payload must never appear in the log.
+- [ ] **Site Styles Dark preset (#203, hidden pending validation):** measure cold/reload/link/back at 60 fps on
+  a loopback fixture and the same Wikipedia pages used for the baseline. Count blank white frames before the
+  dark page paints; gate is at most 2 for each navigation. Compare ordinary unstyled hosts, text/form/media
+  contrast, and fixed headers. This palette preset intentionally does not invert authored colors or media.
+  If document-start delivery is still needed, isolate it to the final main-frame host, including redirects;
+  do not send the profile's CSS map to a renderer, and ensure delivery is ordered with the navigation commit.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari
