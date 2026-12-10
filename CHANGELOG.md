@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.6] - 2026-12-10
+
+### Fixed
+
+- Mac: iCloud sync picks up changes from your other devices as soon as they happen. Boaz's Chromium dropped Apple's
+  push notifications for CloudKit, so changes waited for the next periodic check.
+
 ## [0.5.5] - 2026-12-10
 
 ### Changed

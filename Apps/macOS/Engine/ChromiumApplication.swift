@@ -36,6 +36,8 @@ private final class ChromiumApplication: NSObject {
     private var appliedMenuShortcuts: [KeyboardShortcut?]?
     private var appliedSearchEngine: SearchEngine?
     private var applicationMenu: ChromiumApplicationMenu?
+    private static let pushRegistration = Notification.Name("BoazChromiumPushRegistration")
+    private static let remoteNotification = Notification.Name("BoazChromiumRemoteNotification")
 
     init(runtime: ChromiumRuntime) {
         self.runtime = runtime
@@ -260,9 +262,27 @@ private final class ChromiumApplication: NSObject {
             Task { @MainActor in await self?.openScene("main", url: nil, tabID: tabID) }
         })
         LaunchTrace.mark("menu-and-automation-ready")
+        // The legacy launch hook already calls AppKit's APNs registration. Install the observers first so
+        // the real delegate (Chromium's AppController) can relay registration results and CloudKit pushes.
+        NotificationCenter.default.addObserver(self, selector: #selector(didRegisterForPush), name: Self.pushRegistration, object: NSApp)
+        NotificationCenter.default.addObserver(self, selector: #selector(didReceivePush), name: Self.remoteNotification, object: NSApp)
         legacyDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         LaunchTrace.mark("legacy-delegate-done")
         Task { @MainActor in _ = await ensureMainWindow(); LaunchTrace.mark("main-window-ready") }
+    }
+
+    @objc private func didRegisterForPush(_ notification: Notification) {
+        guard !finished else { return }
+        if let error = notification.userInfo?["error"] as? NSError {
+            legacyDelegate.application(NSApp, didFailToRegisterForRemoteNotificationsWithError: error)
+        } else {
+            legacyDelegate.noteRemoteNotificationRegistration()
+        }
+    }
+
+    @objc private func didReceivePush(_ notification: Notification) {
+        guard !finished, let payload = notification.userInfo as? [String: Any] else { return }
+        legacyDelegate.application(NSApp, didReceiveRemoteNotification: payload)
     }
 
     /// `profileID`'s `ChromiumBackgroundWindow`, opened at `url` on first use.
