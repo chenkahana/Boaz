@@ -152,7 +152,8 @@ struct SidebarView: View {
         .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabMerge(anchors: $0) }
         .environment(\.colorScheme, appearance)
         .environment(\.pageColorScheme, scheme)
-        .environment(\.glassBeadsOnDark, style.lightInk)
+        // Incognito's text is always white on its violet, whatever space it falls back to.
+        .environment(\.glassBeadsOnDark, browser.isIncognito || style.lightInk)
         .environment(\.sidebarTextSize, textSize)
         // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
         // takes the system's label color.
