@@ -8,9 +8,9 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
-- Mac: Switching back to a tab reloads it far less. Boaz keeps as many pages in memory as your Mac's memory allows
-  (a fifth of it, at least 20 pages), up from 20 on every Mac, so a 36 GB Mac keeps about 67 before it reloads one.
-  When memory runs low, pages still close early.
+- Mac: Switching back to a tab reloads it less often. The allowance for retained tab pages scales with RAM and is
+  shared across all windows (about 29 pages on a 16 GB Mac, up from a fixed limit of 20 per window). Tabs can still
+  unload sooner under memory pressure.
 
 ## [0.5.0] - 2026-12-08
 
