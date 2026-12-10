@@ -415,6 +415,9 @@ final class BrowserState {
     @ObservationIgnored private var chromiumScrollTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingChromiumCloses: [String: SidebarItem] = [:]
     @ObservationIgnored private var pendingChromiumUnloads: Set<String> = []
+    @ObservationIgnored private var requestedChromiumUnloads: Set<String> = []
+    @ObservationIgnored private var sharedResidencyUnloads: Set<String> = []
+    @ObservationIgnored private var skippedResidencyUnloads: Set<String> = []
     /// Pages past `maxLivePages`, frozen rather than closed; they close past the shared cap or when memory runs low.
     @ObservationIgnored private var frozenChromiumPages: Set<String> = []
     @ObservationIgnored private var chromiumPageUse: [String: UInt64] = [:]
@@ -765,15 +768,17 @@ final class BrowserState {
     #if BOAZ_CHROMIUM
     /// Inactive tabs in any window can make room. Use a single recency order so opening tabs in one window
     /// can evict an older page in another without touching either window's visible or busy pages.
-    private static func trimChromiumResidency() {
+    private static func trimChromiumResidency(retrying: Bool = false) {
         var resident = 0
         var idle: [(window: BrowserState, id: String, use: UInt64)] = []
         for window in chromiumResidencyWindows.allObjects {
+            if !retrying { window.skippedResidencyUnloads.removeAll() }
             for (id, engine) in window.enginePages {
                 guard engine.kind == .chromium, engine.state.lifecycle != .closed,
                       !window.pendingChromiumUnloads.contains(id) else { continue }
                 resident += 1
-                if !window.pagesInView.contains(id), window.pendingEngineSwitches[id] == nil {
+                if !window.pagesInView.contains(id), window.pendingEngineSwitches[id] == nil,
+                   !window.skippedResidencyUnloads.contains(id) {
                     idle.append((window, id, window.chromiumPageUse[id] ?? 0))
                 }
             }
@@ -784,8 +789,18 @@ final class BrowserState {
             guard let engine = window.enginePages[id], let page = engine.adapter as? ChromiumEnginePageAdapter,
                   !page.isBusyForResidency, !page.state.isLoading else { continue }
             // Enforce the shared cap even if no single window has enough tabs to start freezing pages.
-            if window.requestChromiumClose(id, engine: engine, automatic: true) != nil { resident -= 1 }
+            if window.requestChromiumClose(id, engine: engine, automatic: true) != nil {
+                window.sharedResidencyUnloads.insert(id)
+                resident -= 1
+            }
         }
+    }
+
+    /// A reserved eviction did not reclaim memory. Try the next candidate, not a page that just declined to close.
+    private func retrySharedResidencyUnload(_ id: String) {
+        guard sharedResidencyUnloads.remove(id) != nil else { return }
+        skippedResidencyUnloads.insert(id)
+        Self.trimChromiumResidency(retrying: true)
     }
 
     /// When memory runs low, frozen pages close, oldest first. On a warning half of them close one at a time, each
@@ -1039,6 +1054,7 @@ final class BrowserState {
         pendingRestores[tabID] = nil
         frozenChromiumPages.remove(tabID)
         chromiumPageUse[tabID] = nil
+        skippedResidencyUnloads.remove(tabID)
         chromiumSnapshotPages[tabID] = nil
         closeChromiumSnapshot(tabID)
         chromiumLayoutChanged?()
@@ -1410,7 +1426,11 @@ final class BrowserState {
     @discardableResult
     private func requestChromiumClose(_ tabID: String, engine: EnginePage, automatic: Bool = false,
                                       archive: Bool = true) -> Task<Void, Never>? {
-        guard !pendingChromiumUnloads.contains(tabID) else { return nil }
+        guard !pendingChromiumUnloads.contains(tabID) else {
+            // An explicit unload (for example, Archive Group) can join an in-flight eviction.
+            if !automatic { requestedChromiumUnloads.insert(tabID) }
+            return nil
+        }
         pendingChromiumUnloads.insert(tabID)
         if frozenChromiumPages.remove(tabID) != nil {
             try? (engine.adapter as? ChromiumEnginePageAdapter)?.setFrozen(false)
@@ -1420,33 +1440,38 @@ final class BrowserState {
             guard enginePages[tabID] === engine else { return }
             if automatic && !canCloseChromiumPageAutomatically(tabID, engine: engine) {
                 pendingChromiumUnloads.remove(tabID)
+                retrySharedResidencyUnload(tabID)
                 return
             }
-            if archive { await saveChromiumArchive(tabID, engine: engine) }
+            let archiveProfile = archive ? await saveChromiumArchive(tabID, engine: engine) : nil
             guard enginePages[tabID] === engine else { return }
             // Recheck after saving; selection, playback or navigation may have changed while suspended.
             if automatic && !canCloseChromiumPageAutomatically(tabID, engine: engine) {
+                if let archiveProfile { TabSnapshots.dropArchive(tabID: tabID, profileID: archiveProfile) }
                 pendingChromiumUnloads.remove(tabID)
+                retrySharedResidencyUnload(tabID)
                 return
             }
             do {
                 try engine.close()
             } catch {
                 pendingChromiumUnloads.remove(tabID)
+                requestedChromiumUnloads.remove(tabID)
                 pendingChromiumCloses[tabID] = nil
                 protectedTransitions[tabID] = nil
                 pendingEngineSwitches.removeValue(forKey: tabID)
                 reservedWebKitTabs.remove(tabID)
                 _ = reportExternalTabs()
                 model.showToast("Could not close page: \(error.localizedDescription)")
+                if let archiveProfile { TabSnapshots.dropArchive(tabID: tabID, profileID: archiveProfile) }
+                retrySharedResidencyUnload(tabID)
             }
         }
     }
 
     private func canCloseChromiumPageAutomatically(_ tabID: String, engine: EnginePage) -> Bool {
-        // A user close can arrive while an eviction is waiting. The in-flight task owns the unload reservation,
-        // so it must finish that explicit close instead of leaving the request without a native acknowledgement.
-        if pendingChromiumCloses[tabID] != nil || pendingEngineSwitches[tabID] != nil { return true }
+        // The in-flight task owns the reservation. Honor any explicit request that joined while it waited.
+        if requestedChromiumUnloads.contains(tabID) { return true }
         guard !pagesInView.contains(tabID), let page = engine.adapter as? ChromiumEnginePageAdapter else {
             return false
         }
@@ -1455,13 +1480,13 @@ final class BrowserState {
 
     /// A page that has to close while its tab stays leaves itself behind as MHTML, marked where it was scrolled, so
     /// its tab comes back to it at once (`showChromiumSnapshot`). Never for Incognito or a page that didn't load.
-    private func saveChromiumArchive(_ tabID: String, engine: EnginePage) async {
+    private func saveChromiumArchive(_ tabID: String, engine: EnginePage) async -> String? {
         guard pendingEngineSwitches[tabID] == nil, let tab = tab(tabID), !isPrivate(tab),
               pendingChromiumCloses[tabID] == nil || model.isPinned(tab),
               let page = engine.adapter as? ChromiumEnginePageAdapter, page.state.lifecycle == .active,
               !page.state.isLoading, page.state.loadFailure == nil, let url = page.state.url,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let file = await TabSnapshots.archiveFile(tabID: tabID, profileID: tab.profileID) else { return }
+              let file = await TabSnapshots.archiveFile(tabID: tabID, profileID: tab.profileID) else { return nil }
         // Where it was scrolled, as an element the saved page's address can point at: scripts don't run there.
         _ = try? await page.executeTrusted(function: """
             () => {
@@ -1476,6 +1501,7 @@ final class BrowserState {
             """, arguments: [:])
         let size = (try? await page.saveMHTML(to: file)) ?? 0
         TabSnapshots.archived(tabID: tabID, url: page.state.url == url ? url : nil, size: size, profileID: tab.profileID)
+        return tab.profileID
     }
 
     /// A tab whose page had to close shows its saved page while the live one reloads underneath: sharp, where it was
@@ -1639,14 +1665,18 @@ final class BrowserState {
         }
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
             pendingChromiumUnloads.remove(id)
+            requestedChromiumUnloads.remove(id)
             pendingChromiumCloses[id] = nil
             protectedTransitions[id] = nil
             pendingEngineSwitches.removeValue(forKey: id)
             reservedWebKitTabs.remove(id)
             _ = reportExternalTabs()
+            retrySharedResidencyUnload(id)
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
+            sharedResidencyUnloads.remove(id)
             pendingChromiumUnloads.remove(id)
+            requestedChromiumUnloads.remove(id)
             if let destination = pendingEngineSwitches[id] {
                 // Keep the reservation until the replacement page has been created.
                 finishUnload(id)
