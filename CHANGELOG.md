@@ -27,6 +27,15 @@ All notable changes to Boaz are recorded here. The format follows
 - iPhone: Touch and hold a link for Safari's menu: a live preview of the page (tap it to open there), Open in New Tab,
   Open in Background, Open in Incognito Tab, then Add to Reading List, Copy Link and Share.
 
+## [0.5.3] - 2026-12-10
+
+### Fixed
+
+- Mac: Pages no longer freeze for seconds at a time when you switch tabs or come back to one. Closing an idle HTTP/3
+  connection can take the system a full second on some Macs (for example with a VPN client installed), and Boaz's
+  network process waited for each one, so pages that read cookies stalled behind it. Boaz now closes those
+  connections in the background.
+
 ## [0.5.2] - 2026-12-10
 
 ### Fixed
