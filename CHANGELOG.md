@@ -6,11 +6,10 @@ All notable changes to Boaz are recorded here. The format follows
 
 ## [0.5.2] - 2026-12-10
 
-### Changed
+### Fixed
 
-- Mac: Switching back to a tab reloads it less often. The allowance for retained tab pages scales with RAM and is
-  shared across all windows (about 29 pages on a 16 GB Mac, up from a fixed limit of 20 per window). Tabs can still
-  unload sooner under memory pressure.
+- Mac: Switching between already loaded tabs reapplies the background-tab freeze limit. The existing tab unload
+  limits are unchanged.
 
 ## [0.5.0] - 2026-12-08
 
