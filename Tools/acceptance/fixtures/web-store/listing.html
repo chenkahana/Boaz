@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Small offline reconstruction of the observed uBO Lite listing and warning variants. -->
+<html lang="en-US"><body>
+  <main>
+    <h1>uBlock Origin Lite</h1>
+    <button id="install">Add to Chrome</button>
+    <div id="promo-banner" role="status">
+      <span>Switch to Chrome to install extensions and themes</span>
+      <button>Switch to Chrome</button>
+    </div>
+    <div id="combined-warning" role="alert">
+      <span id="combined-promo">Switch to Chrome to install extensions and themes</span>
+      <span id="policy">Your administrator has blocked this extension.</span>
+      <a href="https://www.google.com/chrome/">Get Google Chrome</a>
+    </div>
+    <div id="promo-dialog" role="dialog">
+      <h2>Switch to Chrome?</h2>
+      <a href="https://www.google.com/chrome/">Get Google Chrome</a>
+      <button id="promo-close">No thanks</button>
+    </div>
+    <div id="blocking-dialog" role="alertdialog">
+      <h2>Switch to Chrome?</h2>
+      <p>Parent approval is required for this extension.</p>
+      <a href="https://www.google.com/chrome/">Get Google Chrome</a>
+      <button id="blocking-close">Close</button>
+    </div>
+    <div id="policy-dialog" role="dialog">
+      <h2>Switch to Chrome?</h2>
+      <p>Review required: your organization has blocked installation.</p>
+      <a href="https://www.google.com/chrome/">Get Google Chrome</a>
+      <button id="policy-close">Close</button>
+    </div>
+    <dialog id="permissions" open>
+      <h2>Install extension?</h2>
+      <p>Read and change site data.</p>
+      <button id="approve">Add extension</button>
+      <button id="cancel">Cancel</button>
+    </dialog>
+  </main>
+</body></html>

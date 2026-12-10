@@ -4,7 +4,7 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.4] - 2026-12-10
+## [0.5.8] - 2026-12-11
 
 ### Changed
 
@@ -26,6 +26,32 @@ All notable changes to Boaz are recorded here. The format follows
   A pinned folder on the rail opens its tabs in a flyout. Expanded stays the default.
 - iPhone: Touch and hold a link for Safari's menu: a live preview of the page (tap it to open there), Open in New Tab,
   Open in Background, Open in Incognito Tab, then Add to Reading List, Copy Link and Share.
+## [0.5.7] - 2026-12-10
+
+### Changed
+
+- Mac and iPhone: The Dark site style paints a dark page instead of inverting the page's colors, so pages no longer
+  flash white or move their fixed headers. It stays out of the style editor until it passes its contrast checks.
+
+## [0.5.6] - 2026-12-10
+
+### Fixed
+
+- Mac: iCloud sync picks up changes from your other devices as soon as they happen. Boaz's Chromium dropped Apple's
+  push notifications for CloudKit, so changes waited for the next periodic check.
+
+## [0.5.5] - 2026-12-10
+
+### Changed
+
+- Mac and iPhone: Boaz's database library (GRDB) is updated to 7.12.1, a bug-fix release.
+
+## [0.5.4] - 2026-12-10
+
+### Fixed
+
+- Mac: The Chrome Web Store no longer asks you to switch to Chrome. Its install button works in Boaz, so the prompt only
+  got in the way; notices about extensions that really can't be installed still show.
 
 ## [0.5.3] - 2026-12-10
 

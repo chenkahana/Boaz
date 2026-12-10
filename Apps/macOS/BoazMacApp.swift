@@ -2,6 +2,7 @@ import AppKit
 import CloudKit
 import BoazKit
 import SwiftUI
+import OSLog
 
 #if !BOAZ_CHROMIUM
 @main
@@ -71,10 +72,15 @@ struct BoazMacApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private static let pushLog = Logger(subsystem: "com.chenkahana.boaz", category: "cloud-push")
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         UITestMode.applyAppearanceIfNeeded()
         MacAppIcon.apply()
-        if !UITestMode.isActive { NSApplication.shared.registerForRemoteNotifications() }
+        if !UITestMode.isActive {
+            Self.pushLog.notice("Requesting APNs registration")
+            NSApplication.shared.registerForRemoteNotifications()
+        }
         LinkDownloadMenu.install()
     }
 
@@ -90,10 +96,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         PageState.Store.flush()
     }
 
-    /// iCloud change pushes: fetch right away.
+    func noteRemoteNotificationRegistration() {
+        Self.pushLog.notice("APNs registration succeeded")
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        noteRemoteNotificationRegistration()
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        let failure = error as NSError
+        Self.pushLog.error("APNs registration failed: \(failure.domain, privacy: .public) code \(failure.code)")
+    }
+
+    /// iCloud change pushes: fetch right away. Don't log the token or payload.
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
-        guard CKNotification(fromRemoteNotificationDictionary: userInfo) != nil else { return }
-        Task { await MacModel.shared.sync?.syncNow() }
+        guard !UITestMode.isActive, let cloud = CKNotification(fromRemoteNotificationDictionary: userInfo),
+              cloud.containerIdentifier == nil || cloud.containerIdentifier == CloudKitSync.defaultContainerIdentifier else { return }
+        Self.pushLog.notice("Received a Boaz CloudKit push")
+        MacModel.shared.requestPushSync()
     }
 
     /// A page handed off from the iPhone opens as a Today tab in the most recent main window.

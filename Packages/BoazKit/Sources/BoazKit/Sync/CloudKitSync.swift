@@ -43,6 +43,7 @@ public final class CloudKitSync {
     @ObservationIgnored private var queueTask: Task<Void, Never>?
     @ObservationIgnored private var accountObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var starting: Task<Void, Never>?
+    @ObservationIgnored private let syncFlights = CloudSyncFlights()
     /// The engine started without saved state, so `startEngine` already queued what this account should get.
     @ObservationIgnored private var startedFresh = false
 
@@ -132,14 +133,24 @@ public final class CloudKitSync {
 
     /// Fetches then sends right away instead of waiting for the engine's schedule.
     public func syncNow() async {
+        guard !Task.isCancelled else { return }
         if engine == nil { await start() }
-        guard let engine else { return }
+        guard let engine, !Task.isCancelled else { return }
+        await syncFlights.request { [weak self] in
+            await self?.syncPass(using: engine)
+        }.value
+    }
+
+    private func syncPass(using engine: CKSyncEngine) async {
+        guard engine === self.engine else { return }
         // Picks up changes queued by the share extension or widgets: this process's observation can't see them.
         if let queue = try? store.pendingSyncChanges() { hand(queue) }
         status = .syncing
         do {
             try await engine.fetchChanges()
+            guard engine === self.engine else { return }
             try await fetchZoneDirectly(engine)
+            guard engine === self.engine else { return }
             try await engine.sendChanges()
             // An error or a sign-out reported meanwhile stands.
             if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
@@ -175,6 +186,7 @@ public final class CloudKitSync {
             guard engine === self.engine else { return }
             let modified = changes.modificationResultsByID.values.compactMap { try? $0.get().record }
             let requeue = try await store.applyServerChanges(modified: modified, deleted: changes.deletions.map(\.recordID))
+            guard engine === self.engine else { return }
             engine.state.add(pendingRecordZoneChanges: requeue.compactMap(\.engineChange))
             token = changes.changeToken
             moreComing = changes.moreComing

@@ -1,0 +1,35 @@
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -1297,6 +1297,31 @@
+   }
+ }
+-
++
++// Chromium remains the NSApplication delegate. Surface AppKit's APNs callbacks
++// to the Boaz UI inside this process, without passing/logging the device token.
++- (void)application:(NSApplication*)application
++    didRegisterForRemoteNotificationsWithDeviceToken:(NSData*)deviceToken {
++  [[NSNotificationCenter defaultCenter]
++      postNotificationName:@"BoazChromiumPushRegistration"
++                    object:application];
++}
++
++- (void)application:(NSApplication*)application
++    didFailToRegisterForRemoteNotificationsWithError:(NSError*)error {
++  [[NSNotificationCenter defaultCenter]
++      postNotificationName:@"BoazChromiumPushRegistration"
++                    object:application
++                  userInfo:@{@"error" : error}];
++}
++
++- (void)application:(NSApplication*)application
++    didReceiveRemoteNotification:(NSDictionary<NSString*, id>*)userInfo {
++  [[NSNotificationCenter defaultCenter]
++      postNotificationName:@"BoazChromiumRemoteNotification"
++                    object:application
++                  userInfo:userInfo];
++}
++
+ // This is called after profiles have been loaded and preferences registered.
+ // It is safe to access the default profile here.
+ - (void)applicationDidFinishLaunching:(NSNotification*)notify {
