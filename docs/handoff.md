@@ -1,5 +1,7 @@
 # Handoff: Boaz 0.5.0 blockers and perceived speed
 
+**History.** Boaz 0.5.0 shipped on 2026-12-08 (#212, fb622a7); the NO-GO items below were settled for that release. Current work is in the CHANGELOG.
+
 Last updated: 2026-12-03, acceptance pass done on d4b3d2a (code = 364e58a): verdict NO-GO. Update after each landed step, and right before any usage limit.
 
 Rules that hold throughout:
