@@ -4,6 +4,12 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.5] - 2026-12-10
+
+### Changed
+
+- Mac and iPhone: Boaz's database library (GRDB) is updated to 7.12.1, a bug-fix release.
+
 ## [0.5.4] - 2026-12-10
 
 ### Fixed
