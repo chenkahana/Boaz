@@ -1418,24 +1418,16 @@ final class BrowserState {
         return Task {
             await rememberChromiumPageState(tabID)
             guard enginePages[tabID] === engine else { return }
-            if automatic {
-                guard !pagesInView.contains(tabID),
-                      let page = engine.adapter as? ChromiumEnginePageAdapter,
-                      !page.isBusyForResidency else {
-                    pendingChromiumUnloads.remove(tabID)
-                    return
-                }
+            if automatic && !canCloseChromiumPageAutomatically(tabID, engine: engine) {
+                pendingChromiumUnloads.remove(tabID)
+                return
             }
             if archive { await saveChromiumArchive(tabID, engine: engine) }
             guard enginePages[tabID] === engine else { return }
-            // Saving takes a moment; a page shown again or now busy stays.
-            if automatic {
-                guard !pagesInView.contains(tabID),
-                      let page = engine.adapter as? ChromiumEnginePageAdapter,
-                      !page.isBusyForResidency else {
-                    pendingChromiumUnloads.remove(tabID)
-                    return
-                }
+            // Recheck after saving; selection, playback or navigation may have changed while suspended.
+            if automatic && !canCloseChromiumPageAutomatically(tabID, engine: engine) {
+                pendingChromiumUnloads.remove(tabID)
+                return
             }
             do {
                 try engine.close()
@@ -1449,6 +1441,16 @@ final class BrowserState {
                 model.showToast("Could not close page: \(error.localizedDescription)")
             }
         }
+    }
+
+    private func canCloseChromiumPageAutomatically(_ tabID: String, engine: EnginePage) -> Bool {
+        // A user close can arrive while an eviction is waiting. The in-flight task owns the unload reservation,
+        // so it must finish that explicit close instead of leaving the request without a native acknowledgement.
+        if pendingChromiumCloses[tabID] != nil || pendingEngineSwitches[tabID] != nil { return true }
+        guard !pagesInView.contains(tabID), let page = engine.adapter as? ChromiumEnginePageAdapter else {
+            return false
+        }
+        return !page.state.isLoading && !page.isBusyForResidency
     }
 
     /// A page that has to close while its tab stays leaves itself behind as MHTML, marked where it was scrolled, so
