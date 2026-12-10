@@ -56,12 +56,14 @@ final class BrowserState {
     var activeTabID: String? {
         didSet {
             if oldValue != activeTabID {
-                pagesInViewChanged(from: Self.pagesInView(oldValue, split))
+                let previous = Self.pagesInView(oldValue, split)
+                pagesInViewChanged(from: previous)
                 #if BOAZ_CHROMIUM
                 if !applyingChromiumActivation, let activeTabID, let engine = enginePages[activeTabID], engine.kind == .chromium {
                     activateChromiumPage?(engine)
                 }
                 chromiumLayoutChanged?()
+                if !previous.isSubset(of: pagesInView) && createChromiumPage != nil { closeIdlePages() }
                 #endif
             }
         }
@@ -69,9 +71,11 @@ final class BrowserState {
     var split: Split? {
         didSet {
             if oldValue != split {
-                pagesInViewChanged(from: Self.pagesInView(activeTabID, oldValue))
+                let previous = Self.pagesInView(activeTabID, oldValue)
+                pagesInViewChanged(from: previous)
                 #if BOAZ_CHROMIUM
                 chromiumLayoutChanged?()
+                if !previous.isSubset(of: pagesInView) && createChromiumPage != nil { closeIdlePages() }
                 #endif
             }
         }
@@ -397,6 +401,7 @@ final class BrowserState {
             model.commit(item)
         }
         enginePages[item.id] = page
+        recordChromiumPageUse(item.id)
         reportExternalTabs()
         recency.removeAll { $0 == item.id }
         recency.append(item.id)
@@ -410,8 +415,9 @@ final class BrowserState {
     @ObservationIgnored private var chromiumScrollTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var pendingChromiumCloses: [String: SidebarItem] = [:]
     @ObservationIgnored private var pendingChromiumUnloads: Set<String> = []
-    /// Pages past `maxLivePages`, frozen rather than closed; they close past `maxResidentPages` or when memory runs low.
+    /// Pages past `maxLivePages`, frozen rather than closed; they close past the shared cap or when memory runs low.
     @ObservationIgnored private var frozenChromiumPages: Set<String> = []
+    @ObservationIgnored private var chromiumPageUse: [String: UInt64] = [:]
     @ObservationIgnored private var memoryPressure: DispatchSourceMemoryPressure?
     @ObservationIgnored private var memoryPressureCloses: Task<Void, Never>?
     /// A saved page shown over its tab's page while it reloads (`showChromiumSnapshot`): the address it shows, and its
@@ -452,16 +458,25 @@ final class BrowserState {
     @ObservationIgnored private var pendingRestores: [String: PageState] = [:]
     private let maxLivePages = 10
     #if BOAZ_CHROMIUM
-    /// A frozen page keeps its memory: 30 Wikipedia articles measured 3.6 GB across Boaz's processes (~110 MB each).
-    /// Pages stay resident up to a fifth of the Mac's memory at that size, never fewer than 20 (67 on 36 GB): past
-    /// the limit a page closes and reloads when you come back. Memory pressure still closes frozen pages earlier.
-    private let maxResidentPages = max(20, Int(ProcessInfo.processInfo.physicalMemory / 5 / (110 << 20)))
+    /// A frozen page keeps its memory (measured at roughly 110 MiB per page). All Chromium windows share one
+    /// budget: one fifth of RAM, with room for at least 20 pages. Visible or busy pages take precedence over the cap.
+    private static let maxResidentPages = max(20, Int(ProcessInfo.processInfo.physicalMemory / 5 / (110 << 20)))
+    private static let chromiumResidencyWindows = NSHashTable<BrowserState>.weakObjects()
+    private static var chromiumUseSequence: UInt64 = 0
+
+    private func recordChromiumPageUse(_ id: String) {
+        Self.chromiumUseSequence += 1
+        chromiumPageUse[id] = Self.chromiumUseSequence
+    }
     #endif
 
     init(incognito: Bool) {
         isIncognito = incognito
         privateStore = incognito ? .nonPersistent() : nil
         pageStates = incognito ? PageState.Store() : MacModel.shared.pageStates
+        #if BOAZ_CHROMIUM
+        Self.chromiumResidencyWindows.add(self)
+        #endif
     }
 
     isolated deinit {
@@ -703,17 +718,17 @@ final class BrowserState {
             Task {
                 defer { isClosingIdlePages = false }
                 for id in recency {
-                    let live = enginePages.values.filter { $0.state.lifecycle != .closed }.count
-                    let resident = live - pendingChromiumUnloads.count
-                    guard resident - frozenChromiumPages.count > maxLivePages || resident > maxResidentPages else { break }
+                    let live = enginePages.keys.filter { id in
+                        guard let page = enginePages[id] else { return false }
+                        return page.state.lifecycle != .closed && !pendingChromiumUnloads.contains(id)
+                            && !frozenChromiumPages.contains(id)
+                    }.count
+                    guard live > maxLivePages else { break }
                     guard !pagesInView.contains(id), !pendingChromiumUnloads.contains(id),
                           pendingEngineSwitches[id] == nil, let engine = enginePages[id] else { continue }
                     if let page = engine.adapter as? ChromiumEnginePageAdapter {
-                        guard !page.isBusyForResidency else { continue }
-                        // Past the budget a page freezes instead of closing: coming back to it is instant and exact.
-                        if frozenChromiumPages.contains(id) {
-                            if resident > maxResidentPages { requestChromiumClose(id, engine: engine, automatic: true) }
-                        } else if !page.state.isLoading, (try? page.setFrozen(true)) != nil {
+                        if !frozenChromiumPages.contains(id) && !page.isBusyForResidency && !page.state.isLoading,
+                           (try? page.setFrozen(true)) != nil {
                             frozenChromiumPages.insert(id)
                             watchMemoryPressure()
                         }
@@ -727,6 +742,7 @@ final class BrowserState {
                         finishUnload(id)
                     }
                 }
+                Self.trimChromiumResidency()
             }
             return
         }
@@ -747,6 +763,31 @@ final class BrowserState {
     }
 
     #if BOAZ_CHROMIUM
+    /// Inactive tabs in any window can make room. Use a single recency order so opening tabs in one window
+    /// can evict an older page in another without touching either window's visible or busy pages.
+    private static func trimChromiumResidency() {
+        var resident = 0
+        var idle: [(window: BrowserState, id: String, use: UInt64)] = []
+        for window in chromiumResidencyWindows.allObjects {
+            for (id, engine) in window.enginePages {
+                guard engine.kind == .chromium, engine.state.lifecycle != .closed,
+                      !window.pendingChromiumUnloads.contains(id) else { continue }
+                resident += 1
+                if !window.pagesInView.contains(id), window.pendingEngineSwitches[id] == nil {
+                    idle.append((window, id, window.chromiumPageUse[id] ?? 0))
+                }
+            }
+        }
+        guard resident > maxResidentPages else { return }
+        for (window, id, _) in idle.sorted(by: { $0.use < $1.use }) {
+            guard resident > maxResidentPages else { break }
+            guard let engine = window.enginePages[id], let page = engine.adapter as? ChromiumEnginePageAdapter,
+                  !page.isBusyForResidency, !page.state.isLoading else { continue }
+            // Enforce the shared cap even if no single window has enough tabs to start freezing pages.
+            if window.requestChromiumClose(id, engine: engine, automatic: true) != nil { resident -= 1 }
+        }
+    }
+
     /// When memory runs low, frozen pages close, oldest first. On a warning half of them close one at a time, each
     /// leaving its saved page behind (`saveChromiumArchive`); on a critical warning all close at once, unsaved, since
     /// saving a page takes memory.
@@ -795,8 +836,9 @@ final class BrowserState {
     private func pagesInViewChanged(from previous: Set<String>) {
         guard windowIsVisible else { return }
         let now = pagesInView
+        let leaving = previous.subtracting(now)
         #if BOAZ_CHROMIUM
-        for id in previous.subtracting(now) {
+        for id in leaving {
             closeChromiumSnapshot(id)
             Task { await rememberChromiumPageState(id) }
         }
@@ -806,6 +848,7 @@ final class BrowserState {
             if let page = cachedChromiumPage(for: id) {
                 recency.removeAll { $0 == id }
                 recency.append(id)
+                recordChromiumPageUse(id)
                 Task { try? await PageState.returnToPlace(page) }
                 // A page that settled out of view wasn't read; coming into view starts its dwell.
                 let state = page.state
@@ -815,7 +858,7 @@ final class BrowserState {
             }
         }
         #endif
-        for id in previous.subtracting(now) { pictureInPicture(id)?.floatOnLeaving() }
+        for id in leaving { pictureInPicture(id)?.floatOnLeaving() }
         for id in now.subtracting(previous) { pictureInPicture(id)?.returnFromLeaving() }
     }
 
@@ -878,6 +921,9 @@ final class BrowserState {
         if let engine = enginePages[tab.id] {
             recency.removeAll { $0 == tab.id }
             recency.append(tab.id)
+            #if BOAZ_CHROMIUM
+            if engine.kind == .chromium { recordChromiumPageUse(tab.id) }
+            #endif
             return engine
         }
         #if BOAZ_CHROMIUM
@@ -886,6 +932,7 @@ final class BrowserState {
             guard let createChromiumPage else { throw EnginePageError.unavailable }
             let engine = try createChromiumPage(tab)
             enginePages[tab.id] = engine
+            recordChromiumPageUse(tab.id)
             if !isPrivate(tab), let page = engine.adapter as? ChromiumEnginePageAdapter {
                 chromiumSnapshotPages[tab.id] = (page.handle, false)
             }
@@ -991,6 +1038,7 @@ final class BrowserState {
         chromiumVisitDocuments[tabID] = nil
         pendingRestores[tabID] = nil
         frozenChromiumPages.remove(tabID)
+        chromiumPageUse[tabID] = nil
         chromiumSnapshotPages[tabID] = nil
         closeChromiumSnapshot(tabID)
         chromiumLayoutChanged?()
@@ -1380,10 +1428,14 @@ final class BrowserState {
             }
             if archive { await saveChromiumArchive(tabID, engine: engine) }
             guard enginePages[tabID] === engine else { return }
-            // Saving takes a moment; a page shown again meanwhile stays.
-            if automatic, pagesInView.contains(tabID) {
-                pendingChromiumUnloads.remove(tabID)
-                return
+            // Saving takes a moment; a page shown again or now busy stays.
+            if automatic {
+                guard !pagesInView.contains(tabID),
+                      let page = engine.adapter as? ChromiumEnginePageAdapter,
+                      !page.isBusyForResidency else {
+                    pendingChromiumUnloads.remove(tabID)
+                    return
+                }
             }
             do {
                 try engine.close()
