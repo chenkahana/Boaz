@@ -9,13 +9,15 @@ All notable changes to Boaz are recorded here. The format follows
 ### Changed
 
 - Mac: The sidebar is a floating glass card, tinted by the space and lit from its top edge. The open tab flows into
-  the page beside it, other tabs stay flat, and the spaces sit in one Liquid Glass pill: gray until
-  chosen, in color on a white bead that slides to the space you pick; switching space moves the whole
-  sidebar to the new color in one motion. With Reduce
-  Transparency it turns solid, with Reduce Motion the switch cuts, and Incognito keeps its violet.
+  the page beside it, other tabs stay flat, and the spaces sit in one Liquid Glass pill: gray until chosen, in color
+  on a white bead that slides to the space you pick. Switching space moves the whole sidebar to the new color in one
+  motion. With Reduce Transparency it turns solid, with Reduce Motion the switch cuts, and Incognito keeps its violet.
 - Mac: Click the chevron beside the space's name to see every space and switch.
 - Mac: The address field shows its shortcut (⌘L, or ⌘T with no tab open), and the space dots' names show in a glass
   tooltip.
+- Mac: Switching back to a tab reloads it far less. Boaz keeps as many pages in memory as your Mac's memory allows
+  (a fifth of it, at least 20 pages), up from 20 on every Mac, so a 36 GB Mac keeps about 67 before it reloads one.
+  When memory runs low, pages still close early.
 
 ### Added
 
