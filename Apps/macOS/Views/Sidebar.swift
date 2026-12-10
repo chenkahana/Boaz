@@ -150,6 +150,7 @@ struct SidebarView: View {
         .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabMerge(anchors: $0) }
         .environment(\.colorScheme, appearance)
         .environment(\.pageColorScheme, scheme)
+        .environment(\.glassBeadsOnDark, style.lightInk)
         .environment(\.sidebarTextSize, textSize)
         // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
         // takes the system's label color.
@@ -1095,7 +1096,13 @@ private struct SidebarBottomBar: View {
                 LibraryPanel().environment(model).environment(browser)
             }
             Spacer(minLength: 4)
-            if !browser.isIncognito { SpacePill() }
+            if !browser.isIncognito {
+                // Too many spaces for a narrow sidebar: the pill scrolls instead of pushing Library and New out.
+                ViewThatFits(in: .horizontal) {
+                    SpacePill()
+                    ScrollView(.horizontal) { SpacePill() }.scrollIndicators(.never)
+                }
+            }
             Spacer(minLength: 4)
             Menu {
                 Button("New Space") { browser.newSpace() }
@@ -1164,6 +1171,7 @@ private struct SpaceSlots: PreferenceKey {
 private struct SpaceDot: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.self) private var environment
     let space: Space
     @State private var hovering = false
 
@@ -1178,7 +1186,7 @@ private struct SpaceDot: View {
                 }
             }
             // In color only when current: a symbol takes the space's color, an emoji its own.
-            .foregroundStyle(selected ? SpaceStyle(space, scheme: .light).tint : Color.secondary)
+            .foregroundStyle(selected ? onBead : Color.secondary)
             .grayscale(selected ? 0 : 1)
             .opacity(selected ? 1 : hovering ? 0.85 : 0.55)
             .scaleEffect(selected ? 1.08 : 1)
@@ -1198,6 +1206,12 @@ private struct SpaceDot: View {
         .onHover { hovering = $0 }
         .glassTooltip(space.title, dismissOn: browser.spaceID)
         .contextMenu { SpaceMenu(space: space) }
+    }
+
+    /// The space's color, darkened as little as it takes to read at 3:1 on the white bead (a white theme color).
+    private var onBead: Color {
+        let white = Color.Resolved(red: 1, green: 1, blue: 1)
+        return Color(Contrast.legible(SpaceStyle(space, scheme: .light).tint.resolve(in: environment), on: [white], minimum: 3))
     }
 }
 
@@ -1252,11 +1266,13 @@ private struct MouseDownReader: NSViewRepresentable {
 
     func makeNSView(context: Context) -> ReaderView {
         let view = ReaderView()
-        view.action = action
+        updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: ReaderView, context: Context) { view.action = action }
+    func updateNSView(_ view: ReaderView, context: Context) {
+        view.action = context.environment.sidebarAcceptsClicks ? action : nil
+    }
 
     final class ReaderView: NSView {
         var action: (() -> Void)?

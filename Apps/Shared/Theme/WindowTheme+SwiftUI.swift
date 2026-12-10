@@ -100,6 +100,10 @@ struct SpaceStyle {
 
     private var primaryText: Color.Resolved { Contrast.legible(themeText.resolve(in: environment), on: backdrop) }
 
+    /// The text is light: the sidebar reads as dark, whatever the space's appearance, so glass beads on it take
+    /// their dark sheen.
+    var lightInk: Bool { Contrast.luminance(primaryText) > 0.5 }
+
     /// The gradient's stops as drawn: over the window's own background, and under the glass tint's stops when the
     /// text sits on the glass sidebar.
     private var backdrop: [Color.Resolved] {

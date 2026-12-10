@@ -23,10 +23,11 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 
 ## Fills
 
-- Selection is one flat fill: the label color at 12% (24% with Increase Contrast). Hover is half that, 6%.
-- No glow, shadow or border on a selected row or tile. A drop target may outline itself in the space's tint.
-- Favorites are flat tiles in their icon's main color at 24% (42% selected), or the hover fill (the selection fill)
-  for black, white and gray icons, and until an icon loads; only hovering lifts one (1 pt and a soft shadow).
+- Outside the glass sidebar (flyouts, lists, Settings), selection is one flat fill: the label color at 12% (24% with
+  Increase Contrast). Hover is half that, 6%. No glow, shadow or border on a selected row. A drop target may outline
+  itself in the space's tint.
+- In the glass sidebar, tab rows stay flat, and favorites, the address field, the rail and the space bead are glass
+  beads with a rim and a small shadow: see [Glass sidebar](#glass-sidebar).
 
 ## Contrast
 

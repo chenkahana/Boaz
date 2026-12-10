@@ -76,6 +76,11 @@ extension EnvironmentValues {
     @Entry var selectionMergesIntoPage = false
     /// The appearance the page's card is drawn in, which a merging selection takes with its color.
     @Entry var pageColorScheme: ColorScheme = .light
+    /// The sidebar's text is light (`SpaceStyle.lightInk`), so an unselected glass bead takes the dark sheen under it.
+    @Entry var glassBeadsOnDark = false
+    /// False while the sidebar is mounted but not shown (the auto-collapse sidebar opening or closing), so a click
+    /// can't reach a row nobody sees.
+    @Entry var sidebarAcceptsClicks = true
 }
 
 /// The open tab when it flows into the page: rounded on the left, running `reach` past its row to overlap the page
@@ -195,12 +200,13 @@ private struct GlassPanel<S: Shape>: ViewModifier {
 /// small shadow under it. Selected, it's solid white, the one bright thing in the sidebar.
 struct GlassBead<S: Shape>: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.glassBeadsOnDark) private var onDark
     let shape: S
     var selected = false
     var raised = true
 
     var body: some View {
-        let dark = scheme == .dark
+        let dark = scheme == .dark || onDark
         let sheen: [Color] = selected ? [.white, Color(white: 0.96)]
             : dark ? [.white.opacity(0.16), .white.opacity(0.045)] : [.white.opacity(0.62), .white.opacity(0.3)]
         shape.fill(LinearGradient(colors: sheen, startPoint: .top, endPoint: .bottom))
@@ -374,7 +380,7 @@ private struct FolderFlyout: View {
     let dismiss: () -> Void
 
     var body: some View {
-        let tabs = model.sidebar.children(of: folder.id).filter { $0.kind == .tab }
+        let tabs = tabs(in: folder.id)
         let tint = SpaceStyle(browser.currentSpace, scheme: scheme)
         VStack(alignment: .leading, spacing: 2) {
             Text(folder.title ?? "Folder")
@@ -400,6 +406,13 @@ private struct FolderFlyout: View {
         .frame(width: 248)
         .background { GlassTint(SidebarTint(color: tint.tintRGBA)) }
         .accessibilityElement(children: .contain)
+    }
+
+    /// The folder's tabs, and those of the folders inside it (an imported bookmark folder can nest), in order.
+    private func tabs(in folderID: SidebarItem.ID) -> [SidebarItem] {
+        model.sidebar.children(of: folderID).flatMap { item in
+            item.kind == .tab ? [item] : item.kind == .folder ? tabs(in: item.id) : []
+        }
     }
 }
 
@@ -539,6 +552,7 @@ struct AutoCollapseSidebar: View {
                     .frame(width: expandedWidth - glassPanelInset)
                     .opacity(showsFull ? 1 : 0)
                     .allowsHitTesting(showsFull)
+                    .environment(\.sidebarAcceptsClicks, showsFull)
             }
         }
         .environment(\.insideGlassPanel, true)
@@ -617,18 +631,23 @@ struct SidebarRail: View {
         VStack(spacing: 6) {
             // The traffic lights' corner, and a place to drag the window by.
             Color.clear.frame(height: 32).contentShape(Rectangle()).gesture(WindowDragGesture())
-            ForEach(model.sidebar.spaces) { space in
-                RailButton(selected: space.id == browser.spaceID, tint: SpaceStyle(space, scheme: appearance).tint) {
-                    acted()
-                    browser.switchSpace(to: space.id)
-                } label: {
-                    if space.icon != nil { SpaceIcon(space: space, size: 16) } else { Circle().frame(width: 7, height: 7) }
-                }
-                .accessibilityLabel("\(space.title) Space")
-                .contextMenu { SpaceMenu(space: space) }
-            }
-            Capsule().fill(.primary.opacity(0.15)).frame(width: 24, height: 1).padding(.vertical, 4)
+            // Spaces and pins scroll together, so however many spaces there are, New Tab stays below them.
             ScrollView {
+                VStack(spacing: 6) {
+                    ForEach(model.sidebar.spaces) { space in
+                        RailButton(selected: space.id == browser.spaceID, tint: SpaceStyle(space, scheme: appearance).tint) {
+                            acted()
+                            browser.switchSpace(to: space.id)
+                        } label: {
+                            if space.icon != nil { SpaceIcon(space: space, size: 16) } else { Circle().frame(width: 7, height: 7) }
+                        }
+                        .accessibilityLabel("\(space.title) Space")
+                        .contextMenu { SpaceMenu(space: space) }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 2)
+                Capsule().fill(.primary.opacity(0.15)).frame(width: 24, height: 1).padding(.vertical, 6)
                 VStack(spacing: 4) {
                     ForEach(pinned) { item in
                         RailItem(item: item, tint: style.tint, acted: acted)
@@ -654,6 +673,7 @@ struct SidebarRail: View {
         .frame(width: Self.width - 2 * glassPanelInset)
         .frame(maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, appearance)
+        .environment(\.glassBeadsOnDark, style.lightInk)
         .foregroundStyle(style.foreground, style.secondaryOnFills)
 
         .accessibilityElement(children: .contain)
