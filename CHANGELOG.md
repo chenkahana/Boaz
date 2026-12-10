@@ -4,6 +4,24 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-10
+
+### Changed
+
+- Mac: The sidebar is glass, tinted by the space. The page and desktop blur through it, and the space's color
+  washes it from top to bottom; switching space moves the whole sidebar to the new color in one motion. With Reduce
+  Transparency it turns solid, with Reduce Motion the switch cuts, and Incognito keeps its violet.
+- Mac: The space's name runs along the sidebar's edge. Click it, or the chevron beside the space's name, to see
+  every space and switch. Dragging the name resizes the sidebar, as its edge does.
+- Mac: The address field shows its shortcut (⌘L, or ⌘T with no tab open), and the space dots' names show in a glass
+  tooltip.
+
+### Added
+
+- Mac: Auto-collapse sidebar, in Settings › Theme › Sidebar. The sidebar folds to a narrow rail of your spaces,
+  pinned tabs and New Tab, and opens over the page when you rest the pointer on it.
+  A pinned folder on the rail opens its tabs in a flyout. Expanded stays the default.
+
 ## [0.5.0] - 2026-12-08
 
 ### Fixed

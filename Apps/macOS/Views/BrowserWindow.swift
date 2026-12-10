@@ -15,6 +15,7 @@ struct BrowserWindow: View {
     private let claimsSavedWindow: Bool
     @State private var browser: BrowserState
     @AppStorage("sidebarWidth") private var sidebarWidth = 250.0
+    @AppStorage(Preferences.sidebarLayoutKey) private var sidebarLayout = SidebarLayout.expanded
     @AppStorage(Preferences.skipsPinnedRemovalWarningKey) private var skipsPinnedRemovalWarning = false
     @AppStorage(AIFeatures.preferenceKey) private var showAIFeatures = true
 
@@ -39,13 +40,23 @@ struct BrowserWindow: View {
         _browser = State(initialValue: browser)
     }
 
+    /// Auto-collapse is on (Incognito keeps the full sidebar: it has no spaces for the rail to show).
+    private var railed: Bool { sidebarLayout == .autoCollapse && !browser.isIncognito }
+
     var body: some View {
         @Bindable var browser = browser
         ZStack(alignment: .leading) {
             HStack(spacing: 0) {
-                if browser.sidebarVisible {
+                if browser.sidebarVisible && railed {
+                    // The rail's column; the rail itself, and the sidebar it opens to, lie over the page.
+                    Color.clear.frame(width: SidebarRail.width)
+                } else if browser.sidebarVisible {
                     SidebarView()
                         .frame(width: sidebarWidth)
+                        // In the gutter between the sidebar and the page.
+                        // A drag on it still resizes the sidebar, as the edge under it does.
+                        .overlay(alignment: .trailing) { SpaceContextTab(resizing: $sidebarWidth).offset(x: 6) }
+                        .zIndex(1)
                         .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                     SidebarResizeHandle(width: $sidebarWidth)
                 }
@@ -58,6 +69,10 @@ struct BrowserWindow: View {
                         .padding(.trailing, 8)
                         .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
+            }
+            if browser.sidebarVisible && railed {
+                AutoCollapseSidebar(expandedWidth: sidebarWidth)
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
             }
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
@@ -347,7 +362,6 @@ private struct PeekingSidebar: View {
 
 private struct SidebarResizeHandle: View {
     @Binding var width: Double
-    @State private var start: Double?
 
     var body: some View {
         Rectangle()
@@ -355,20 +369,7 @@ private struct SidebarResizeHandle: View {
             .frame(width: 6)
             .contentShape(Rectangle())
             .pointerStyle(.frameResize(position: .trailing))
-            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                .onChanged { value in
-                    let origin = start ?? width
-                    start = origin
-                    let next = rubberBand(origin + value.translation.width, in: 200...420, stretch: 24)
-                    if (width - 200) * (next - 200) <= 0 || (width - 420) * (next - 420) <= 0, next != width {
-                        Haptics.snap.play()
-                    }
-                    width = next
-                }
-                .onEnded { _ in
-                    start = nil
-                    withMotion(.gesture(velocity: 0)) { width = min(420, max(200, width)) }
-                })
+            .modifier(SidebarResizing(width: $width))
     }
 }
 
@@ -505,7 +506,7 @@ private struct EmptyContent: View {
 }
 
 /// Past a limit the drag still moves, a little and with growing resistance, up to `stretch`; letting go settles back.
-private func rubberBand(_ value: CGFloat, in limits: ClosedRange<CGFloat>, stretch: CGFloat) -> CGFloat {
+func rubberBand(_ value: CGFloat, in limits: ClosedRange<CGFloat>, stretch: CGFloat) -> CGFloat {
     let over = value > limits.upperBound ? value - limits.upperBound : value < limits.lowerBound ? value - limits.lowerBound : 0
     guard over != 0 else { return value }
     let pulled = stretch * (1 - 1 / (abs(over) / stretch + 1))

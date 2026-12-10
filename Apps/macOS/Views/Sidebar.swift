@@ -96,13 +96,15 @@ struct SidebarView: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
 
     var body: some View {
         // An Arc theme pinned to light or dark keeps the sidebar in that appearance, as Arc does.
         let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance)
+        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance, glass: true)
+        let glassColor = browser.isIncognito ? SidebarGlass.incognitoColor : style.tintRGBA
         VStack(alignment: .leading, spacing: 8) {
             SidebarTopBar()
             GeometryReader { proxy in
@@ -121,9 +123,13 @@ struct SidebarView: View {
                 } else if let space = browser.currentSpace {
                     SpaceColumn(space: space, tint: style.tint)
                         .id(space.id)
-                        .transition(reduceMotion ? .opacity : .push(from: browser.spaceEdge))
+                        // A cross-fade with a nudge from the side the space lies on; Reduce Motion cuts.
+                        .transition(reduceMotion ? .identity : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(x: browser.spaceEdge == .trailing ? 14 : -14)),
+                            removal: .opacity))
                 }
             }
+            .animation(reduceMotion ? nil : SidebarGlass.switchAnimation, value: browser.currentSpace?.id)
             .offset(x: swipe)
             .frame(maxHeight: .infinity, alignment: .top)
             .clipped()
@@ -135,9 +141,11 @@ struct SidebarView: View {
         .padding(.bottom, 8)
         .environment(\.colorScheme, appearance)
         .environment(\.sidebarTextSize, textSize)
-        // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1.
-        .foregroundStyle(browser.isIncognito ? .white : style.foreground,
+        // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
+        // takes the system's label color.
+        .foregroundStyle(browser.isIncognito ? .white : contrast == .increased ? style.highContrastForeground : style.foreground,
                          browser.isIncognito ? Color(white: 0.78) : style.secondaryOnFills)
+        .background { SidebarGlass(color: glassColor, base: browser.isIncognito ? Color(white: 0.09) : style.background) }
         .background {
             HorizontalSwipeReader { dx in
                 swipe = max(-90, min(90, dx * 0.4))
@@ -271,6 +279,13 @@ private struct AddressPill: View {
                     Image(systemName: "link").font(.system(size: ChromeType(base: textSize).scaled(11))).foregroundStyle(.secondary)
                         .onTapGesture { browser.copyActiveURL() }
                         .help(browser.model.keyBindings.hint("Copy URL", .copyURL))
+                } else if let shortcut = browser.model.keyBindings.shortcut(browser.activeTab == nil ? .newTab : .openLocation) {
+                    // The pill opens the command bar: its shortcut, so the keyboard way is in view.
+                    Text(shortcut.displayString)
+                        .font(SidebarStyle.sectionFont(size: textSize))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                        .accessibilityHidden(true)
                 }
             }
             .padding(.horizontal, 8).frame(height: SidebarStyle.rowHeight)
@@ -496,8 +511,10 @@ private struct SpaceColumn: View {
 private struct SpaceHeader: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.sidebarTextSize) private var textSize
+    @Environment(MacModel.self) private var model
     let space: Space
     @State private var hovering = false
+    @State private var switching = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -507,6 +524,21 @@ private struct SpaceHeader: View {
                 .onTapGesture(count: 2) { browser.spaceEditor = .init(spaceID: space.id) }
                 .help("Double-click to customize")
                 .accessibilityAddTraits(.isHeader)
+            Button { switching.toggle() } label: {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: ChromeType(base: textSize).scaled(9), weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Switch Space")
+            .accessibilityLabel("Switch Space")
+            .accessibilityIdentifier("sidebar.switchSpace")
+            .popover(isPresented: $switching, arrowEdge: .trailing) {
+                SpaceSwitcher { switching = false }.environment(model).environment(browser)
+            }
+            .onChange(of: browser.spaceID) { switching = false }
             Spacer()
             Menu {
                 SpaceMenu(space: space)
@@ -1092,7 +1124,7 @@ private struct SpaceDot: View {
         .accessibilityLabel(space.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .onHover { hovering = $0 }
-        .help(space.title)
+        .glassTooltip(space.title, dismissOn: browser.spaceID)
         .contextMenu { SpaceMenu(space: space) }
     }
 }

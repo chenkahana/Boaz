@@ -22,6 +22,8 @@ enum Preferences {
     static let blockTrackersKey = "blockTrackers"
     /// The sidebar rows' point size, read through `@AppStorage` (default `SidebarStyle.defaultTextSize`).
     static let sidebarTextSizeKey = "sidebarTextSize"
+    /// Expanded or Auto-collapse (`SidebarLayout`, default Expanded).
+    static let sidebarLayoutKey = "sidebarLayout"
     /// Set from the "Don't ask again" box on the warning before a middle-click removes a pinned tab.
     static let skipsPinnedRemovalWarningKey = "skipsPinnedRemovalWarning"
 

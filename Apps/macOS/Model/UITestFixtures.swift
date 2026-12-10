@@ -15,6 +15,8 @@ enum UITestFixtures {
         var id: String
         var name: String
         var icon: String?
+        /// A `SpacePalette` id; none leaves the space without a theme.
+        var palette: String?
         var pinned: [Tab]?
         var folders: [Tab]?
         var today: [Tab]?
@@ -66,7 +68,8 @@ enum UITestFixtures {
         var spaces: [Space] = []
         var items: [SidebarItem] = []
         for (index, space) in (root.spaces ?? []).enumerated() {
-            spaces.append(Space(id: space.id, title: space.name, icon: space.icon, profileID: profileID,
+            let theme = space.palette.flatMap { id in SpacePalette.all.first { $0.id == id } }?.themeJSON
+            spaces.append(Space(id: space.id, title: space.name, icon: space.icon, themeJSON: theme, profileID: profileID,
                                 position: Double(index), modifiedAt: now))
             let pinnedID = "\(space.id)-pinned"
             let todayID = "\(space.id)-today"
