@@ -426,7 +426,7 @@ struct AutoCollapseSidebar: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            SidebarRail { acted = true }
+            SidebarRail { if hovering { acted = true } }
                 .opacity(showsFull ? 0 : 1)
                 .allowsHitTesting(!showsFull)
                 .accessibilityHidden(showsFull)
