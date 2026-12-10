@@ -418,6 +418,8 @@ final class BrowserState {
     @ObservationIgnored private var requestedChromiumUnloads: Set<String> = []
     @ObservationIgnored private var sharedResidencyUnloads: Set<String> = []
     @ObservationIgnored private var skippedResidencyUnloads: Set<String> = []
+    @ObservationIgnored private var cancelledEvictionsAwaitingLoad: Set<String> = []
+    @ObservationIgnored private var pendingCloseArchiveProfiles: [String: String] = [:]
     /// Pages past `maxLivePages`, frozen rather than closed; they close past the shared cap or when memory runs low.
     @ObservationIgnored private var frozenChromiumPages: Set<String> = []
     @ObservationIgnored private var chromiumPageUse: [String: UInt64] = [:]
@@ -713,7 +715,7 @@ final class BrowserState {
 
     /// Over the limit, the least recently used pages close, except those in view and those playing, recording or in
     /// full screen: music in a background tab keeps playing however many tabs open after it.
-    private func closeIdlePages() {
+    private func closeIdlePages(retryingSharedEviction: Bool = false) {
         #if BOAZ_CHROMIUM
         if createChromiumPage != nil {
             guard !isClosingIdlePages else { return }
@@ -745,7 +747,7 @@ final class BrowserState {
                         finishUnload(id)
                     }
                 }
-                Self.trimChromiumResidency()
+                Self.trimChromiumResidency(retrying: retryingSharedEviction)
             }
             return
         }
@@ -800,6 +802,9 @@ final class BrowserState {
     private func retrySharedResidencyUnload(_ id: String) {
         guard sharedResidencyUnloads.remove(id) != nil else { return }
         skippedResidencyUnloads.insert(id)
+        if enginePages[id]?.state.isLoading == true { cancelledEvictionsAwaitingLoad.insert(id) }
+        // Freezing remains a per-window policy, even if another window can take this eviction instead.
+        closeIdlePages(retryingSharedEviction: true)
         Self.trimChromiumResidency(retrying: true)
     }
 
@@ -1055,6 +1060,7 @@ final class BrowserState {
         frozenChromiumPages.remove(tabID)
         chromiumPageUse[tabID] = nil
         skippedResidencyUnloads.remove(tabID)
+        cancelledEvictionsAwaitingLoad.remove(tabID)
         chromiumSnapshotPages[tabID] = nil
         closeChromiumSnapshot(tabID)
         chromiumLayoutChanged?()
@@ -1452,9 +1458,11 @@ final class BrowserState {
                 retrySharedResidencyUnload(tabID)
                 return
             }
+            pendingCloseArchiveProfiles[tabID] = archiveProfile
             do {
                 try engine.close()
             } catch {
+                pendingCloseArchiveProfiles[tabID] = nil
                 pendingChromiumUnloads.remove(tabID)
                 requestedChromiumUnloads.remove(tabID)
                 pendingChromiumCloses[tabID] = nil
@@ -1663,7 +1671,14 @@ final class BrowserState {
                 SiteStyles.shared.pageChanged(page)
             }
         }
+        if event == BOAZ_HOST_PAGE_CHANGED, !entry.value.state.isLoading,
+           cancelledEvictionsAwaitingLoad.remove(id) != nil {
+            closeIdlePages(retryingSharedEviction: true)
+        }
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
+            if let archiveProfile = pendingCloseArchiveProfiles.removeValue(forKey: id) {
+                TabSnapshots.dropArchive(tabID: id, profileID: archiveProfile)
+            }
             pendingChromiumUnloads.remove(id)
             requestedChromiumUnloads.remove(id)
             pendingChromiumCloses[id] = nil
@@ -1674,6 +1689,7 @@ final class BrowserState {
             retrySharedResidencyUnload(id)
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
+            pendingCloseArchiveProfiles[id] = nil
             sharedResidencyUnloads.remove(id)
             pendingChromiumUnloads.remove(id)
             requestedChromiumUnloads.remove(id)
