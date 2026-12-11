@@ -35,6 +35,9 @@ struct SiteEdges: Hashable {
     /// The page's own background (its page-sized wrappers, `body`, `html`), behind the rail. Unlike what's under the right-hand edge,
     /// it doesn't change while scrolling past differently colored cards and sections.
     let page: SiteColor
+    /// The page's own background along its left edge, where the Mac's open tab meets it. Read only by the Mac
+    /// (`sampleLeftEdge`); `page` elsewhere.
+    let left: SiteColor
 
     /// Incognito's chrome on iPhone: a fixed dark violet in place of the page's colors, so a private tab never looks
     /// like a normal one (the Mac's Incognito window uses the same violet).
@@ -43,15 +46,16 @@ struct SiteEdges: Hashable {
     /// The crossfade as the colors change (navigating, scrolling into a differently colored section).
     static func fade(reduceMotion: Bool) -> Animation { .easeInOut(duration: reduceMotion ? 0.15 : 0.25) }
 
-    /// From the sampler's flat array: top, bottom and page `r, g, b` (0–255).
+    /// From the sampler's flat array: top, bottom and page `r, g, b` (0–255), then optionally the left edge's.
     init?(_ components: [Double]) {
-        guard components.count == 9 else { return nil }
+        guard components.count == 9 || components.count == 12 else { return nil }
         func color(_ i: Int) -> SiteColor {
             SiteColor(red: components[i] / 255, green: components[i + 1] / 255, blue: components[i + 2] / 255)
         }
         top = color(0)
         bottom = color(3)
         page = color(6)
+        left = components.count == 12 ? color(9) : page
     }
 
     // MARK: Cache
@@ -167,6 +171,10 @@ struct SiteEdges: Hashable {
         })();
         """
 
+    /// The Mac's reading: every edge and the left one, or null while the page has no viewport (a background tab is
+    /// laid out at 0×0, so only `body` and `html` would be read).
+    static let macSample = "return innerWidth && innerHeight ? [...sampleEdges(), ...sampleLeftEdge()] : null;"
+
     /// Defines `sampleEdges()`, returning the top, bottom and page background `r, g, b` (0–255). Colors
     /// go through a 1px canvas so WebKit's own CSS parser handles every syntax (names, hex, rgb, hsl, color(),
     /// oklch…) and converts it to sRGB. Each point composites the backgrounds stacked under it down to the first
@@ -234,5 +242,7 @@ struct SiteEdges: Hashable {
             return [...(top || colorAt(w / 2, 1, w * 0.9)), ...colorAt(w / 2, h - 2, w * 0.9),
                     ...colorAt(w - 2, h / 2, w * 0.9, h - 1)];
         };
+        // The page's background at its left edge, with the same page-sized filter (the Mac's open tab meets it there).
+        const sampleLeftEdge = () => colorAt(2, innerHeight / 2, innerWidth * 0.9, innerHeight - 1);
         """
 }

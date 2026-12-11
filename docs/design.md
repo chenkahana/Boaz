@@ -38,7 +38,9 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 
 ## Backdrop
 
-- The window wears the space's theme (Customize Space) and nothing else: pages never tint the sidebar.
+- The window wears the space's theme (Customize Space) and nothing else: pages never tint the sidebar. The one thing
+  in it that wears a page's color is the open tab's selection, which belongs to the page (see
+  [Glass sidebar](#glass-sidebar)).
 - Grain and the light streak from the top corner are theme options (Customize Space), off by default.
 
 ## Glass sidebar
@@ -48,11 +50,27 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   in more blur: a thin material, the space's tint (`SidebarGlass`), a soft inner glow of the tint, a 2 pt rim lit
   from the top and a deep two-layer shadow. Never add a blur view per row. 6 pt, not the page card's 8, keeps the
   card's corner curve clear of the traffic lights.
-- Tab rows are flat; under the pointer they take a faint wash (`SidebarStyle.hover`). The open tab takes the page
-  card's color and runs out to the page, over the sidebar's edge and the resize gap, with concave 12 pt fillets
-  where it meets the card, so tab and page read as one surface (`MergingTabShape`). The sidebar draws it
-  (`OpenTabMerge`), not the row: the tab list's scroll view clips its rows. Floating over the page (the rail's
-  sidebar, the peek) it can't reach the page, so it's a white glass pill.
+- Tab rows are flat; under the pointer they take a faint wash (`SidebarStyle.hover`). The open tab wears its site's
+  own background where it meets the page, `SiteEdges.left` (the page-sized layers at the page's left edge, so it
+  holds still while the page scrolls past cards and sections), and runs
+  out to the page, over the sidebar's edge and the resize gap, with concave 12 pt fillets where it meets the card,
+  so tab and page read as one surface (`MergingTabShape`). Until the page is read it takes the page card's color.
+  Floating over the page (the rail's sidebar, the peek) it can't reach the page, so it's a glass pill in the site's
+  color (white until the page is read). In a split, each open tab wears its own page's color.
+- The Mac reads a page's colors when it settles, when its title changes on the same document (a single-page app's
+  route), when it comes into view and when the appearance changes (`BrowserState.followSiteEdges`); a page or site
+  seen before shows its last colors at once. Incognito's are never remembered. Error pages keep the card's color.
+- The open tab's text is chosen against its fill: the fill's own appearance (`SiteColor.colorScheme`), with the
+  title and its dimmer text passed through `Contrast.legible(_, on: [fill], minimum: 4.5)` (`selectedInk`).
+- The sidebar draws the selection (`OpenTabIndicator`), not the row: the tab list's scroll view clips its rows, and
+  one selection can travel. When the open tab changes it travels to the new row: the edge ahead leads on a spring
+  (response 0.30, damping 0.62), the edge behind follows on a softer one (response 0.42, damping 0.70), so it
+  stretches toward the row, overshoots once by at most 4 pt and settles within about 0.4 s. It stretches to at most
+  2.5 rows, however far it goes. Its color crossfades on the way (`SiteEdges.fade`), and the new row's text takes
+  its ink 120 ms in, over 0.18 s, as the selection arrives. Scrolling, resizing and text size move it with its row,
+  never behind it; a row that moves while the selection is still on its way (the list scrolling it into view) is
+  followed on the same springs. It appears with a 0.18 s scale and fade when there's nothing to travel from or either
+  row is off the list; a split's tabs snap. Reduce Motion crossfades position and color in 0.15 s instead.
 - Favorites and the address field are glass (`GlassBead`): a white sheen top to bottom, a rim lit from the top and a
   small shadow. Favorites are washed with the site's color.
 - The spaces sit in one Liquid Glass pill (`SpacePill`, `.glassEffect`). Each slot is 30 pt tall and up to 42 pt

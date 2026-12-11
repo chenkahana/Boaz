@@ -85,6 +85,17 @@ final class BrowserState {
         }
     }
     var peek: Peek?
+    /// Each tab's site colors (`SiteEdges`), read from its page; the sidebar's open tab wears its `left` color.
+    /// Observed per tab, so a background tab's colors arriving don't redraw the open one.
+    @ObservationIgnored let siteEdges = ObservedDictionary<String, SiteEdges>()
+    /// The document and title each tab's colors were last read for (`followSiteEdges`); the title is nil until a
+    /// reading lands, so a read that failed is tried again on the page's next event.
+    @ObservationIgnored private var siteEdgeDocuments: [String: (document: String, title: String?)] = [:]
+    @ObservationIgnored private var siteEdgeTasks: [String: Task<Void, Never>] = [:]
+    /// A new document's page with no colors remembered keeps the colors before for a moment (`followSiteEdges`).
+    @ObservationIgnored private var siteEdgeHolds: [String: Task<Void, Never>] = [:]
+    /// Each WebKit tab's finished loads, so a reload of the same address counts as a new document.
+    @ObservationIgnored private var webKitLoads: [String: Int] = [:]
     /// A window a page opened as a pop-up, such as a sign-in (`PagePopups`).
     var popup: PagePopup?
     var commandMode: CommandMode? {
@@ -820,6 +831,105 @@ final class BrowserState {
         Set([split?.leading, split?.trailing, active].compactMap(\.self))
     }
 
+    // MARK: Site colors
+
+    /// A page settled: a new document's colors are read, starting from the colors its page or site had before (or the
+    /// page card's, until it's read), and a new title on the same document (a single-page app's route) reads them
+    /// again. Pages have no live channel for their colors on the Mac, so they're read when a page settles, comes into
+    /// view (`pagesInViewChanged`) or the appearance changes (`appearanceChanged`).
+    private func followSiteEdges(_ id: String, document: String, title: String, url: URL?, isPrivate: Bool,
+                                 painted: Bool) {
+        let last = siteEdgeDocuments[id]
+        if last?.document != document {
+            siteEdgeHolds.removeValue(forKey: id)?.cancel()
+            if let cached = isPrivate ? nil : SiteEdges.cached(for: url) {
+                siteEdges[id] = cached
+            } else if siteEdges[id] != nil {
+                // Held for a moment, so a reading that arrives right away doesn't pass through the page card's color.
+                // The row's ink and the selection both read this, so they never disagree about the fill.
+                siteEdgeHolds[id] = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard !Task.isCancelled, let self else { return }
+                    siteEdgeHolds[id] = nil
+                    siteEdges[id] = nil
+                }
+            }
+        }
+        // An unpainted page is read on its next event.
+        guard painted, last?.document != document || last?.title != title else { return }
+        siteEdgeDocuments[id] = (document, title)
+        sampleSiteEdges(id)
+    }
+
+    /// A WebKit page settled (`newLoad`: a load finished, a reload of the same address included) or changed its title.
+    private func followWebKitSiteEdges(_ id: String, page: WebPage, newLoad: Bool) {
+        guard !page.isLoading else { return }
+        if newLoad { webKitLoads[id, default: 0] += 1 }
+        followSiteEdges(id, document: "\(ObjectIdentifier(page)):\(webKitLoads[id] ?? 0):\(page.url?.absoluteString ?? "")",
+                        title: page.title, url: page.url, isPrivate: isIncognito, painted: true)
+    }
+
+    private func seedSiteEdges(_ id: String) {
+        guard siteEdges[id] == nil, let tab = tab(id), !isPrivate(tab) else { return }
+        #if BOAZ_CHROMIUM
+        let url = cachedChromiumPage(for: id)?.state.url ?? pages[id]?.url ?? tab.url
+        #else
+        let url = pages[id]?.url ?? tab.url
+        #endif
+        if let cached = SiteEdges.cached(for: url) { siteEdges[id] = cached }
+    }
+
+    /// Reads a tab's page colors. Remembered for the next visit, except Incognito's.
+    private func sampleSiteEdges(_ id: String, after delay: Duration = .zero) {
+        siteEdgeTasks[id]?.cancel()
+        siteEdgeTasks[id] = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            let document = self?.siteEdgeDocuments[id]?.document
+            let reading = await self?.readSiteEdges(id)
+            guard !Task.isCancelled, let self else { return }
+            guard let reading else {
+                // Not read (no viewport yet, a refused script): the page's next event tries again.
+                if siteEdgeDocuments[id]?.document == document { siteEdgeDocuments[id]?.title = nil }
+                return
+            }
+            siteEdgeTasks[id] = nil
+            siteEdgeHolds.removeValue(forKey: id)?.cancel()
+            if !reading.isPrivate { SiteEdges.remember(reading.edges, for: reading.url) }
+            if siteEdges[id] != reading.edges { siteEdges[id] = reading.edges }
+        }
+    }
+
+    private func readSiteEdges(_ id: String) async -> (edges: SiteEdges, url: URL, isPrivate: Bool)? {
+        #if BOAZ_CHROMIUM
+        if let page = cachedChromiumPage(for: id) {
+            guard let url = page.state.url, let edges = await ChromiumPageServices.sampleSiteEdges(from: page),
+                  cachedChromiumPage(for: id) === page, page.state.url == url else { return nil }
+            return (edges, url, page.profile.isPrivate)
+        }
+        #endif
+        guard let page = pages[id], !page.isLoading, let url = page.url,
+              let value = try? await page.callJavaScript(SiteEdges.sampler + "\n" + SiteEdges.macSample,
+                                                         contentWorld: .defaultClient),
+              pages[id] === page, !page.isLoading, page.url == url,
+              let edges = SiteEdges((value as? [Any])?.compactMap { ($0 as? NSNumber)?.doubleValue } ?? [])
+        else { return nil }
+        return (edges, url, isIncognito)
+    }
+
+    private func clearSiteEdges(_ id: String) {
+        siteEdgeTasks.removeValue(forKey: id)?.cancel()
+        siteEdgeHolds.removeValue(forKey: id)?.cancel()
+        siteEdgeDocuments[id] = nil
+        webKitLoads[id] = nil
+        siteEdges[id] = nil
+    }
+
+    /// The system appearance changed: pages that follow it repaint, so the pages in view are read again once they
+    /// have.
+    func appearanceChanged() {
+        for id in pagesInView { sampleSiteEdges(id, after: .milliseconds(500)) }
+    }
+
     // MARK: Picture in Picture
 
     /// A video still playing in a tab the window stops showing floats in Picture in Picture; one Boaz floated returns
@@ -849,6 +959,11 @@ final class BrowserState {
         #endif
         for id in previous.subtracting(now) { pictureInPicture(id)?.floatOnLeaving() }
         for id in now.subtracting(previous) { pictureInPicture(id)?.returnFromLeaving() }
+        // A hidden page may have changed its colors; until it's read again, a site seen before shows its colors.
+        for id in now.subtracting(previous) {
+            seedSiteEdges(id)
+            sampleSiteEdges(id)
+        }
     }
 
     /// The window was hidden, minimized or left behind on another desktop, or came back: its videos float or return.
@@ -1028,6 +1143,7 @@ final class BrowserState {
         chromiumLayoutChanged?()
         #endif
         loadFailures[tabID] = nil
+        clearSiteEdges(tabID)
         devTools.drop(tabID)
         savedURLs[tabID] = nil
         recency.removeAll { $0 == tabID }
@@ -1195,6 +1311,8 @@ final class BrowserState {
         // The old page's title ticking while another address loads isn't that address's title.
         guard let page = pages[tabID], !page.isLoading || page.url == savedURLs[tabID] else { return }
         didNavigate(tabID, url: page.url, title: page.title)
+        // A single-page app's new route: its colors may have changed with it.
+        followWebKitSiteEdges(tabID, page: page, newLoad: false)
         titleCooldowns[tabID] = false
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -1206,10 +1324,11 @@ final class BrowserState {
     /// loading.
     func pageDidFinishLoading(page: WebPage) {
         guard !page.isLoading else { return }
-        if let id = pages.first(where: { $0.value === page })?.key, let state = pendingRestores.removeValue(forKey: id),
-           page.url?.isSamePage(as: state.url) == true {
+        let id = pages.first(where: { $0.value === page })?.key
+        if let id, let state = pendingRestores.removeValue(forKey: id), page.url?.isSamePage(as: state.url) == true {
             Task { await state.restore(on: page) }
         }
+        if let id { followWebKitSiteEdges(id, page: page, newLoad: true) }
         guard !isIncognito, let pageURL = page.url else { return }
         Task {
             guard let href = try? await page.callJavaScript(Favicons.discoveryScript, contentWorld: .defaultClient) as? String,
@@ -1340,7 +1459,12 @@ final class BrowserState {
     /// Every tab, shown or loading in the background, takes its page's address and title, and learns its favicon.
     private func followChromiumPage(_ id: String, page: ChromiumEnginePageAdapter) {
         let state = page.state
+        // An error page has no colors of its own: the open tab goes back to the page card's.
+        if state.loadFailure != nil, !state.isLoading { clearSiteEdges(id) }
         guard state.lifecycle == .active, !state.isLoading, state.loadFailure == nil else { return }
+        followSiteEdges(id, document: "\(page.handle):\(state.navigationID):\(state.url?.absoluteString ?? "")",
+                        title: state.title, url: state.url, isPrivate: page.profile.isPrivate,
+                        painted: !state.awaitingPaint)
         // Recorded first, so the title below names the new visit. Incognito pages leave none.
         if !page.profile.isPrivate {
             recordChromiumVisit(id, page: page)
@@ -1609,6 +1733,8 @@ final class BrowserState {
                 pendingRestores[id] = pageStates[id]
                 chromiumScrollTasks.removeValue(forKey: id)?.cancel()
                 chromiumScrollDocuments[id] = nil
+                // The crash page has no colors of its own: the open tab goes back to the page card's.
+                clearSiteEdges(id)
             } else {
                 prepareChromiumScroll(id, page: page)
                 followChromiumPage(id, page: page)

@@ -4,6 +4,19 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.9] - 2026-12-11
+
+### Changed
+
+- Mac: The open tab wears its site's own color, so it meets the page with no seam on dark and colored sites, and its
+  text stays readable on it. Pick another tab and the selection glides there, stretching toward it with a little
+  bounce. With Reduce Motion it crossfades.
+
+### Fixed
+
+- Mac: Picking a tab no longer slides its row in from further down the list when several tabs were opened in quick
+  succession.
+
 ## [0.5.8] - 2026-12-11
 
 ### Changed
