@@ -105,7 +105,7 @@ struct SpaceStyle {
     /// backdrop, else the least shift toward the other that does.
     var highContrastForeground: Color {
         let label = dark ? Color.Resolved(red: 1, green: 1, blue: 1) : Color.Resolved(red: 0, green: 0, blue: 0)
-        return Color(Contrast.legible(label, on: backdrop, minimum: 7))
+        return Color(Contrast.legible(label, on: litBackdrop, minimum: 7))
     }
 
     /// Secondary text (headers, hints, captions): a step from `foreground` toward the backdrop, kept at 4.5:1.
@@ -140,6 +140,17 @@ struct SpaceStyle {
         return bases.flatMap { base in
             stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base.resolve(in: environment)) }
         }
+    }
+
+    /// The backdrop with the light streak at its brightest over each stop as well, where the Mac draws the streak.
+    private var litBackdrop: [Color.Resolved] {
+        #if os(macOS)
+        guard lightStreak else { return backdrop }
+        let white = Color.white.opacity(streakOpacity).resolve(in: environment)
+        return backdrop + backdrop.map { Contrast.over(white, $0) }
+        #else
+        backdrop
+        #endif
     }
 
     /// The light streak's white at its brightest (`LightStreak`, Mac): 35% on a light space, 6% on a dark one, dimmed
