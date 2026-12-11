@@ -327,7 +327,7 @@ struct LightStreak: View {
     var radius: CGFloat = 520
 
     var body: some View {
-        RadialGradient(colors: [.white.opacity(scheme == .dark ? 0.06 : 0.35), .clear],
+        RadialGradient(colors: [.white.opacity(SpaceStyle.streakOpacity(dark: scheme == .dark)), .clear],
                        center: .topLeading, startRadius: 0, endRadius: radius)
             .allowsHitTesting(false)
     }

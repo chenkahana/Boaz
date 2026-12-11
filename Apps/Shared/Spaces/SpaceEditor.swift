@@ -243,7 +243,7 @@ struct SpaceEditor: View {
         #else
         if let palette { space.themeJSON = palette.themeJSON }
         #endif
-        return SpaceStyle(space, scheme: scheme)
+        return SpaceStyle(space, scheme: scheme, solid: true) // The preview is opaque.
     }
 
     private func swatch(_ option: SpacePalette) -> some View {

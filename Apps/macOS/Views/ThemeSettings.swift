@@ -82,7 +82,7 @@ private struct SpaceBackgroundEditor: View {
     private var preview: some View {
         var previewed = space
         previewed.themeJSON = options.applied(to: space.themeJSON)
-        let style = SpaceStyle(previewed, scheme: .light)
+        let style = SpaceStyle(previewed, scheme: .light, solid: true) // The preview is opaque.
         return HStack(spacing: 8) {
             Text(space.icon ?? "").font(.title2)
             Text(space.title).font(.system(.title3, design: .rounded, weight: .bold)).lineLimit(1)

@@ -133,14 +133,21 @@ struct SpaceStyle {
     /// their dark sheen.
     var lightInk: Bool { Contrast.luminance(primaryText) > 0.5 }
 
-    /// The gradient's stops as drawn (the Mac's sidebar card draws the same). A see-through theme lets the desktop
-    /// show under it, which can be anything, so its stops count over black and over white.
+    /// The backdrop as drawn (the Mac's sidebar card draws the same): its stops, and where the light streak is on,
+    /// each at the streak's brightest. A see-through theme lets the desktop show under it, which can be anything, so
+    /// its stops count over black and over white.
     private var backdrop: [Color.Resolved] {
         let bases = opacity < 1 ? [Color.black, .white] : [dark ? Color.black : .white]
-        return bases.flatMap { base in
+        let stops = bases.flatMap { base in
             stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base.resolve(in: environment)) }
         }
+        guard lightStreak else { return stops }
+        let streak = Color.white.opacity(Self.streakOpacity(dark: dark)).resolve(in: environment)
+        return stops + stops.map { Contrast.over(streak, $0) }
     }
+
+    /// The light streak's white at its brightest (`LightStreak`), dimmer on a dark space.
+    static func streakOpacity(dark: Bool) -> Double { dark ? 0.06 : 0.35 }
 
     private var environment: EnvironmentValues {
         var environment = EnvironmentValues()
