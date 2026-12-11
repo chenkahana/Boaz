@@ -826,7 +826,8 @@ struct ItemRow: View {
         // The open tab wears its site's color and flows into the page's card; floating over the page, it's a pill.
         // The sidebar draws it (`OpenTabIndicator`), so it can run past the list's edge and travel between rows.
         // Other rows stay flat, with a faint wash under the pointer.
-        .selectedInk(inked, on: inked ? SiteColor.openTab(browser.siteEdges[openTabID]?.left, merges: merges,
+        // The site's fill from the moment the row opens, before its ink arrives, so the ink never fades in from white.
+        .selectedInk(inked, on: active ? SiteColor.openTab(browser.siteEdges[openTabID]?.left, merges: merges,
                                                           pageScheme: pageScheme) : .white)
         .anchorPreference(key: OpenTabAnchors.self, value: .bounds) {
             active ? OpenTabAnchors(tabs: [.init(id: item.id, tabID: openTabID, bounds: $0)]) : OpenTabAnchors()

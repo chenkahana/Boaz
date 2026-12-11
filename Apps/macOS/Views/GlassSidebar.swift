@@ -65,7 +65,7 @@ extension View {
     /// Rows drawn on the selection: ink chosen against its fill (a white pill's unless it wears a site's color), at
     /// 4.5:1 or more.
     func selectedInk(_ selected: Bool, on fill: SiteColor = .white) -> some View {
-        modifier(SelectedInk(selected: selected, fill: fill))
+        modifier(SelectedInkFade(selected: selected, fill: fill))
     }
 }
 
@@ -235,6 +235,13 @@ private struct OpenTabIndicatorLayer: View {
         }
         .mask { maskPath }
         .onChange(of: pieces, initial: true) { old, new in update(from: old, to: new) }
+        // Leaving a split whose other tab had no row: the one row left keeps its selection, which appears there.
+        .onChange(of: travels) { _, travels in
+            guard travels, shown == nil, pieces.count == 1, let piece = pieces.first else { return }
+            snap(to: piece.rect)
+            color(piece.color, appearing: true)
+            shown = piece.id
+        }
         .onChange(of: fallback) {
             if pieces.first?.color == nil { withAnimation(SiteEdges.fade(reduceMotion: reduceMotion)) { fill = fallback } }
         }
@@ -517,9 +524,28 @@ struct GlassBead<S: Shape>: View {
     }
 }
 
-private struct SelectedInk: ViewModifier {
+/// The ink follows its fill's crossfade frame by frame, on the same curve as the selection (`SiteEdges.fade`), so it
+/// is chosen against the color on screen, never the one the fill is heading to.
+private struct SelectedInkFade: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selected: Bool
     let fill: SiteColor
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(SelectedInk(selected: selected, fill: fill))
+            .animation(SiteEdges.fade(reduceMotion: reduceMotion), value: fill)
+    }
+}
+
+private struct SelectedInk: ViewModifier, Animatable {
+    let selected: Bool
+    var fill: SiteColor
+
+    nonisolated var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(fill.red, AnimatablePair(fill.green, fill.blue)) }
+        set { fill = SiteColor(red: newValue.first, green: newValue.second.first, blue: newValue.second.second) }
+    }
 
     func body(content: Content) -> some View {
         if selected {
