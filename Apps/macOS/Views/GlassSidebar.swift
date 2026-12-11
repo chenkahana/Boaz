@@ -58,8 +58,8 @@ extension View {
     /// A floating glass card: frost over what's behind it, the space's tint, a soft inner glow of the tint, a rim lit
     /// from the top and a deep shadow. The glass is in the lighting, as in the codexrui reference: the shadow lifts
     /// the card off the window, and the rim and glow give it an edge and a body.
-    func glassPanel<S: Shape>(_ shape: S, color: WindowTheme.RGBA, base: Color) -> some View {
-        modifier(GlassPanel(shape: shape, color: color, base: base))
+    func glassPanel<S: Shape>(_ shape: S, space: Space?, incognito: Bool = false) -> some View {
+        modifier(GlassPanel(shape: shape, space: space, incognito: incognito))
     }
 
     /// Rows drawn on the selection: ink chosen against its fill (a white pill's unless it wears a site's color), at
@@ -464,27 +464,38 @@ private struct GlassPanel<S: Shape>: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let shape: S
-    let color: WindowTheme.RGBA
-    let base: Color
+    let space: Space?
+    /// Incognito has no space: its card is violet glass.
+    let incognito: Bool
 
     @ViewBuilder func body(content: Content) -> some View {
         if inside { content } else { card(content) }
     }
 
     private func card(_ content: Content) -> some View {
-        let dark = scheme == .dark
+        let style = SpaceStyle(space, scheme: .light)
+        let dark = incognito ? scheme == .dark : style.dark
         return content
             .background {
                 ZStack {
-                    if !reduceTransparency {
-                        Rectangle().fill(.ultraThinMaterial)
-                        // A little lighter than the window around it, so the card stands off the space's color.
-                        Color.white.opacity(dark ? 0.04 : 0.18)
-                    }
-                    SidebarGlass(color: color, base: base)
-                    if !reduceTransparency {
-                        shape.stroke(color.color.opacity(dark ? 0.4 : 0.3), lineWidth: 28).blur(radius: 22)
+                    if incognito {
+                        if !reduceTransparency {
+                            Rectangle().fill(.ultraThinMaterial)
+                            // A little lighter than the window around it, so the card stands off the violet.
+                            Color.white.opacity(dark ? 0.04 : 0.18)
+                        }
+                        SidebarGlass(color: SidebarGlass.incognitoColor, base: Color(white: 0.09))
+                        if !reduceTransparency {
+                            shape.stroke(SidebarGlass.incognitoColor.color.opacity(dark ? 0.4 : 0.3), lineWidth: 28).blur(radius: 22)
+                        }
+                    } else {
+                        // The space exactly as Customize Space shows it: its colors, texture and light streak, only
+                        // as see-through as its theme asks. The card stands off the window by its rim and shadow.
+                        if !reduceTransparency && style.opacity < 1 { Rectangle().fill(.ultraThinMaterial) }
+                        SpaceBackdrop(style: style, translucent: true)
+                            .animation(reduceMotion ? nil : SidebarGlass.switchAnimation, value: space)
                     }
                     // The rim, under the rows: the open tab passes over it on its way to the page.
                     shape.stroke(LinearGradient(colors: [.white.opacity(dark ? 0.34 : 0.85), .white.opacity(dark ? 0.06 : 0.3),
@@ -494,6 +505,8 @@ private struct GlassPanel<S: Shape>: ViewModifier {
                     if contrast == .increased { shape.stroke(.primary.opacity(0.5), lineWidth: 2) }
                 }
                 .clipShape(shape)
+                // In the space's own appearance, not the system's: its frost and lighting don't change with it.
+                .environment(\.colorScheme, dark ? .dark : .light)
                 .shadow(color: .black.opacity(dark ? 0.55 : 0.2), radius: 28, y: 18)
                 .shadow(color: .black.opacity(dark ? 0.35 : 0.1), radius: 8, y: 4)
             }
@@ -871,8 +884,6 @@ struct AutoCollapseSidebar: View {
     private var wantsOpen: Bool { (hovering && !acted) || browser.libraryPanelPresented }
 
     var body: some View {
-        let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true, solid: reduceTransparency)
         ZStack(alignment: .topLeading) {
             SidebarRail { if hovering { acted = true } }
                 .opacity(showsFull ? 0 : 1)
@@ -891,7 +902,7 @@ struct AutoCollapseSidebar: View {
         .frame(width: expanded ? expandedWidth - glassPanelInset : SidebarRail.width - 2 * glassPanelInset, alignment: .leading)
         .frame(maxHeight: .infinity, alignment: .top)
         .clipShape(glassPanelShape)
-        .glassPanel(glassPanelShape, color: style.tintRGBA, base: style.background)
+        .glassPanel(glassPanelShape, space: browser.currentSpace)
         .onHover { inside in
             hovering = inside
             if !inside { acted = false }
@@ -958,7 +969,7 @@ struct SidebarRail: View {
 
     var body: some View {
         let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: appearance, glass: true, solid: reduceTransparency)
+        let style = SpaceStyle(browser.currentSpace, scheme: appearance)
         let pinned = browser.currentSpace.map { model.pinnedItems(in: $0) } ?? []
         VStack(spacing: 6) {
             // The traffic lights' corner, and a place to drag the window by.

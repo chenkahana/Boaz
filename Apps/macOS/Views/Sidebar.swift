@@ -102,16 +102,13 @@ struct SidebarView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
 
     var body: some View {
-        // An Arc theme pinned to light or dark keeps the sidebar in that appearance, as Arc does.
+        // The space's own appearance (`SpaceStyle.colorScheme(of:)`), whatever the system's.
         let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance, glass: true,
-                               solid: reduceTransparency)
-        let glassColor = browser.isIncognito ? SidebarGlass.incognitoColor : style.tintRGBA
+        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance)
         VStack(alignment: .leading, spacing: 8) {
             SidebarTopBar()
             GeometryReader { proxy in
@@ -159,7 +156,7 @@ struct SidebarView: View {
         // takes the system's label color.
         .foregroundStyle(browser.isIncognito ? .white : contrast == .increased ? style.highContrastForeground : style.foreground,
                          browser.isIncognito ? Color(white: 0.78) : style.secondaryOnFills)
-        .glassPanel(glassPanelShape, color: glassColor, base: browser.isIncognito ? Color(white: 0.09) : style.background)
+        .glassPanel(glassPanelShape, space: browser.currentSpace, incognito: browser.isIncognito)
         .background {
             HorizontalSwipeReader { dx in
                 swipe = max(-90, min(90, dx * 0.4))
