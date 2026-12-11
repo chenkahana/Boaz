@@ -133,21 +133,31 @@ struct SpaceStyle {
     /// their dark sheen.
     var lightInk: Bool { Contrast.luminance(primaryText) > 0.5 }
 
-    /// The backdrop as drawn (the Mac's sidebar card draws the same): its stops, and where the light streak is on,
-    /// each at the streak's brightest. A see-through theme lets the desktop show under it, which can be anything, so
-    /// its stops count over black and over white.
+    /// The gradient's stops as drawn (the Mac's sidebar card draws the same). A see-through theme lets the desktop
+    /// show under it, which can be anything, so its stops count over black and over white.
     private var backdrop: [Color.Resolved] {
         let bases = opacity < 1 ? [Color.black, .white] : [dark ? Color.black : .white]
-        let stops = bases.flatMap { base in
+        return bases.flatMap { base in
             stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base.resolve(in: environment)) }
         }
-        guard lightStreak else { return stops }
-        let streak = Color.white.opacity(Self.streakOpacity(dark: dark)).resolve(in: environment)
-        return stops + stops.map { Contrast.over(streak, $0) }
     }
 
-    /// The light streak's white at its brightest (`LightStreak`), dimmer on a dark space.
-    static func streakOpacity(dark: Bool) -> Double { dark ? 0.06 : 0.35 }
+    /// The light streak's white at its brightest (`LightStreak`, Mac): 35% on a light space, 6% on a dark one, dimmed
+    /// where that would take the space's text under 4.5:1 (light text loses contrast as the streak brightens it).
+    var streakOpacity: Double {
+        let inks = [primaryText, secondary.resolve(in: environment), secondaryOnFills.resolve(in: environment)]
+        let stops = backdrop
+        func reads(_ alpha: Double) -> Bool {
+            let white = Color.white.opacity(alpha).resolve(in: environment)
+            return stops.allSatisfy { stop in
+                let lit = Contrast.over(white, stop)
+                return inks.allSatisfy { Contrast.ratio($0, lit) >= min(4.5, Contrast.ratio($0, stop)) }
+            }
+        }
+        var alpha = dark ? 0.06 : 0.35
+        while alpha > 0, !reads(alpha) { alpha -= 0.01 }
+        return max(alpha, 0)
+    }
 
     private var environment: EnvironmentValues {
         var environment = EnvironmentValues()

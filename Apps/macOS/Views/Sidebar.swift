@@ -106,6 +106,12 @@ struct SidebarView: View {
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
 
+    /// The open tabs' site colors (a split's two, else the active tab's), read in this view's update.
+    private var openTabColors: [String: SiteColor] {
+        let ids = browser.split.map { [$0.leading, $0.trailing] } ?? browser.activeTabID.map { [$0] } ?? []
+        return Dictionary(ids.compactMap { id in browser.siteEdges[id].map { (id, $0.left) } }, uniquingKeysWith: { a, _ in a })
+    }
+
     var body: some View {
         // The space's own appearance (`SpaceStyle.colorScheme(of:)`), whatever the system's.
         let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
@@ -148,7 +154,9 @@ struct SidebarView: View {
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
         // The open tab's selection, flowing into the page when docked beside it (`ItemRow` marks where it is).
-        .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabIndicator(anchors: $0) }
+        .backgroundPreferenceValue(OpenTabAnchors.self) { [colors = openTabColors] in
+            OpenTabIndicator(anchors: $0, colors: colors)
+        }
         .environment(\.colorScheme, appearance)
         .environment(\.pageColorScheme, scheme)
         // Incognito's text is always white on its violet, whatever space it falls back to.
