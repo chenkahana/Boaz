@@ -772,7 +772,8 @@ struct ItemRow: View {
                         .padding(.trailing, 4)
                 }
             }
-            .opacity(liveStatus??.isDraft == true ? 0.55 : 1)
+            // A draft's status glyph says so; on the open tab's fill its title stays opaque, as its ink was measured.
+            .opacity(liveStatus??.isDraft == true && !active ? 0.55 : 1)
             .padding(.leading, 8 + CGFloat(depth) * 14)
             .frame(maxHeight: .infinity)
             .sidebarPress(onMouseDown: item.kind == .tab && browser.commandMode == nil, action: open)

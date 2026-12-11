@@ -69,8 +69,8 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   2.5 rows, however far it goes. Its color crossfades on the way (`SiteEdges.fade`), and the new row's text takes
   its ink 120 ms in, over 0.18 s, as the selection arrives. Scrolling, resizing and text size move it with its row,
   never behind it; a row that moves while the selection is still on its way (the list scrolling it into view) is
-  followed on the same springs. It appears with a 0.18 s scale and fade when there's nothing to travel from or either row is off
-  the list; a split's tabs snap. Reduce Motion crossfades position and color in 0.15 s instead.
+  followed on the same springs. It appears with a 0.18 s scale and fade when there's nothing to travel from or either
+  row is off the list; a split's tabs snap. Reduce Motion crossfades position and color in 0.15 s instead.
 - Favorites and the address field are glass (`GlassBead`): a white sheen top to bottom, a rim lit from the top and a
   small shadow. Favorites are washed with the site's color.
 - The spaces sit in one Liquid Glass pill (`SpacePill`, `.glassEffect`). Each slot is 30 pt tall and up to 42 pt

@@ -141,8 +141,9 @@ extension SiteColor {
 
     var resolved: Color.Resolved { Color.Resolved(red: Float(red), green: Float(green), blue: Float(blue)) }
 
-    /// What the open tab wears: its page's own background at the left edge, where the tab meets it (`SiteEdges.left`). Until the page is read, the page card's
-    /// color docked beside it, or white floating over the page.
+    /// What the open tab wears: its page's own background at the left edge, where the tab meets it
+    /// (`SiteEdges.left`). Until the page is read, the page card's color docked beside it, or white floating over the
+    /// page.
     static func openTab(_ site: SiteColor?, merges: Bool, pageScheme: ColorScheme) -> SiteColor {
         if let site { return site }
         guard merges else { return .white }
@@ -169,7 +170,7 @@ struct OpenTabIndicator: View {
         GeometryReader { proxy in
             OpenTabIndicatorLayer(
                 pieces: zip(anchors.tabs, colors).map { OpenTabPiece(id: $0.id, rect: proxy[$0.bounds], color: $1) },
-                list: anchors.list.map { proxy[$0] }, size: proxy.size, merges: merges,
+                list: anchors.list.map { proxy[$0] }, size: proxy.size, merges: merges, split: browser.split != nil,
                 fallback: SiteColor.openTab(nil, merges: merges, pageScheme: pageScheme))
         }
         .allowsHitTesting(false)
@@ -190,6 +191,8 @@ private struct OpenTabIndicatorLayer: View {
     let list: CGRect?
     let size: CGSize
     let merges: Bool
+    /// A split's tabs snap, even when only one of them has a row (the other a favorite).
+    let split: Bool
     let fallback: SiteColor
 
     /// The edge ahead (the bottom moving down, the top moving up) and the one behind, which catches up with a
@@ -206,11 +209,10 @@ private struct OpenTabIndicatorLayer: View {
     @State private var fill = SiteColor.white
     /// A new selection that appears rather than travels: it scales and fades in, and the one before fades out.
     @State private var generation = 0
-    @State private var fallbackTask: Task<Void, Never>?
     /// When the selection last set off for a row, so a row that moves while it's on its way is followed on the springs.
     @State private var departed: ContinuousClock.Instant?
 
-    private var travels: Bool { !reduceMotion && pieces.count <= 1 }
+    private var travels: Bool { !reduceMotion && !split && pieces.count <= 1 }
 
     var body: some View {
         ZStack {
@@ -262,7 +264,11 @@ private struct OpenTabIndicatorLayer: View {
             // The same row moved (scrolling, resizing, text size): the selection sticks to it. While it's still on its
             // way there (the list scrolling a row into view as it opens), it keeps gliding to where the row is now.
             if previous?.rect != target.rect {
-                if let departed, departed.duration(to: .now) < .milliseconds(450) { glide(to: target.rect) } else { snap(to: target.rect) }
+                if let departed, departed.duration(to: .now) < .milliseconds(450) {
+                    glide(to: target.rect)
+                } else {
+                    snap(to: target.rect)
+                }
             }
             color(target.color, appearing: false)
             return
@@ -314,23 +320,16 @@ private struct OpenTabIndicatorLayer: View {
         departed = nil
     }
 
-    /// The fill crossfades to the new site's color as it travels. A page not read yet keeps the color before for a
-    /// moment, so a reading that arrives right away doesn't pass through the fallback.
+    /// The fill crossfades to the new site's color as it travels, as the row's ink does. (A new document keeps the
+    /// colors before for a moment in `BrowserState.followSiteEdges`, so both see the same fill.)
     private func color(_ color: SiteColor?, appearing: Bool) {
-        fallbackTask?.cancel()
-        let fade = SiteEdges.fade(reduceMotion: reduceMotion)
+        let fill = color ?? fallback
         if appearing {
             var transaction = Transaction()
             transaction.disablesAnimations = true
-            withTransaction(transaction) { fill = color ?? fallback }
-        } else if let color {
-            if fill != color { withAnimation(fade) { fill = color } }
-        } else if fill != fallback {
-            fallbackTask = Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                withAnimation(fade) { fill = fallback }
-            }
+            withTransaction(transaction) { self.fill = fill }
+        } else if self.fill != fill {
+            withAnimation(SiteEdges.fade(reduceMotion: reduceMotion)) { self.fill = fill }
         }
     }
 }
@@ -993,7 +992,8 @@ private struct RailItem: View {
     @State private var showsFolder = false
 
     var body: some View {
-        RailButton(selected: browser.activeTabID == item.id, tint: tint) {
+        RailButton(selected: browser.activeTabID == item.id, tint: tint,
+                   fill: item.kind == .tab ? browser.siteEdges[item.id]?.left : nil) {
             acted()
             if item.kind == .folder { showsFolder.toggle() } else { browser.activate(item) }
         } label: {
@@ -1017,6 +1017,8 @@ private struct RailButton<Label: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selected: Bool
     let tint: Color
+    /// A selected tab's site color, once its page is read; white until then, and for spaces.
+    var fill: SiteColor?
     let action: () -> Void
     @ViewBuilder let label: Label
     @State private var hovering = false
@@ -1024,9 +1026,11 @@ private struct RailButton<Label: View>: View {
     var body: some View {
         Button(action: action) {
             label
-                .selectedInk(selected)
+                .selectedInk(selected, on: fill ?? .white)
                 .frame(width: 40, height: 40)
-                .background { GlassBead(shape: Circle(), selected: selected).opacity(selected || hovering ? 1 : 0.8) }
+                .background {
+                    GlassBead(shape: Circle(), selected: selected, fill: fill?.color).opacity(selected || hovering ? 1 : 0.8)
+                }
                 .offset(y: hovering && !reduceMotion ? -1 : 0)
                 .contentShape(Rectangle())
         }
