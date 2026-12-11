@@ -62,9 +62,10 @@ extension View {
         modifier(GlassPanel(shape: shape, color: color, base: base))
     }
 
-    /// Rows drawn on the selection: ink for its fill, a white pill's (light) unless it takes the page's color.
-    func selectedInk(_ selected: Bool, scheme: ColorScheme = .light) -> some View {
-        modifier(SelectedInk(selected: selected, scheme: scheme))
+    /// Rows drawn on the selection: ink chosen against its fill (a white pill's unless it wears a site's color), at
+    /// 4.5:1 or more.
+    func selectedInk(_ selected: Bool, on fill: SiteColor = .white) -> some View {
+        modifier(SelectedInk(selected: selected, fill: fill))
     }
 }
 
@@ -72,9 +73,9 @@ extension EnvironmentValues {
     /// A view that would float in its own glass card is inside one already (the auto-collapsing sidebar's).
     @Entry var insideGlassPanel = false
     /// The open tab flows into the page's card beside it: true for the docked sidebar. Floating over the page (the
-    /// rail's or the peek's), it's a white pill.
+    /// rail's or the peek's), it's a pill.
     @Entry var selectionMergesIntoPage = false
-    /// The appearance the page's card is drawn in, which a merging selection takes with its color.
+    /// The appearance the page's card is drawn in, whose color a merging selection takes until its page is read.
     @Entry var pageColorScheme: ColorScheme = .light
     /// The sidebar's text is light (`SpaceStyle.lightInk`), so an unselected glass bead takes the dark sheen under it.
     @Entry var glassBeadsOnDark = false
@@ -107,11 +108,20 @@ nonisolated struct MergingTabShape: Shape {
     }
 }
 
-/// Where the open tabs (two in a split) and the tab list lie, for the sidebar to draw the merging tabs: the list's
-/// scroll view clips what's in it, so the tabs that run out to the page are drawn by the sidebar, over the list.
+/// Where the open tabs (two in a split) and the tab list lie, for the sidebar to draw the open tab's selection: the
+/// list's scroll view clips what's in it, so the selection, which runs out to the page and travels between rows, is
+/// drawn by the sidebar, over the list.
 struct OpenTabAnchors: PreferenceKey {
+    struct Tab {
+        /// The row: a tab, or a collapsed group wearing its open tab's selection.
+        let id: String
+        /// The tab whose page colors it.
+        let tabID: String
+        let bounds: Anchor<CGRect>
+    }
+
     nonisolated(unsafe) static var defaultValue = OpenTabAnchors()
-    var tabs: [Anchor<CGRect>] = []
+    var tabs: [Tab] = []
     var list: Anchor<CGRect>?
 
     nonisolated static func reduce(value: inout OpenTabAnchors, nextValue: () -> OpenTabAnchors) {
@@ -121,34 +131,319 @@ struct OpenTabAnchors: PreferenceKey {
     }
 }
 
-/// The open tabs in the page's color, each flowing into the page, cut off where the tab list ends above and below.
-struct OpenTabMerge: View {
+extension SiteColor {
+    static let white = SiteColor(red: 1, green: 1, blue: 1)
+
+    init(_ color: NSColor) {
+        let rgb = color.usingColorSpace(.sRGB) ?? .white
+        self.init(red: rgb.redComponent, green: rgb.greenComponent, blue: rgb.blueComponent)
+    }
+
+    var resolved: Color.Resolved { Color.Resolved(red: Float(red), green: Float(green), blue: Float(blue)) }
+
+    /// What the open tab wears: its page's own background at the left edge, where the tab meets it (`SiteEdges.left`). Until the page is read, the page card's
+    /// color docked beside it, or white floating over the page.
+    static func openTab(_ site: SiteColor?, merges: Bool, pageScheme: ColorScheme) -> SiteColor {
+        if let site { return site }
+        guard merges else { return .white }
+        var card = SiteColor.white
+        NSAppearance(named: pageScheme == .dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+            card = SiteColor(.textBackgroundColor)
+        }
+        return card
+    }
+}
+
+/// The open tab's selection, in its site's color. Docked, it flows into the page; floating over the page, it's a
+/// glass pill. When the open tab changes it travels to the new row: the edge ahead leads on a quicker spring, so it
+/// stretches toward the row, overshoots a little and settles (`OpenTabIndicatorLayer`).
+struct OpenTabIndicator: View {
+    @Environment(BrowserState.self) private var browser
+    @Environment(\.selectionMergesIntoPage) private var merges
     @Environment(\.pageColorScheme) private var pageScheme
     let anchors: OpenTabAnchors
 
     var body: some View {
+        // Read here, not in the geometry reader's closure, so the indicator redraws when a page's colors arrive.
+        let colors = anchors.tabs.map { browser.siteEdges[$0.tabID]?.left }
         GeometryReader { proxy in
-            OpenTabMergeShape(tabs: anchors.tabs.map { proxy[$0] }, list: anchors.list.map { proxy[$0] })
-                .fill(Color(nsColor: .textBackgroundColor))
-                .environment(\.colorScheme, pageScheme)
+            OpenTabIndicatorLayer(
+                pieces: zip(anchors.tabs, colors).map { OpenTabPiece(id: $0.id, rect: proxy[$0.bounds], color: $1) },
+                list: anchors.list.map { proxy[$0] }, size: proxy.size, merges: merges,
+                fallback: SiteColor.openTab(nil, merges: merges, pageScheme: pageScheme))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
-private nonisolated struct OpenTabMergeShape: Shape {
-    let tabs: [CGRect]
-    let list: CGRect?
+private struct OpenTabPiece: Equatable {
+    let id: String
+    let rect: CGRect
+    let color: SiteColor?
+}
 
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        for tab in tabs {
-            path.addPath(MergingTabShape(radius: SidebarStyle.selectionRadius, reach: SidebarStyle.pageReach, flare: 12).path(in: tab))
+/// Draws the selection. One open tab travels between rows; a split's two snap, and with Reduce Motion they crossfade.
+private struct OpenTabIndicatorLayer: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let pieces: [OpenTabPiece]
+    let list: CGRect?
+    let size: CGSize
+    let merges: Bool
+    let fallback: SiteColor
+
+    /// The edge ahead (the bottom moving down, the top moving up) and the one behind, which catches up with a
+    /// little overshoot.
+    static let leadingEdge = Animation.spring(response: 0.30, dampingFraction: 0.62)
+    static let trailingEdge = Animation.spring(response: 0.42, dampingFraction: 0.70)
+
+    /// The row the travelling selection is at, and where its edges are.
+    @State private var shown: String?
+    @State private var edges = OpenTabEdges()
+    /// The row it's travelling to, and which way.
+    @State private var target = CGRect.zero
+    @State private var downward = true
+    @State private var fill = SiteColor.white
+    /// A new selection that appears rather than travels: it scales and fades in, and the one before fades out.
+    @State private var generation = 0
+    @State private var fallbackTask: Task<Void, Never>?
+    /// When the selection last set off for a row, so a row that moves while it's on its way is followed on the springs.
+    @State private var departed: ContinuousClock.Instant?
+
+    private var travels: Bool { !reduceMotion && pieces.count <= 1 }
+
+    var body: some View {
+        ZStack {
+            if travels {
+                if shown != nil {
+                    OpenTabTopEdge(top: edges.top, bottom: edges.bottom, minX: edges.minX, maxX: edges.maxX,
+                                   target: target, downward: downward, merges: merges, fill: fill)
+                        .id(generation)
+                        .transition(.scale(scale: 0.96, anchor: anchor(target)).combined(with: .opacity))
+                }
+            } else {
+                ForEach(pieces, id: \.id) { piece in
+                    OpenTabPieceView(rect: piece.rect, merges: merges, fill: piece.color ?? fallback)
+                        .animation(SiteEdges.fade(reduceMotion: reduceMotion), value: piece.color ?? fallback)
+                        .transition(.opacity)
+                }
+                // A split's tabs snap; Reduce Motion crossfades from one row to the next.
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : nil, value: pieces.map(\.id))
+            }
         }
-        guard let list, !tabs.isEmpty else { return path }
-        return path.intersection(Path(CGRect(x: list.minX - 1, y: list.minY, width: list.width + SidebarStyle.pageReach + 2,
-                                             height: list.height)))
+        .mask { maskPath }
+        .onChange(of: pieces, initial: true) { old, new in update(from: old, to: new) }
+        .onChange(of: fallback) {
+            if pieces.first?.color == nil { withAnimation(SiteEdges.fade(reduceMotion: reduceMotion)) { fill = fallback } }
+        }
+    }
+
+    /// Cut off where the tab list ends above and below, as its rows are; open to the right, where the open tab runs
+    /// into the page.
+    private var maskPath: Path {
+        guard let list else { return Path(CGRect(origin: .zero, size: size).insetBy(dx: -40, dy: -40)) }
+        return Path(CGRect(x: list.minX - 20, y: list.minY, width: list.width + SidebarStyle.pageReach + 40,
+                           height: list.height))
+    }
+
+    private func anchor(_ rect: CGRect) -> UnitPoint {
+        UnitPoint(x: size.width > 0 ? rect.midX / size.width : 0.5, y: size.height > 0 ? rect.midY / size.height : 0.5)
+    }
+
+    private func update(from old: [OpenTabPiece], to new: [OpenTabPiece]) {
+        guard travels else { return shown = nil }
+        guard let target = new.first else {
+            // Its row is gone (a folder closed over it, or the open tab has no row): it fades out where it was.
+            if shown != nil { withAnimation(.easeOut(duration: 0.15)) { shown = nil } }
+            return
+        }
+        let previous = old.count == 1 ? old.first : nil
+        if target.id == shown {
+            // The same row moved (scrolling, resizing, text size): the selection sticks to it. While it's still on its
+            // way there (the list scrolling a row into view as it opens), it keeps gliding to where the row is now.
+            if previous?.rect != target.rect {
+                if let departed, departed.duration(to: .now) < .milliseconds(450) { glide(to: target.rect) } else { snap(to: target.rect) }
+            }
+            color(target.color, appearing: false)
+            return
+        }
+        let travel = shown != nil && previous.map { onScreen($0.rect) && onScreen(target.rect) } == true
+        if travel {
+            shown = target.id
+            departed = .now
+            downward = target.rect.midY > (edges.top + edges.bottom) / 2
+            glide(to: target.rect)
+            color(target.color, appearing: false)
+        } else {
+            // Nothing to travel from, or a row off screen: it appears at its row. Coming from a split, it snaps.
+            snap(to: target.rect)
+            color(target.color, appearing: true)
+            if old.count > 1 {
+                shown = target.id
+            } else {
+                withAnimation(.easeOut(duration: 0.18)) {
+                    shown = target.id
+                    generation += 1
+                }
+            }
+        }
+    }
+
+    /// The edge ahead leads on the quicker spring; the one behind follows.
+    private func glide(to rect: CGRect) {
+        target = rect
+        withAnimation(Self.leadingEdge) {
+            if downward { edges.bottom = rect.maxY } else { edges.top = rect.minY }
+            edges.minX = rect.minX
+            edges.maxX = rect.maxX
+        }
+        withAnimation(Self.trailingEdge) {
+            if downward { edges.top = rect.minY } else { edges.bottom = rect.maxY }
+        }
+    }
+
+    private func onScreen(_ rect: CGRect) -> Bool { list.map { $0.intersects(rect) } ?? false }
+
+    private func snap(to rect: CGRect) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            edges = OpenTabEdges(rect)
+            target = rect
+        }
+        departed = nil
+    }
+
+    /// The fill crossfades to the new site's color as it travels. A page not read yet keeps the color before for a
+    /// moment, so a reading that arrives right away doesn't pass through the fallback.
+    private func color(_ color: SiteColor?, appearing: Bool) {
+        fallbackTask?.cancel()
+        let fade = SiteEdges.fade(reduceMotion: reduceMotion)
+        if appearing {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { fill = color ?? fallback }
+        } else if let color {
+            if fill != color { withAnimation(fade) { fill = color } }
+        } else if fill != fallback {
+            fallbackTask = Task {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                withAnimation(fade) { fill = fallback }
+            }
+        }
+    }
+}
+
+private struct OpenTabEdges: Equatable {
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+    var minX: CGFloat = 0
+    var maxX: CGFloat = 0
+
+    init() {}
+    init(_ rect: CGRect) {
+        top = rect.minY
+        bottom = rect.maxY
+        minX = rect.minX
+        maxX = rect.maxX
+    }
+}
+
+/// The top edge (and the sides), animated on their own, so each edge can travel on its own spring.
+private struct OpenTabTopEdge: View, Animatable {
+    var top: CGFloat
+    let bottom: CGFloat
+    var minX: CGFloat
+    var maxX: CGFloat
+    let target: CGRect
+    let downward: Bool
+    let merges: Bool
+    let fill: SiteColor
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(top, AnimatablePair(minX, maxX)) }
+        set {
+            top = newValue.first
+            minX = newValue.second.first
+            maxX = newValue.second.second
+        }
+    }
+
+    var body: some View {
+        OpenTabBottomEdge(top: top, bottom: bottom, minX: minX, maxX: maxX, target: target, downward: downward,
+                          merges: merges, fill: fill)
+    }
+}
+
+private struct OpenTabBottomEdge: View, Animatable {
+    let top: CGFloat
+    var bottom: CGFloat
+    let minX: CGFloat
+    let maxX: CGFloat
+    let target: CGRect
+    let downward: Bool
+    let merges: Bool
+    let fill: SiteColor
+
+    /// The most the selection stretches, in rows, however far it travels.
+    static let maxStretch: CGFloat = 2.5
+    /// How far past its row an edge may overshoot, softly: a little bounce, the same over one row or twenty.
+    static let overshoot: CGFloat = 4
+
+    nonisolated var animatableData: CGFloat {
+        get { bottom }
+        set { bottom = newValue }
+    }
+
+    var body: some View {
+        OpenTabPieceView(rect: rect, merges: merges, fill: fill)
+    }
+
+    private var rect: CGRect {
+        // Past its row, an edge eases out to at most `overshoot`.
+        func soft(_ past: CGFloat) -> CGFloat { past > 0 ? Self.overshoot * tanh(past / Self.overshoot) : past }
+        var top = top, bottom = bottom
+        if downward {
+            bottom = target.maxY + soft(bottom - target.maxY)
+            top = target.minY + soft(top - target.minY)
+        } else {
+            top = target.minY - soft(target.minY - top)
+            bottom = target.maxY - soft(target.maxY - bottom)
+        }
+        // Over a long way the edge behind is pulled along, so the selection never stretches past `maxStretch` rows.
+        let longest = Self.maxStretch * target.height
+        if bottom - top > longest {
+            if downward { top = bottom - longest } else { bottom = top + longest }
+        }
+        return CGRect(x: minX, y: top, width: max(0, maxX - minX), height: max(0, bottom - top))
+    }
+}
+
+/// One open tab's selection at `rect`: flowing into the page, or a glass pill.
+private struct OpenTabPieceView: View {
+    let rect: CGRect
+    let merges: Bool
+    let fill: SiteColor
+
+    var body: some View {
+        let shape = OpenTabShape(rect: rect, merges: merges)
+        if merges {
+            shape.fill(fill.color)
+        } else {
+            GlassBead(shape: shape, selected: true, fill: fill.color)
+        }
+    }
+}
+
+/// The selection's outline at `rect` in its container, whatever frame it's given.
+private nonisolated struct OpenTabShape: Shape {
+    let rect: CGRect
+    let merges: Bool
+
+    func path(in _: CGRect) -> Path {
+        merges ? MergingTabShape(radius: SidebarStyle.selectionRadius, reach: SidebarStyle.pageReach, flare: 12).path(in: rect)
+            : RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous).path(in: rect)
     }
 }
 
@@ -204,10 +499,12 @@ struct GlassBead<S: Shape>: View {
     let shape: S
     var selected = false
     var raised = true
+    /// A selected bead's color in place of white: the open tab's site color.
+    var fill: Color?
 
     var body: some View {
         let dark = scheme == .dark || onDark
-        let sheen: [Color] = selected ? [.white, Color(white: 0.96)]
+        let sheen: [Color] = selected ? fill.map { [$0, $0] } ?? [.white, Color(white: 0.96)]
             : dark ? [.white.opacity(0.16), .white.opacity(0.045)] : [.white.opacity(0.62), .white.opacity(0.3)]
         shape.fill(LinearGradient(colors: sheen, startPoint: .top, endPoint: .bottom))
             .overlay {
@@ -223,14 +520,16 @@ struct GlassBead<S: Shape>: View {
 
 private struct SelectedInk: ViewModifier {
     let selected: Bool
-    let scheme: ColorScheme
+    let fill: SiteColor
 
     func body(content: Content) -> some View {
         if selected {
+            let dark = fill.colorScheme == .dark
+            let background = [fill.resolved]
             content
-                .environment(\.colorScheme, scheme)
-                .foregroundStyle(scheme == .dark ? Color(white: 0.95) : Color(white: 0.1),
-                                 scheme == .dark ? Color(white: 0.68) : Color(white: 0.36))
+                .environment(\.colorScheme, fill.colorScheme)
+                .foregroundStyle(Color(Contrast.legible(Color(white: dark ? 0.95 : 0.1).resolve(in: .init()), on: background)),
+                                 Color(Contrast.legible(Color(white: dark ? 0.68 : 0.36).resolve(in: .init()), on: background)))
         } else {
             content
         }

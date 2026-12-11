@@ -148,8 +148,8 @@ struct SidebarView: View {
         .accessibilityIdentifier("sidebar.root")
         .padding(.horizontal, 8)
         .padding(.bottom, 8)
-        // The open tab, docked beside the page, flowing into it (`ItemRow` marks where it is).
-        .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabMerge(anchors: $0) }
+        // The open tab's selection, flowing into the page when docked beside it (`ItemRow` marks where it is).
+        .backgroundPreferenceValue(OpenTabAnchors.self) { OpenTabIndicator(anchors: $0) }
         .environment(\.colorScheme, appearance)
         .environment(\.pageColorScheme, scheme)
         // Incognito's text is always white on its violet, whatever space it falls back to.
@@ -716,6 +716,8 @@ struct ItemRow: View {
     let depth: Int
     let tint: Color
     @State private var hovering = false
+    /// The selection is on its way to this row: its ink waits for it, then crossfades.
+    @State private var awaitingSelection = false
     @State private var targeted = false
     @State private var choosingIcon = false
 
@@ -752,6 +754,9 @@ struct ItemRow: View {
         // A collapsed group holding the active tab wears its selection.
         let active = item.kind == .tab ? (activeID == item.id || browser.split?.contains(item.id) == true)
             : isGroup && !item.isExpanded && activeID.flatMap(model.item)?.parentID == item.id
+        // The tab whose site colors the row's selection: its own, or a collapsed group's open tab.
+        let openTabID = item.kind == .tab ? item.id : activeID ?? item.id
+        let inked = active && !awaitingSelection
         // A collapsed group's tab count; none for an empty one.
         let collapsedCount = isGroup && !item.isExpanded ? model.sidebar.children(of: item.id).count(where: { $0.kind == .tab }) : 0
         return HStack(spacing: 8) {
@@ -817,19 +822,26 @@ struct ItemRow: View {
         }
         .padding(.trailing, 4)
         .frame(height: SidebarStyle.rowHeight)
-        // The open tab takes the page's color and flows into the page's card; floating over the page, it's a white
-        // pill. Other rows stay flat, with a faint wash under the pointer.
-        .selectedInk(active, scheme: merges ? pageScheme : .light)
-        .anchorPreference(key: OpenTabAnchors.self, value: .bounds) { active && merges ? OpenTabAnchors(tabs: [$0]) : OpenTabAnchors() }
+        // The open tab wears its site's color and flows into the page's card; floating over the page, it's a pill.
+        // The sidebar draws it (`OpenTabIndicator`), so it can run past the list's edge and travel between rows.
+        // Other rows stay flat, with a faint wash under the pointer.
+        .selectedInk(inked, on: inked ? SiteColor.openTab(browser.siteEdges[openTabID]?.left, merges: merges,
+                                                          pageScheme: pageScheme) : .white)
+        .anchorPreference(key: OpenTabAnchors.self, value: .bounds) {
+            active ? OpenTabAnchors(tabs: [.init(id: item.id, tabID: openTabID, bounds: $0)]) : OpenTabAnchors()
+        }
         .background {
-            let shape = RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
-            if active && merges {
-                // Drawn by the sidebar (`OpenTabMerge`): the list's scroll view would cut it off at its edge.
-            } else if active {
-                GlassBead(shape: shape, selected: true)
-            } else if hovering {
-                shape.fill(SidebarStyle.hover)
+            if hovering && !active {
+                RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous).fill(SidebarStyle.hover)
             }
+        }
+        .onChange(of: active) { _, active in awaitingSelection = active && !reduceMotion }
+        // As the selection arrives.
+        .task(id: awaitingSelection) {
+            guard awaitingSelection else { return }
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.18)) { awaitingSelection = false }
         }
         // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one already
         // unloaded leaves Pinned.

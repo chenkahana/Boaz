@@ -9,6 +9,7 @@ struct BrowserWindow: View {
     @Environment(MacModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var scheme
     private let nativeRestoration: MacModel.NativeWindowRestoration?
     private let initialTabID: String?
     @State private var consumedInitialTab = false
@@ -120,6 +121,8 @@ struct BrowserWindow: View {
         // Names the window in the Window menu, Mission Control and VoiceOver; the title bar itself stays hidden.
         .navigationTitle(windowTitle)
         .onChange(of: windowTitle) { nameWindow() }
+        // Pages repaint in the new appearance, and the open tab takes their new colors.
+        .onChange(of: scheme) { browser.appearanceChanged() }
         .onChange(of: browser.activeURL, initial: true) { browser.advertiseHandoff() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             if (note.object as? NSWindow) === browser.window { browser.advertiseHandoff() }

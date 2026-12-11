@@ -32,6 +32,24 @@ enum ChromiumPageServices {
         return PageState(place: place, savedAt: .now)
     }
 
+    /// The page's own colors (`SiteEdges`), read once it has painted. Nil for a page that isn't showing a document
+    /// of its own yet (loading, unpainted, failed), has no viewport (a tab in the background) or moved on while it
+    /// was read.
+    static func sampleSiteEdges(from page: ChromiumEnginePageAdapter) async -> SiteEdges? {
+        let original = page.state
+        guard original.lifecycle == .active, !original.isLoading, original.loadFailure == nil,
+              !original.awaitingPaint, let pageURL = original.url else { return nil }
+        func unchanged() -> Bool {
+            !Task.isCancelled && page.state.lifecycle == .active && !page.state.isLoading &&
+                page.state.navigationID == original.navigationID && page.state.url == pageURL
+        }
+        guard let value = try? await page.executeTrusted(
+                function: "() => {\n" + SiteEdges.sampler + "\n" + SiteEdges.macSample + " }",
+                arguments: [:]),
+              unchanged(), case .array(let items) = value else { return nil }
+        return SiteEdges(items.compactMap { if case .number(let n) = $0 { n } else { nil } })
+    }
+
     static func learnFavicon(from page: ChromiumEnginePageAdapter) async {
         let original = page.state
         guard !page.profile.isPrivate, original.lifecycle == .active,

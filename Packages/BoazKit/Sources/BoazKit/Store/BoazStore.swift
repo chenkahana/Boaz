@@ -587,7 +587,9 @@ public struct Sidebar: Equatable, Sendable {
     public mutating func upsert(_ item: SidebarItem) {
         items.removeAll { $0.id == item.id }
         if item.deletedAt == nil {
-            let index = items.firstIndex { $0.parentID == item.parentID && $0.position > item.position } ?? items.endIndex
+            // In the snapshot's order (position, then id), so a tab sharing its position with others stays where it was.
+            let index = items.firstIndex { $0.parentID == item.parentID && ($0.position, $0.id) > (item.position, item.id) }
+                ?? items.endIndex
             items.insert(item, at: index)
         }
     }
