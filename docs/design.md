@@ -41,14 +41,18 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
 - The window wears the space's theme (Customize Space) and nothing else: pages never tint the sidebar. The one thing
   in it that wears a page's color is the open tab's selection, which belongs to the page (see
   [Glass sidebar](#glass-sidebar)).
+- On the Mac a space looks the same in Light and Dark: the system's appearance never changes its colors. It draws the
+  color Customize Space picks (the theme's light palette) unless the theme pins Dark, and its text and glass take the
+  appearance that color reads as (white text where white reads better than black), or the one the theme pins
+  (`SpaceStyle`). Pages keep following the system. The iPhone follows the system.
 - Grain and the light streak from the top corner are theme options (Customize Space), off by default.
 
 ## Glass sidebar
 
 - The sidebar is a glass card floating 6 pt in from the window's edges, its corners concentric with the window's
   (`glassPanel`, [`GlassSidebar.swift`](../Apps/macOS/Views/GlassSidebar.swift)). The glass is in the lighting, not
-  in more blur: a thin material, the space's tint (`SidebarGlass`), a soft inner glow of the tint, a 2 pt rim lit
-  from the top and a deep two-layer shadow. Never add a blur view per row. 6 pt, not the page card's 8, keeps the
+  in more blur: the space's own backdrop exactly as the window draws it (its colors, texture and light streak, as
+  see-through as the theme asks, over a thin material), a 2 pt rim lit from the top and a deep two-layer shadow. Never add a blur view per row. 6 pt, not the page card's 8, keeps the
   card's corner curve clear of the traffic lights.
 - Tab rows are flat; under the pointer they take a faint wash (`SidebarStyle.hover`). The open tab wears its site's
   own background where it meets the page, `SiteEdges.left` (the page-sized layers at the page's left edge, so it
@@ -77,12 +81,12 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   wide (30 when crowded, 22 when that doesn't fit, then only the current space; never a scroll view, since a
   sideways scroll over the sidebar switches spaces); the other spaces' icons are gray at 55%, the current one's in color, on a white bead that
   slides behind the icons to the space you pick (spring, response 0.38, damping 0.86; Reduce Motion cuts).
-- The tint is four vertical stops from the space's color (`SidebarTint` in BoazKit): the color at 24% at the top,
-  40% toward gray at 13% (30% down), 70% toward black at 12% (62%), 85% toward black at 36% at the bottom, under
-  the card's rim. Text is measured over the tint as well as the backdrop (`SpaceStyle(glass: true)`).
-- A space switch moves the tint's stops and cross-fades the rows in one 0.28 s ease-out
-  (`SidebarGlass.switchAnimation`). Incognito tints with its violet. Reduce Transparency makes the sidebar solid,
-  the window background 8% toward the space color; Increase Contrast adds a 2 pt edge and takes the label color.
+- Text is measured on the backdrop as drawn; a see-through theme's over both black and white, since any desktop can
+  show under it.
+- A space switch moves the card's colors and cross-fades the rows in one 0.28 s ease-out
+  (`SidebarGlass.switchAnimation`). Incognito is violet glass (`SidebarTint` over a thin material). Reduce
+  Transparency makes the sidebar solid, the theme at full strength; Increase Contrast adds a 2 pt edge and takes the
+  label color.
 - The header's chevron opens the space switcher. Flyouts and tooltips are glass too and close when the space
   changes; tooltips wait 300 ms.
 - Settings › Theme › Sidebar: Expanded (the default) or Auto-collapse, an 80 pt rail of 40 pt glass beads (the selected one white) that opens over the page after

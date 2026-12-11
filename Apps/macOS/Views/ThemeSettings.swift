@@ -78,32 +78,23 @@ private struct SpaceBackgroundEditor: View {
         }
     }
 
-    /// The space in Light and Dark, unless it keeps to one: its backdrop with its icon and name.
+    /// The space as the window and sidebar draw it, the same in Light and Dark: its backdrop with its icon and name.
     private var preview: some View {
-        let schemes: [ColorScheme] = switch options.appearance {
-        case .system: [.light, .dark]
-        case .light: [.light]
-        case .dark: [.dark]
-        }
         var previewed = space
         previewed.themeJSON = options.applied(to: space.themeJSON)
-        return HStack(spacing: 10) {
-            ForEach(schemes, id: \.self) { scheme in
-                let style = SpaceStyle(previewed, scheme: scheme)
-                HStack(spacing: 8) {
-                    Text(space.icon ?? "").font(.title2)
-                    Text(space.title).font(.system(.title3, design: .rounded, weight: .bold)).lineLimit(1)
-                        .foregroundStyle(style.foreground)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity)
-                .frame(height: 64)
-                .background { SpaceBackdrop(style: style, streakRadius: 160) }
-                .clipShape(.rect(cornerRadius: 14, style: .continuous))
-                .environment(\.colorScheme, scheme)
-            }
+        let style = SpaceStyle(previewed, scheme: .light, solid: true) // The preview is opaque.
+        return HStack(spacing: 8) {
+            Text(space.icon ?? "").font(.title2)
+            Text(space.title).font(.system(.title3, design: .rounded, weight: .bold)).lineLimit(1)
+                .foregroundStyle(style.foreground)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity)
+        .frame(height: 64)
+        .background { SpaceBackdrop(style: style, streakRadius: 160) }
+        .clipShape(.rect(cornerRadius: 14, style: .continuous))
+        .environment(\.colorScheme, style.dark ? .dark : .light)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Preview: \(space.title)")
         .accessibilityAddTraits(.isImage)

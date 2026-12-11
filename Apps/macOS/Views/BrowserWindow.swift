@@ -293,7 +293,8 @@ struct WindowBackdrop: View {
         }
         // A translucent theme lets the desktop's colors through: the lighter blur shows more of them.
         .background(BlurredBackdrop(blending: blending,
-                                    material: !browser.isIncognito && style.opacity < 1 ? .fullScreenUI : .underWindowBackground))
+                                    material: !browser.isIncognito && style.opacity < 1 ? .fullScreenUI : .underWindowBackground,
+                                    dark: browser.isIncognito ? nil : style.dark))
         .motion(.emphasized, value: browser.currentSpace)
     }
 }
@@ -315,6 +316,8 @@ struct SpaceBackdrop: View {
         .compositingGroup()
         // Reduce Transparency turns the system blur a flat grey: the theme turns solid rather than wash out over it.
         .opacity(translucent && !reduceTransparency ? style.opacity : 1)
+        // Lit for the space's own appearance (the light streak), not the system's.
+        .environment(\.colorScheme, style.dark ? .dark : .light)
     }
 }
 
@@ -324,7 +327,7 @@ struct LightStreak: View {
     var radius: CGFloat = 520
 
     var body: some View {
-        RadialGradient(colors: [.white.opacity(scheme == .dark ? 0.06 : 0.35), .clear],
+        RadialGradient(colors: [.white.opacity(SpaceStyle.streakOpacity(dark: scheme == .dark)), .clear],
                        center: .topLeading, startRadius: 0, endRadius: radius)
             .allowsHitTesting(false)
     }
@@ -731,6 +734,8 @@ struct WindowAccessor: NSViewRepresentable {
 private struct BlurredBackdrop: NSViewRepresentable {
     let blending: NSVisualEffectView.BlendingMode
     var material = NSVisualEffectView.Material.underWindowBackground
+    /// The space's own appearance for the blur under a see-through theme, or nil for the system's.
+    var dark: Bool?
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = StillEffectView()
@@ -741,6 +746,7 @@ private struct BlurredBackdrop: NSViewRepresentable {
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.blendingMode = blending
         view.material = material
+        view.appearance = dark.map { NSAppearance(named: $0 ? .darkAqua : .aqua) } ?? nil
     }
 
     /// A drag on empty backdrop doesn't move the window, as it didn't before the blur was there.

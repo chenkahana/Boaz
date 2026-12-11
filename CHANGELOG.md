@@ -4,6 +4,15 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.10] - 2026-12-11
+
+### Fixed
+
+- Mac: The sidebar shows the space's color and texture exactly as you pick them in Customize Space, at full
+  brightness, instead of a faint tint that darkened toward the bottom. Switching the Mac between Light and Dark no
+  longer changes a space's colors; the space's text turns light or dark to match its own color. A theme set to Light
+  or Dark keeps that look.
+
 ## [0.5.9] - 2026-12-11
 
 ### Changed

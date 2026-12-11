@@ -34,22 +34,47 @@ extension WindowTheme.RGBA {
 /// Renders a space's Arc theme. Falls back to Boaz's indigo palette when a space has no theme.
 struct SpaceStyle {
     let theme: WindowTheme?
+    /// The space's content is dark: its text is light, and the glass around it takes its dark lighting.
     let dark: Bool
-    /// Text is measured over the Mac's glass sidebar tint as well as the backdrop.
-    let glass: Bool
-    /// Reduce Transparency: the glass sidebar is solid (`SidebarTint.solid`), and its text is measured on that.
+    /// Which of the theme's palettes is drawn: its dark one, or its light one.
+    let darkPalette: Bool
+    /// Reduce Transparency: the backdrop is drawn solid, and text is measured on that.
     let solid: Bool
 
-    init(_ space: Space?, scheme: ColorScheme, glass: Bool = false, solid: Bool = false) {
+    init(_ space: Space?, scheme: ColorScheme, solid: Bool = false) {
         theme = space?.theme
-        dark = (Self.fixedScheme(theme) ?? scheme) == .dark
-        self.glass = glass
         self.solid = solid
+        #if os(macOS)
+        // The Mac draws a space in its own colors whatever the system's appearance: the palette Customize Space
+        // picks (the light one) unless the theme pins Dark, its content as dark as that color is.
+        let pinned = Self.fixedScheme(theme)
+        darkPalette = pinned == .dark
+        dark = (pinned ?? Self.ownScheme(theme, darkPalette: darkPalette)) == .dark
+        #else
+        darkPalette = scheme == .dark
+        dark = darkPalette
+        #endif
     }
 
-    /// The appearance an Arc theme pins its space to on the Mac (a light theme stays light in Dark Mode, as in
-    /// Arc), or nil to follow the system.
-    static func colorScheme(of space: Space?) -> ColorScheme? { fixedScheme(space?.theme) }
+    /// The appearance a space's sidebar and window wear on the Mac: the one its theme pins, else the one its own
+    /// color reads as, never the system's. Nil on the iPhone, which follows the system.
+    static func colorScheme(of space: Space?) -> ColorScheme? {
+        #if os(macOS)
+        SpaceStyle(space, scheme: .light).dark ? .dark : .light
+        #else
+        nil
+        #endif
+    }
+
+    /// Dark when white text reads better on the space's background than black does.
+    private static func ownScheme(_ theme: WindowTheme?, darkPalette: Bool) -> ColorScheme {
+        var environment = EnvironmentValues()
+        environment.colorScheme = darkPalette ? .dark : .light
+        let background = (theme?.color("background", dark: darkPalette)?.color.opacity(1)
+            ?? theme?.backdrop(dark: darkPalette)?.colors.first?.color.opacity(1) ?? Theme.indigo(3)).resolve(in: environment)
+        let white = Color.Resolved(red: 1, green: 1, blue: 1), black = Color.Resolved(red: 0, green: 0, blue: 0)
+        return Contrast.ratio(white, background) > Contrast.ratio(black, background) ? .dark : .light
+    }
 
     private static func fixedScheme(_ theme: WindowTheme?) -> ColorScheme? {
         #if os(macOS)
@@ -63,7 +88,7 @@ struct SpaceStyle {
         #endif
     }
 
-    var background: Color { theme?.color("background", dark: dark)?.color.opacity(1) ?? Theme.indigo(3) }
+    var background: Color { theme?.color("background", dark: darkPalette)?.color.opacity(1) ?? Theme.indigo(3) }
     var tint: Color { theme?.primaryColorPalette?["midTone"]?.color ?? Theme.brand }
     /// `tint` as components: the color the Mac's glass sidebar tints from.
     var tintRGBA: WindowTheme.RGBA {
@@ -98,7 +123,8 @@ struct SpaceStyle {
     }
 
     private var themeText: Color {
-        (theme?.color("title", dark: dark) ?? theme?.color("foregroundPrimary", dark: dark))?.color ?? Theme.textPrimary
+        (theme?.color("title", dark: darkPalette) ?? theme?.color("foregroundPrimary", dark: darkPalette))?.color
+            ?? Theme.textPrimary
     }
 
     private var primaryText: Color.Resolved { Contrast.legible(themeText.resolve(in: environment), on: backdrop) }
@@ -107,28 +133,25 @@ struct SpaceStyle {
     /// their dark sheen.
     var lightInk: Bool { Contrast.luminance(primaryText) > 0.5 }
 
-    /// The gradient's stops as drawn: over the window's own background, and under the glass tint's stops when the
-    /// text sits on the glass sidebar.
+    /// The backdrop as drawn (the Mac's sidebar card draws the same): its stops, and where the light streak is on,
+    /// each at the streak's brightest. A see-through theme lets the desktop show under it, which can be anything, so
+    /// its stops count over black and over white.
     private var backdrop: [Color.Resolved] {
-        let base = (dark ? Color.black : Color.white).resolve(in: environment)
-        let plain = stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base) }
-        guard glass else { return plain }
-        if solid {
-            let back = background.resolve(in: environment)
-            let fill = SidebarTint.solid(color: tintRGBA,
-                                         over: WindowTheme.RGBA(red: Double(back.red), green: Double(back.green), blue: Double(back.blue)))
-            return [Color.Resolved(red: Float(fill.red), green: Float(fill.green), blue: Float(fill.blue))]
+        let bases = opacity < 1 ? [Color.black, .white] : [dark ? Color.black : .white]
+        let stops = bases.flatMap { base in
+            stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base.resolve(in: environment)) }
         }
-        let tint = SidebarTint(color: tintRGBA).stops.map {
-            Color.Resolved(red: Float($0.color.red), green: Float($0.color.green), blue: Float($0.color.blue),
-                           opacity: Float($0.color.alpha))
-        }
-        return plain.flatMap { stop in tint.map { Contrast.over($0, stop) } }
+        guard lightStreak else { return stops }
+        let streak = Color.white.opacity(Self.streakOpacity(dark: dark)).resolve(in: environment)
+        return stops + stops.map { Contrast.over(streak, $0) }
     }
+
+    /// The light streak's white at its brightest (`LightStreak`), dimmer on a dark space.
+    static func streakOpacity(dark: Bool) -> Double { dark ? 0.06 : 0.35 }
 
     private var environment: EnvironmentValues {
         var environment = EnvironmentValues()
-        environment.colorScheme = dark ? .dark : .light
+        environment.colorScheme = darkPalette ? .dark : .light
         return environment
     }
     /// The texture over the backdrop: the theme's own, or grain in themes from before textures that turn it on.
@@ -137,7 +160,7 @@ struct SpaceStyle {
     /// The texture's strength, 0…1: the theme's, else Arc's `noiseFactor`, else a light default.
     var textureAmount: Double {
         if let amount = theme?.textureIntensity { return amount }
-        let noise = theme?.backdrop(dark: dark)?.noise ?? 0
+        let noise = theme?.backdrop(dark: darkPalette)?.noise ?? 0
         return noise > 0 ? noise : 0.2
     }
 
@@ -145,7 +168,7 @@ struct SpaceStyle {
     /// leaves, never under 40%, so the space keeps its color and the text measured against it stays legible.
     var opacity: Double {
         #if os(macOS)
-        1 - min(max(theme?.translucency ?? 0, 0), 1) * 0.6
+        solid ? 1 : 1 - min(max(theme?.translucency ?? 0, 0), 1) * 0.6
         #else
         1
         #endif
@@ -155,14 +178,16 @@ struct SpaceStyle {
     var lightStreak: Bool { theme?.showsLightStreak == true }
 
     var gradient: LinearGradient {
-        theme?.backdrop(dark: dark) == nil
+        theme?.backdrop(dark: darkPalette) == nil
             ? LinearGradient(colors: stopColors, startPoint: .top, endPoint: .bottom)
             : LinearGradient(colors: stopColors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     private var stopColors: [Color] {
-        guard let backdrop = theme?.backdrop(dark: dark) else { return [background, tint.opacity(dark ? 0.55 : 0.45)] }
-        return Self.stops(backdrop, base: theme?.color("background", dark: dark))
+        guard let backdrop = theme?.backdrop(dark: darkPalette) else {
+            return [background, tint.opacity(darkPalette ? 0.55 : 0.45)]
+        }
+        return Self.stops(backdrop, base: theme?.color("background", dark: darkPalette))
     }
 
     /// Arc's semantic `background` is the first base color already blended for this appearance (intensity,
