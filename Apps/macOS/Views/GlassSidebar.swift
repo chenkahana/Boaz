@@ -969,7 +969,7 @@ struct SidebarRail: View {
 
     var body: some View {
         let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: appearance)
+        let style = SpaceStyle(browser.currentSpace, scheme: appearance, solid: reduceTransparency)
         let pinned = browser.currentSpace.map { model.pinnedItems(in: $0) } ?? []
         VStack(spacing: 6) {
             // The traffic lights' corner, and a place to drag the window by.

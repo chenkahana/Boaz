@@ -316,6 +316,8 @@ struct SpaceBackdrop: View {
         .compositingGroup()
         // Reduce Transparency turns the system blur a flat grey: the theme turns solid rather than wash out over it.
         .opacity(translucent && !reduceTransparency ? style.opacity : 1)
+        // Lit for the space's own appearance (the light streak), not the system's.
+        .environment(\.colorScheme, style.dark ? .dark : .light)
     }
 }
 

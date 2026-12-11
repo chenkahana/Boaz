@@ -102,13 +102,15 @@ struct SidebarView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
 
     var body: some View {
         // The space's own appearance (`SpaceStyle.colorScheme(of:)`), whatever the system's.
         let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
-        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance)
+        let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance,
+                               solid: reduceTransparency)
         VStack(alignment: .leading, spacing: 8) {
             SidebarTopBar()
             GeometryReader { proxy in

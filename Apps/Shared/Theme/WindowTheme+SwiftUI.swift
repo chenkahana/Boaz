@@ -38,9 +38,12 @@ struct SpaceStyle {
     let dark: Bool
     /// Which of the theme's palettes is drawn: its dark one, or its light one.
     let darkPalette: Bool
+    /// Reduce Transparency: the backdrop is drawn solid, and text is measured on that.
+    let solid: Bool
 
-    init(_ space: Space?, scheme: ColorScheme) {
+    init(_ space: Space?, scheme: ColorScheme, solid: Bool = false) {
         theme = space?.theme
+        self.solid = solid
         #if os(macOS)
         // The Mac draws a space in its own colors whatever the system's appearance: the palette Customize Space
         // picks (the light one) unless the theme pins Dark, its content as dark as that color is.
@@ -158,7 +161,7 @@ struct SpaceStyle {
     /// leaves, never under 40%, so the space keeps its color and the text measured against it stays legible.
     var opacity: Double {
         #if os(macOS)
-        1 - min(max(theme?.translucency ?? 0, 0), 1) * 0.6
+        solid ? 1 : 1 - min(max(theme?.translucency ?? 0, 0), 1) * 0.6
         #else
         1
         #endif
