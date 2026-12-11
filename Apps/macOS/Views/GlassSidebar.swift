@@ -426,11 +426,17 @@ private struct OpenTabBottomEdge: View, Animatable {
     }
 }
 
-/// One open tab's selection at `rect`: flowing into the page, or a glass pill.
-private struct OpenTabPieceView: View {
+/// One open tab's selection at `rect`: flowing into the page, or a glass pill. Its fill fades through the same
+/// colors as the row's ink (`SelectedInk`), so the ink is chosen against the color on screen at every frame.
+private struct OpenTabPieceView: View, Animatable {
     let rect: CGRect
     let merges: Bool
-    let fill: SiteColor
+    var fill: SiteColor
+
+    nonisolated var animatableData: SiteColor.AnimatableData {
+        get { fill.animatableData }
+        set { fill.animatableData = newValue }
+    }
 
     var body: some View {
         let shape = OpenTabShape(rect: rect, merges: merges)
@@ -542,9 +548,9 @@ private struct SelectedInk: ViewModifier, Animatable {
     let selected: Bool
     var fill: SiteColor
 
-    nonisolated var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
-        get { AnimatablePair(fill.red, AnimatablePair(fill.green, fill.blue)) }
-        set { fill = SiteColor(red: newValue.first, green: newValue.second.first, blue: newValue.second.second) }
+    nonisolated var animatableData: SiteColor.AnimatableData {
+        get { fill.animatableData }
+        set { fill.animatableData = newValue }
     }
 
     func body(content: Content) -> some View {
@@ -1065,5 +1071,15 @@ private struct RailButton<Label: View>: View {
         .motion(.quick, value: hovering)
         .motion(.quick, value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+extension SiteColor {
+    typealias AnimatableData = AnimatablePair<Double, AnimatablePair<Double, Double>>
+
+    /// Its components, interpolated straight in sRGB: the selection's fill and its ink fade through the same colors.
+    nonisolated var animatableData: AnimatableData {
+        get { AnimatablePair(red, AnimatablePair(green, blue)) }
+        set { self = SiteColor(red: newValue.first, green: newValue.second.first, blue: newValue.second.second) }
     }
 }
