@@ -1,8 +1,10 @@
 import BoazKit
 import Foundation
 #if BOAZ_CHROMIUM
+import AppKit
 import FoundationModels
 import NaturalLanguage
+import Observation
 
 @Generable
 nonisolated private struct PinNameSuggestion {
@@ -15,8 +17,14 @@ nonisolated private struct PinNameSuggestion {
 
 /// Suggests a short name for newly pinned tabs from the document already on screen at the time of pinning.
 /// Only explicit acceptance writes a name. Missing or stale evidence leaves the saved title alone.
+#if BOAZ_CHROMIUM
+@Observable
+#endif
 final class PinnedTabNamer {
     static let shared = PinnedTabNamer()
+    #if BOAZ_CHROMIUM
+    @ObservationIgnored
+    #endif
     private weak var model: MacModel?
 
     func start(_ model: MacModel) { self.model = model }
@@ -47,16 +55,56 @@ final class PinnedTabNamer {
     }
 
     #if BOAZ_CHROMIUM
-    private struct Job {
+    fileprivate struct Job {
         let item: SidebarItem
         let url: URL
         let navigationID: UInt64
+        let viewGeneration: Int
         weak var browser: BrowserState?
         weak var page: ChromiumEnginePageAdapter?
     }
 
-    private var pending: [Job] = []
-    private var worker: Task<Void, Never>?
+    struct Suggestion: Identifiable {
+        let id = UUID()
+        let title: String
+        fileprivate let job: Job
+    }
+
+    @ObservationIgnored private var pending: [Job] = []
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    private var offered: [ObjectIdentifier: Suggestion] = [:]
+
+    func suggestion(in browser: BrowserState) -> Suggestion? {
+        guard let suggestion = offered[ObjectIdentifier(browser)], suggestion.job.browser === browser,
+              current(suggestion.job) != nil else { return nil }
+        return suggestion
+    }
+
+    func invalidate(in browser: BrowserState) {
+        let key = ObjectIdentifier(browser)
+        if let offer = offered[key], offer.job.browser === browser, current(offer.job) == nil {
+            offered[key] = nil
+        }
+    }
+
+    func closeOffer(in browser: BrowserState) {
+        let key = ObjectIdentifier(browser)
+        if offered[key]?.job.browser === browser { offered[key] = nil }
+    }
+
+    func dismiss(in browser: BrowserState, id: UUID) {
+        let key = ObjectIdentifier(browser)
+        guard offered[key]?.id == id else { return }
+        offered[key] = nil
+    }
+
+    func useName(in browser: BrowserState, id: UUID) {
+        guard let suggestion = suggestion(in: browser), suggestion.id == id,
+              browser.window?.isKeyWindow == true, var item = current(suggestion.job) else { return }
+        dismiss(in: browser, id: id)
+        item.title = suggestion.title
+        model?.commit(item)
+    }
 
     private var isEnabled: Bool {
         !UITestMode.isActive && (UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true)
@@ -66,11 +114,12 @@ final class PinnedTabNamer {
     private func enqueue(_ item: SidebarItem) {
         // ID is not a document identity. Never open a renderer or choose another page by hostname.
         guard let model, let savedURL = item.url else { return }
-        for browser in model.openBrowsers where !browser.isIncognito && browser.isInView(item.id) {
+        for browser in model.openBrowsers where browser.window?.isKeyWindow == true && browser.isInView(item.id) {
             guard let page = browser.cachedChromiumPage(for: item.id),
                   let url = page.state.url, savedURL.isSamePage(as: url), !page.state.title.isEmpty,
                   item.title == page.state.title || item.title == savedURL.host() else { continue }
-            let job = Job(item: item, url: url, navigationID: page.state.navigationID, browser: browser, page: page)
+            let job = Job(item: item, url: url, navigationID: page.state.navigationID,
+                          viewGeneration: page.viewGeneration, browser: browser, page: page)
             guard current(job) != nil else { continue }
             pending.removeAll { $0.item.id == item.id }
             pending.append(job)
@@ -87,8 +136,8 @@ final class PinnedTabNamer {
     /// Check both the saved item and the live document again after every suspension.
     private func current(_ job: Job) -> SidebarItem? {
         guard !Task.isCancelled, isEnabled, let model, let browser = job.browser, let page = job.page,
-              !browser.isIncognito, browser.window?.isKeyWindow == true, browser.isInView(job.item.id),
-              browser.cachedChromiumPage(for: job.item.id) === page,
+              !browser.isIncognito, browser.isInView(job.item.id),
+              browser.cachedChromiumPage(for: job.item.id) === page, page.viewGeneration == job.viewGeneration,
               let item = model.item(job.item.id), model.isInPinned(item),
               page.profile.id == item.profileID, !page.profile.isPrivate else { return nil }
         let state = page.state
@@ -114,15 +163,11 @@ final class PinnedTabNamer {
                 of: "</?content>", with: "", options: [.regularExpression, .caseInsensitive]))
             guard let reply = try? await session.respond(to: prompt, generating: PinNameSuggestion.self).content,
                   let title = PinNamePolicy.accept(reply.name, evidence: reply.evidence, excerpt: excerpt),
-                  let item = current(job), item.title != title, let model else { continue }
-            // The suggestion lives only in this transient UI. Saving a normal pinned title (and syncing it
-            // through the existing library) is the user's choice, never the model's.
-            model.showToast(String(localized: "Suggested pin name: \(title). Saved names sync if iCloud is on."),
-                action: .init(title: String(localized: "Use Name")) { [weak self] in
-                    guard let self, var current = self.current(job) else { return }
-                    current.title = title
-                    self.model?.commit(current)
-                })
+                  let item = current(job), item.title != title, let browser = job.browser else { continue }
+            // Keep the suggestion only in the originating window. No title write or sync until Use Name.
+            let stale = offered.filter { current($0.value.job) == nil }.map(\.key)
+            for key in stale { offered[key] = nil }
+            offered[ObjectIdentifier(browser)] = Suggestion(title: title, job: job)
         }
     }
 
