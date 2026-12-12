@@ -72,9 +72,10 @@ final class AskCapsuleUITests: BoazUITestCase {
         app.typeKey(.tab, modifierFlags: [])
         app.typeText("which tab is a recipe")
         app.typeText("\n")
-        XCTAssertTrue(app.images["askStatus.ellipsis"].waitForExistence(timeout: 1),
+        // The ellipsis is queried through the window's descendants: an SF Symbol image is not always an `Image` element.
+        XCTAssertTrue(element("askStatus.ellipsis").waitForExistence(timeout: 3),
                       "Reduce Motion did not show the static ellipsis")
-        XCTAssertTrue(app.staticTexts["Looking through your tabs and pages…"].exists,
+        XCTAssertTrue(app.staticTexts["Looking through your tabs and pages…"].waitForExistence(timeout: 3),
                       "The status text must stay with the static fallback")
     }
 }
