@@ -13,8 +13,8 @@ nonisolated private struct PinNameSuggestion {
 }
 #endif
 
-/// Auto-names newly pinned tabs only from the document already on screen at the time of pinning.
-/// Missing or stale evidence leaves the saved title alone.
+/// Suggests a short name for newly pinned tabs from the document already on screen at the time of pinning.
+/// Only explicit acceptance writes a name. Missing or stale evidence leaves the saved title alone.
 final class PinnedTabNamer {
     static let shared = PinnedTabNamer()
     private weak var model: MacModel?
@@ -87,13 +87,14 @@ final class PinnedTabNamer {
     /// Check both the saved item and the live document again after every suspension.
     private func current(_ job: Job) -> SidebarItem? {
         guard !Task.isCancelled, isEnabled, let model, let browser = job.browser, let page = job.page,
-              !browser.isIncognito, browser.isInView(job.item.id),
+              !browser.isIncognito, browser.window?.isKeyWindow == true, browser.isInView(job.item.id),
               browser.cachedChromiumPage(for: job.item.id) === page,
-              let item = model.item(job.item.id), item == job.item, model.isInPinned(item),
+              let item = model.item(job.item.id), model.isInPinned(item),
               page.profile.id == item.profileID, !page.profile.isPrivate else { return nil }
         let state = page.state
         guard state.lifecycle == .active, !state.isLoading, !state.awaitingPaint, state.loadFailure == nil,
-              state.navigationID == job.navigationID, state.url == job.url,
+              PinNamePolicy.isCurrent(before: job.item, after: item, expectedURL: job.url, liveURL: state.url,
+                                      expectedNavigation: job.navigationID, liveNavigation: state.navigationID),
               PageMemoryCapture.shared.canCapture(tabID: item.id, page: page, in: browser) else { return nil }
         return item
     }
@@ -113,9 +114,15 @@ final class PinnedTabNamer {
                 of: "</?content>", with: "", options: [.regularExpression, .caseInsensitive]))
             guard let reply = try? await session.respond(to: prompt, generating: PinNameSuggestion.self).content,
                   let title = PinNamePolicy.accept(reply.name, evidence: reply.evidence, excerpt: excerpt),
-                  var item = current(job), item.title != title else { continue }
-            item.title = title
-            model?.commit(item)
+                  let item = current(job), item.title != title, let model else { continue }
+            // The suggestion lives only in this transient UI. Saving a normal pinned title (and syncing it
+            // through the existing library) is the user's choice, never the model's.
+            model.showToast(String(localized: "Suggested pin name: \(title). Saved names sync if iCloud is on."),
+                action: .init(title: String(localized: "Use Name")) { [weak self] in
+                    guard let self, var current = self.current(job) else { return }
+                    current.title = title
+                    self.model?.commit(current)
+                })
         }
     }
 
@@ -165,6 +172,11 @@ final class PinnedTabNamer {
 #if BOAZ_CHROMIUM
 /// Pure output filter. An evidence match only checks grounding, not the model's understanding of the page.
 enum PinNamePolicy {
+    static func isCurrent<Item: Equatable>(before: Item, after: Item, expectedURL: URL, liveURL: URL?,
+                                          expectedNavigation: UInt64, liveNavigation: UInt64) -> Bool {
+        before == after && expectedURL == liveURL && expectedNavigation == liveNavigation
+    }
+
     static func accept(_ name: String, evidence: String, excerpt: String) -> String? {
         let title = normalize(name)
         let quote = normalize(evidence)
