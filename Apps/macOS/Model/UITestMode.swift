@@ -118,7 +118,7 @@ enum UITestAskFixture {
         case "failed":
             return .failed("Canned failure for the UI suite.")
         case "slow":
-            try? await Task.sleep(for: .milliseconds(askFixtureDelayMilliseconds))
+            try? await Task.sleep(for: .milliseconds(UITestMode.askFixtureDelayMilliseconds))
             return .answered("Canned answer for the UI suite.")
         default:
             return .answered("Canned answer for the UI suite.")
