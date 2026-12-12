@@ -1,0 +1,71 @@
+name: CK-246 hosted Instruments preflight
+on:
+  push:
+    branches: ["proof/ck-246-instruments-preflight"]
+    paths: [".github/workflows/ck246-instruments-preflight.yml"]
+permissions:
+  contents: read
+jobs:
+  preflight:
+    if: github.repository == 'chenkahana/Boaz' && github.ref == 'refs/heads/proof/ck-246-instruments-preflight' && github.event_name == 'push'
+    runs-on: xcode-27
+    timeout-minutes: 8
+    steps:
+      - name: Check hosted Xcode and record a bounded AppKit fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          sw_vers
+          df -h "$RUNNER_TEMP"
+          xcodebuild -version
+          xcrun simctl list devices available
+          mkdir -p "$RUNNER_TEMP/ck246-evidence"
+          xcrun xctrace list templates 2>&1 | tee "$RUNNER_TEMP/ck246-evidence/templates.txt"
+          grep -q 'Animation Hitches' "$RUNNER_TEMP/ck246-evidence/templates.txt"
+          cat > "$RUNNER_TEMP/Fixture.swift" <<'SWIFT'
+          import AppKit
+          import QuartzCore
+          let app = NSApplication.shared
+          app.setActivationPolicy(.regular)
+          let window = NSWindow(contentRect: NSRect(x: 160, y: 160, width: 320, height: 140), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+          guard let view = window.contentView else { exit(1) }
+          view.wantsLayer = true
+          let dot = CALayer()
+          dot.bounds = CGRect(x: 0, y: 0, width: 18, height: 18)
+          dot.position = CGPoint(x: 30, y: 70)
+          dot.cornerRadius = 9
+          dot.backgroundColor = NSColor.systemBlue.cgColor
+          view.layer?.addSublayer(dot)
+          let move = CABasicAnimation(keyPath: "position.x")
+          move.fromValue = 30
+          move.toValue = 285
+          move.duration = 0.65
+          move.autoreverses = true
+          move.repeatCount = .infinity
+          dot.add(move, forKey: "fixture-motion")
+          window.makeKeyAndOrderFront(nil)
+          app.activate(ignoringOtherApps: true)
+          app.run()
+          SWIFT
+          xcrun swiftc "$RUNNER_TEMP/Fixture.swift" -o "$RUNNER_TEMP/CK246HostFixture"
+          "$RUNNER_TEMP/CK246HostFixture" &
+          fixture=$!
+          trap 'kill "$fixture" 2>/dev/null || true' EXIT
+          sleep 2
+          kill -0 "$fixture"
+          xcrun xctrace record --no-prompt --template 'Animation Hitches' --attach "$fixture" --time-limit 8s --output "$RUNNER_TEMP/ck246-evidence/fixture.trace"
+          xcrun xctrace export --input "$RUNNER_TEMP/ck246-evidence/fixture.trace" --toc --output "$RUNNER_TEMP/ck246-evidence/toc.xml"
+          test -s "$RUNNER_TEMP/ck246-evidence/toc.xml"
+          grep -Ei 'hitch|animation|frame' "$RUNNER_TEMP/ck246-evidence/toc.xml"
+          du -sh "$RUNNER_TEMP/ck246-evidence"
+      - name: Upload bounded preflight evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ck246-instruments-preflight
+          path: ${{ runner.temp }}/ck246-evidence
+          retention-days: 3
+          if-no-files-found: ignore
