@@ -181,3 +181,17 @@ struct AskCapsuleAvailabilityTests {
         #expect(motion.isUnavailable)
     }
 }
+
+@Suite("Ask capsule motion timing (CK-246)")
+struct AskCapsuleTimingTests {
+    @Test func holdAfterResultMatchesTheSpinnerMinimum() {
+        #expect(AskCapsuleMotion.holdAfterResult == SpinnerGate().minVisible)
+        #expect(AskCapsuleMotion.holdAfterResult <= AskCapsuleMotion.resolveLimit)
+    }
+
+    @Test func chipStaggerIsThirtyMillisecondsForTheFirstFour() {
+        let motion = AskCapsuleMotion()
+        #expect(abs(motion.chipDelay(index: 1) - 0.03) < 1e-9)
+        #expect(abs(motion.chipDelay(index: 3) - 0.09) < 1e-9)
+    }
+}

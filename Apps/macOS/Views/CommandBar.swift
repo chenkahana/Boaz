@@ -139,6 +139,8 @@ struct CommandBar: View {
                                 pointer = NSEvent.mouseLocation
                                 selection = index
                             }
+                            .modifier(AskChipReveal(enabled: asking,
+                                                    delay: index < AskCapsuleMotion.maxChips ? askClock.chipDelay(index: index) : 0))
                         }
                     }
                     .padding(6)
@@ -641,5 +643,25 @@ private struct SuggestionRow: View {
         .padding(.horizontal, 12).frame(height: 36)
         .background(selected ? tint.opacity(0.22) : .clear, in: .rect(cornerRadius: Radius.row, style: .continuous))
         .contentShape(Rectangle())
+    }
+}
+
+/// Ask's matches (CK-246): the first four follow the answer 30 ms apart. Under the static fallback the delay is zero,
+/// so they all appear together; other suggestions are not affected (`enabled` is false outside Ask).
+private struct AskChipReveal: ViewModifier {
+    let enabled: Bool
+    let delay: TimeInterval
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .opacity(shown ? 1 : 0)
+                .onAppear {
+                    withAnimation(Motion.standard.animation.delay(delay)) { shown = true }
+                }
+        } else {
+            content
+        }
     }
 }

@@ -90,6 +90,8 @@ final class AskConversation {
         """
 
     func prewarm(for surface: Surface = .panel) {
+        // The UI suite's canned outcome runs no model, so there is nothing to warm.
+        guard UITestMode.askFixture == nil else { return }
         MacModel.shared.startAskCatchUp()
         if surface == .commandBar { startOverForCommandBar() }
         makeSession(replaying: surface == .panel ? turns : []).prewarm(promptPrefix: Prompt(AskAnswerText.promptPrefix))

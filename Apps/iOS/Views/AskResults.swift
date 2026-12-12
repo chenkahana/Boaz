@@ -25,7 +25,7 @@ struct AskResults: View {
             } else if ask.asked == nil {
                 note("sparkles", "Ask about the tabs and pages on all your devices.")
             } else {
-                if let error = ask.error { note("exclamationmark.circle", error) }
+                if let error = ask.error { note(AskCapsuleMotion.Phase.resolved(.failed).glyph, error) }
                 if let answer = ask.answer {
                     Text(answer)
                         .padding(.horizontal, 12).padding(.vertical, 10)
