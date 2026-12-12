@@ -50,7 +50,7 @@ private struct AskOrbitDots: View {
     var body: some View {
         Canvas { context, canvasSize in
             context.addFilter(.blur(radius: 2))
-            context.addFilter(.alphaThreshold(0.5))
+            context.addFilter(.alphaThreshold(min: 0.5))
             let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
             let turn = now.truncatingRemainder(dividingBy: AskCapsuleMotion.orbitPeriod) / AskCapsuleMotion.orbitPeriod
             let orbit = (CGFloat(AskCapsuleMotion.glyphSlot) - CGFloat(AskCapsuleMotion.dotSize)) / 2 * 0.7
