@@ -7,6 +7,15 @@ import BoazKit
 enum UITestMode {
     static let isActive = UserDefaults.standard.bool(forKey: "BoazUITest") && isTestBuild
 
+    /// How long the "slow" Ask fixture stays pending, in ms: `BOAZ_UITEST_ASK_DELAY`, 1500 by default. Only the UI suite
+    /// sets it, so a test can observe a pending answer without racing it.
+    static var askFixtureDelayMilliseconds: Int {
+        guard isActive, let raw = ProcessInfo.processInfo.environment["BOAZ_UITEST_ASK_DELAY"], let ms = Int(raw), ms > 0 else {
+            return 1500
+        }
+        return ms
+    }
+
     /// The UI suite forces Reduce Motion for Ask (`BOAZ_UITEST_REDUCE_MOTION=1`): the system setting can't be set from a test.
     static var forcesReduceMotion: Bool {
         isActive && ProcessInfo.processInfo.environment["BOAZ_UITEST_REDUCE_MOTION"] == "1"
@@ -109,7 +118,7 @@ enum UITestAskFixture {
         case "failed":
             return .failed("Canned failure for the UI suite.")
         case "slow":
-            try? await Task.sleep(for: .milliseconds(1500))
+            try? await Task.sleep(for: .milliseconds(askFixtureDelayMilliseconds))
             return .answered("Canned answer for the UI suite.")
         default:
             return .answered("Canned answer for the UI suite.")

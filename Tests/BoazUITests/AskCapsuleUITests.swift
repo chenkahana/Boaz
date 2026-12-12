@@ -65,7 +65,9 @@ final class AskCapsuleUITests: BoazUITestCase {
     }
 
     func testReduceMotionShowsTheStaticEllipsisWhileWorking() {
-        launch(fixture: "standard", environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_REDUCE_MOTION": "1"])
+        // A longer pending window than the default 1.5 s, so both indicators are observed while the answer is still running.
+        launch(fixture: "standard", environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_REDUCE_MOTION": "1",
+                                                  "BOAZ_UITEST_ASK_DELAY": "8000"])
         XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
         openCommandBar()
         XCTAssertTrue(element("screen.commandBar").waitForExistence(timeout: 5), "The command bar never opened")
@@ -74,6 +76,7 @@ final class AskCapsuleUITests: BoazUITestCase {
         app.typeText("\n")
         // The ellipsis is queried through the window's descendants: an SF Symbol image is not always an `Image` element.
         let ellipsis = element("askStatus.ellipsis").waitForExistence(timeout: 3)
+        // One observation of both while still pending: the fixture holds the answer for 8 s.
         let status = app.staticTexts["Looking through your tabs and pages…"].waitForExistence(timeout: 3)
         if !ellipsis || !status {
             // Diagnostic only: the assertions below are unchanged. The tree goes to the test output, which the CI log keeps.
