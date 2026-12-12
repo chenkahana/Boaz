@@ -9,6 +9,7 @@ struct CommandBar: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if BOAZ_CHROMIUM
     private static let backing = 0.92
     #else
@@ -36,6 +37,8 @@ struct CommandBar: View {
     @State private var asking = false
     @State private var askTask: Task<Void, Never>?
     @State private var askStatus: AskStatus?
+    /// The glyph slot's working indicator and resolve (CK-246). Availability of a result never waits on it.
+    @State private var askClock = AskCapsuleClock()
     /// The deterministic matches shown while asking, clickable whatever the model does.
     @State private var askRows: [AskRow] = []
     /// The current space's conversation, taken when Ask mode begins.
@@ -83,10 +86,14 @@ struct CommandBar: View {
                 .onTapGesture { browser.commandMode = nil }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Image(systemName: asking ? "sparkles" : icon)
-                        .font(.system(size: ChromeType(base: textSize).scaled(17), weight: .medium))
-                        .foregroundStyle(tint)
-                        .accessibilityHidden(true)
+                    if asking {
+                        AskGlyphSlot(clock: askClock, tint: tint, size: ChromeType(base: textSize).scaled(17))
+                    } else {
+                        Image(systemName: icon)
+                            .font(.system(size: ChromeType(base: textSize).scaled(17), weight: .medium))
+                            .foregroundStyle(tint)
+                            .accessibilityHidden(true)
+                    }
                     if asking {
                         Text("Ask")
                             .font(ChromeType(base: textSize).commandCaption.weight(.semibold))
@@ -150,7 +157,7 @@ struct CommandBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screen.commandBar")
-        .onDisappear { stopAsking() }
+        .onDisappear { stopAsking(); askClock.close() }
         // Ask is about the current space: moving to another one ends the question asked in the last.
         .onChange(of: browser.spaceID) { if asking, conversation?.spaceID != browser.spaceID { leaveAsk() } }
         .onAppear {
@@ -249,11 +256,17 @@ struct CommandBar: View {
         HStack(spacing: 10) {
             switch askStatus {
             case .running:
-                DelayedProgressView(isLoading: true).controlSize(.small).frame(width: 20)
+                // The glyph slot carries the dots; under the static fallback the row shows the ellipsis instead.
+                if askClock.staticFallback {
+                    Image(systemName: "ellipsis").frame(width: 20)
+                } else {
+                    Color.clear.frame(width: 20)
+                }
                 Text("Looking through your tabs and pages…")
             case .answered(let answer):
                 Image(systemName: "sparkles").frame(width: 20)
                 Text(AskAnswerText.rendered(answer))
+                    .transition(.opacity.combined(with: .offset(y: askClock.answerRise)))
             case .nothing:
                 Image(systemName: "questionmark.circle").frame(width: 20)
                 Text("Nothing matched in your tabs or pages.")
@@ -297,6 +310,7 @@ struct CommandBar: View {
         if asking {
             // A new question: the last one's run and answer no longer apply.
             stopAsking()
+            askClock.resolve(.cancelled, at: AskCapsuleClock.now)
             askStatus = nil
         }
         // Neither Incognito typing, nor an address, nor a question asked of Boaz is sent to the search engine.
@@ -443,6 +457,7 @@ struct CommandBar: View {
     /// engine; only typing after this is.
     private func leaveAsk() {
         stopAsking()
+        askClock.close()
         askStatus = nil
         askRows = []
         asking = false
@@ -469,29 +484,47 @@ struct CommandBar: View {
             return
         }
         // Apple Intelligence went away since Ask began (turned off, or the model is being updated).
+        askClock.configure(available: browser.canAsk, reduceMotion: reduceMotion,
+                           lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                           reduceTransparency: reduceTransparency)
         guard browser.canAsk else {
+            // Never enters the working state: no dots, just the note.
+            askClock.submit(at: AskCapsuleClock.now)
             askStatus = .failed("Apple Intelligence isn't available right now. Pick a match below.")
             return
         }
         askTask?.cancel()
         askStatus = .running
+        askClock.submit(at: AskCapsuleClock.now)
         askTask = Task {
             let outcome = await conversation.ask(question, from: .commandBar)
             guard !Task.isCancelled else { return }
             askTask = nil
             // The window moved to another space or AI was turned off meanwhile: nothing here changes.
-            guard browser.canAsk, browser.spaceID == conversation.spaceID else { askStatus = nil; return }
+            guard browser.canAsk, browser.spaceID == conversation.spaceID else {
+                askClock.close()
+                askStatus = nil
+                return
+            }
             switch outcome {
-            case .opened: browser.commandMode = nil
+            case .opened:
+                askClock.close()
+                browser.commandMode = nil
             case .answered(let answer) where !askRows.isEmpty:
                 // Nothing opened, whatever the answer says: the matches stay a click or a Return away.
-                askStatus = .answered(answer)
+                askClock.resolve(.answered, at: AskCapsuleClock.now)
+                withMotion(.standard) { askStatus = .answered(answer) }
             case .answered:
                 // The exchange continues in the chat panel, which shows this space's conversation.
+                askClock.close()
                 browser.commandMode = nil
                 withMotion(.emphasized) { browser.askPanelVisible = true }
-            case .nothing: askStatus = .nothing
-            case .failed(let message): askStatus = .failed(message)
+            case .nothing:
+                askClock.resolve(.nothing, at: AskCapsuleClock.now)
+                askStatus = .nothing
+            case .failed(let message):
+                askClock.resolve(.failed, at: AskCapsuleClock.now)
+                askStatus = .failed(message)
             }
         }
     }

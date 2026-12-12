@@ -7,6 +7,13 @@ import BoazKit
 enum UITestMode {
     static let isActive = UserDefaults.standard.bool(forKey: "BoazUITest") && isTestBuild
 
+    /// The canned Ask outcome the UI suite asks for (`BOAZ_UITEST_ASK`): "answered", "nothing", "failed" or "slow" (an
+    /// answer after 1.5 s). Nil unless the test build is running under the UI suite.
+    static var askFixture: String? {
+        guard isActive else { return nil }
+        return ProcessInfo.processInfo.environment["BOAZ_UITEST_ASK"].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     private static var isTestBuild: Bool {
         Bundle.main.bundleIdentifier?.hasSuffix(".uitest") == true
             || Bundle.main.object(forInfoDictionaryKey: "BoazDistributionChannel") as? String == "development"
@@ -86,4 +93,21 @@ enum UITestMode {
     }
     /// Canned github.com answers for live folders (`BOAZ_GITHUB_FIXTURE`, in `GitHubWeb.Answer`'s format).
     static var githubFixtureURL: URL? { path("BOAZ_GITHUB_FIXTURE") }
+}
+
+/// The canned outcome for `UITestMode.askFixture`, so the bar's Ask glyph and result paths run without a model.
+enum UITestAskFixture {
+    static func outcome(_ name: String) async -> AskConversation.Outcome {
+        switch name {
+        case "nothing":
+            return .nothing
+        case "failed":
+            return .failed("Canned failure for the UI suite.")
+        case "slow":
+            try? await Task.sleep(for: .milliseconds(1500))
+            return .answered("Canned answer for the UI suite.")
+        default:
+            return .answered("Canned answer for the UI suite.")
+        }
+    }
 }

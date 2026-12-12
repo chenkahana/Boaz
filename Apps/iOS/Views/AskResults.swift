@@ -6,6 +6,10 @@ import SwiftUI
 /// replaces both.
 struct AskResults: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// The glyph slot's working indicator and resolve (CK-246). A result is shown as soon as it is known.
+    @State private var clock = AskCapsuleClock()
 
     var body: some View {
         let ask = model.ask
@@ -14,7 +18,7 @@ struct AskResults: View {
                 note("exclamationmark.circle", message)
             } else if ask.isAnswering {
                 row {
-                    ProgressView().frame(width: 24)
+                    AskGlyphSlot(clock: clock, tint: Theme.brand, size: 17).frame(width: 24)
                     Text("Looking through your tabs…").foregroundStyle(Theme.textSecondary)
                     Spacer(minLength: 0)
                 }
@@ -27,6 +31,8 @@ struct AskResults: View {
                         .padding(.horizontal, 12).padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
+                        .transition(.opacity.combined(with: .offset(y: clock.answerRise)))
+                        .motion(.standard, value: ask.answer)
                 }
                 ForEach(ask.cards) { card in
                     Button { ask.open(card) } label: { cardRow(card) }
@@ -35,6 +41,19 @@ struct AskResults: View {
                 }
             }
         }
+        .onChange(of: ask.isAnswering) { _, answering in
+            if answering {
+                clock.configure(available: true, reduceMotion: reduceMotion,
+                                lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                reduceTransparency: reduceTransparency)
+                clock.submit(at: AskCapsuleClock.now)
+            } else {
+                let outcome: AskCapsuleMotion.Outcome = ask.error != nil ? .failed
+                    : (ask.answer != nil || !ask.cards.isEmpty ? .answered : .nothing)
+                clock.resolve(outcome, at: AskCapsuleClock.now)
+            }
+        }
+        .onDisappear { clock.close() }
     }
 
     private func cardRow(_ card: PhoneAsk.Card) -> some View {

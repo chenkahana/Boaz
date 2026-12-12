@@ -117,6 +117,8 @@ final class AskConversation {
     func ask(_ question: String, from surface: Surface) async -> Outcome {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !isAnswering else { return .nothing }
+        // The UI suite's canned outcome: no model runs, so the bar's glyph and result paths are what gets tested.
+        if let fixture = UITestMode.askFixture { return await UITestAskFixture.outcome(fixture) }
         if surface == .commandBar { startOverForCommandBar() }
         isAnswering = true
         defer { isAnswering = false }

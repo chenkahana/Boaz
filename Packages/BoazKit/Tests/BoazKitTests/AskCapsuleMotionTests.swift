@@ -123,3 +123,61 @@ struct AskCapsuleMotionTests {
         #expect(AskCapsuleMotion().fill == .translucent)
     }
 }
+
+@Suite("Ask capsule answer availability (CK-246)")
+struct AskCapsuleAvailabilityTests {
+    @Test func answerIsAvailableBeforeTheDotsHoldEnds() {
+        var motion = AskCapsuleMotion()
+        motion.submit(at: 0)
+        let shown = motion.indicator(at: 0.2)
+        #expect(shown == .dots)
+        motion.resolve(.answered, at: 0.25)
+        // The hold keeps the dots until 0.5, but the answer is available at once.
+        #expect(motion.resultVisible)
+        let stillHolding = motion.indicator(at: 0.3)
+        #expect(stillHolding == .dots)
+    }
+
+    @Test func everyResultOutcomeIsAvailableWithoutWaiting() {
+        for outcome in [AskCapsuleMotion.Outcome.answered, .nothing, .failed] {
+            var motion = AskCapsuleMotion()
+            motion.submit(at: 0)
+            motion.resolve(outcome, at: 0.1)
+            #expect(motion.resultVisible)
+        }
+    }
+
+    @Test func stoppedAndCancelledShowNoResult() {
+        for outcome in [AskCapsuleMotion.Outcome.stopped, .cancelled] {
+            var motion = AskCapsuleMotion()
+            motion.submit(at: 0)
+            motion.resolve(outcome, at: 0.1)
+            #expect(!motion.resultVisible)
+        }
+    }
+
+    @Test func resubmitWithinAResultsHoldWaitsForTheDelayAgain() {
+        var motion = AskCapsuleMotion()
+        motion.submit(at: 0)
+        _ = motion.indicator(at: 0.2)
+        motion.resolve(.answered, at: 0.25)
+        motion.submit(at: 0.3)
+        // A fresh question: no dots until 200 ms of waiting, even though the last hold runs to 0.5.
+        let early = motion.indicator(at: 0.35)
+        #expect(early == .none)
+        let late = motion.indicator(at: 0.5)
+        #expect(late == .dots)
+    }
+
+    @Test func unavailableSubmitDropsAHoldLeftFromAResult() {
+        var motion = AskCapsuleMotion()
+        motion.submit(at: 0)
+        _ = motion.indicator(at: 0.2)
+        motion.resolve(.answered, at: 0.25)
+        motion.available = false
+        motion.submit(at: 0.3)
+        let shown = motion.indicator(at: 0.35)
+        #expect(shown == .none)
+        #expect(motion.isUnavailable)
+    }
+}
