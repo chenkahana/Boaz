@@ -163,10 +163,12 @@ struct OpenTabIndicator: View {
     @Environment(\.selectionMergesIntoPage) private var merges
     @Environment(\.pageColorScheme) private var pageScheme
     let anchors: OpenTabAnchors
+    /// The open tabs' site colors, read by the sidebar in the same update as the rows' ink: the closure a preference
+    /// draws in updates a frame later, so reading them there left the fill a frame behind its ink.
+    let colors: [String: SiteColor]
 
     var body: some View {
-        // Read here, not in the geometry reader's closure, so the indicator redraws when a page's colors arrive.
-        let colors = anchors.tabs.map { browser.siteEdges[$0.tabID]?.left }
+        let colors = anchors.tabs.map { self.colors[$0.tabID] }
         GeometryReader { proxy in
             OpenTabIndicatorLayer(
                 pieces: zip(anchors.tabs, colors).map { OpenTabPiece(id: $0.id, rect: proxy[$0.bounds], color: $1) },
@@ -206,7 +208,6 @@ private struct OpenTabIndicatorLayer: View {
     /// The row it's travelling to, and which way.
     @State private var target = CGRect.zero
     @State private var downward = true
-    @State private var fill = SiteColor.white
     /// A new selection that appears rather than travels: it scales and fades in, and the one before fades out.
     @State private var generation = 0
     /// When the selection last set off for a row, so a row that moves while it's on its way is followed on the springs.
@@ -219,7 +220,8 @@ private struct OpenTabIndicatorLayer: View {
             if travels {
                 if shown != nil {
                     OpenTabTopEdge(top: edges.top, bottom: edges.bottom, minX: edges.minX, maxX: edges.maxX,
-                                   target: target, downward: downward, merges: merges, fill: fill)
+                                   target: target, downward: downward, merges: merges,
+                                   fill: pieces.first?.color ?? fallback)
                         .id(generation)
                         .transition(.scale(scale: 0.96, anchor: anchor(target)).combined(with: .opacity))
                 }
@@ -239,11 +241,7 @@ private struct OpenTabIndicatorLayer: View {
         .onChange(of: travels) { _, travels in
             guard travels, shown == nil, pieces.count == 1, let piece = pieces.first else { return }
             snap(to: piece.rect)
-            color(piece.color, appearing: true)
             shown = piece.id
-        }
-        .onChange(of: fallback) {
-            if pieces.first?.color == nil { withAnimation(SiteEdges.fade(reduceMotion: reduceMotion)) { fill = fallback } }
         }
     }
 
@@ -277,7 +275,6 @@ private struct OpenTabIndicatorLayer: View {
                     snap(to: target.rect)
                 }
             }
-            color(target.color, appearing: false)
             return
         }
         let travel = shown != nil && previous.map { onScreen($0.rect) && onScreen(target.rect) } == true
@@ -286,11 +283,9 @@ private struct OpenTabIndicatorLayer: View {
             departed = .now
             downward = target.rect.midY > (edges.top + edges.bottom) / 2
             glide(to: target.rect)
-            color(target.color, appearing: false)
         } else {
             // Nothing to travel from, or a row off screen: it appears at its row. Coming from a split, it snaps.
             snap(to: target.rect)
-            color(target.color, appearing: true)
             if old.count > 1 {
                 shown = target.id
             } else {
@@ -325,19 +320,6 @@ private struct OpenTabIndicatorLayer: View {
             target = rect
         }
         departed = nil
-    }
-
-    /// The fill crossfades to the new site's color as it travels, as the row's ink does. (A new document keeps the
-    /// colors before for a moment in `BrowserState.followSiteEdges`, so both see the same fill.)
-    private func color(_ color: SiteColor?, appearing: Bool) {
-        let fill = color ?? fallback
-        if appearing {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) { self.fill = fill }
-        } else if self.fill != fill {
-            withAnimation(SiteEdges.fade(reduceMotion: reduceMotion)) { self.fill = fill }
-        }
     }
 }
 
@@ -383,6 +365,7 @@ private struct OpenTabTopEdge: View, Animatable {
 }
 
 private struct OpenTabBottomEdge: View, Animatable {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let top: CGFloat
     var bottom: CGFloat
     let minX: CGFloat
@@ -403,7 +386,11 @@ private struct OpenTabBottomEdge: View, Animatable {
     }
 
     var body: some View {
+        // The fill crossfades to a new site's color, on the same curve and in the same update as the row's ink
+        // (`SelectedInk`), so the ink is measured against the color drawn at every frame. (A new document keeps the
+        // colors before for a moment in `BrowserState.followSiteEdges`, so both see the same fill.)
         OpenTabPieceView(rect: rect, merges: merges, fill: fill)
+            .animation(SiteEdges.fade(reduceMotion: reduceMotion), value: fill)
     }
 
     private var rect: CGRect {
@@ -475,7 +462,7 @@ private struct GlassPanel<S: Shape>: ViewModifier {
     }
 
     private func card(_ content: Content) -> some View {
-        let style = SpaceStyle(space, scheme: .light)
+        let style = SpaceStyle(space, scheme: .light, solid: reduceTransparency)
         let dark = incognito ? scheme == .dark : style.dark
         return content
             .background {

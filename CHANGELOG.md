@@ -4,6 +4,14 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.11] - 2026-12-11
+
+### Fixed
+
+- Mac: The open tab's text changes color in step with the tab as the tab fades to a new site's color, instead of a
+  frame ahead of it.
+- Mac: With Light Streak on, the streak dims where it would make the sidebar's light text hard to read.
+
 ## [0.5.10] - 2026-12-11
 
 ### Fixed

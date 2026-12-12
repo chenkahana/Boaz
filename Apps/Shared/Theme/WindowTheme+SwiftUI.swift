@@ -105,7 +105,7 @@ struct SpaceStyle {
     /// backdrop, else the least shift toward the other that does.
     var highContrastForeground: Color {
         let label = dark ? Color.Resolved(red: 1, green: 1, blue: 1) : Color.Resolved(red: 0, green: 0, blue: 0)
-        return Color(Contrast.legible(label, on: backdrop, minimum: 7))
+        return Color(Contrast.legible(label, on: litBackdrop, minimum: 7))
     }
 
     /// Secondary text (headers, hints, captions): a step from `foreground` toward the backdrop, kept at 4.5:1.
@@ -133,21 +133,42 @@ struct SpaceStyle {
     /// their dark sheen.
     var lightInk: Bool { Contrast.luminance(primaryText) > 0.5 }
 
-    /// The backdrop as drawn (the Mac's sidebar card draws the same): its stops, and where the light streak is on,
-    /// each at the streak's brightest. A see-through theme lets the desktop show under it, which can be anything, so
-    /// its stops count over black and over white.
+    /// The gradient's stops as drawn (the Mac's sidebar card draws the same). A see-through theme lets the desktop
+    /// show under it, which can be anything, so its stops count over black and over white.
     private var backdrop: [Color.Resolved] {
         let bases = opacity < 1 ? [Color.black, .white] : [dark ? Color.black : .white]
-        let stops = bases.flatMap { base in
+        return bases.flatMap { base in
             stopColors.map { Contrast.over($0.opacity(opacity).resolve(in: environment), base.resolve(in: environment)) }
         }
-        guard lightStreak else { return stops }
-        let streak = Color.white.opacity(Self.streakOpacity(dark: dark)).resolve(in: environment)
-        return stops + stops.map { Contrast.over(streak, $0) }
     }
 
-    /// The light streak's white at its brightest (`LightStreak`), dimmer on a dark space.
-    static func streakOpacity(dark: Bool) -> Double { dark ? 0.06 : 0.35 }
+    /// The backdrop with the light streak at its brightest over each stop as well, where the Mac draws the streak.
+    private var litBackdrop: [Color.Resolved] {
+        #if os(macOS)
+        guard lightStreak else { return backdrop }
+        let white = Color.white.opacity(streakOpacity).resolve(in: environment)
+        return backdrop + backdrop.map { Contrast.over(white, $0) }
+        #else
+        backdrop
+        #endif
+    }
+
+    /// The light streak's white at its brightest (`LightStreak`, Mac): 35% on a light space, 6% on a dark one, dimmed
+    /// where that would take the space's text under 4.5:1 (light text loses contrast as the streak brightens it).
+    var streakOpacity: Double {
+        let inks = [primaryText, secondary.resolve(in: environment), secondaryOnFills.resolve(in: environment)]
+        let stops = backdrop
+        func reads(_ alpha: Double) -> Bool {
+            let white = Color.white.opacity(alpha).resolve(in: environment)
+            return stops.allSatisfy { stop in
+                let lit = Contrast.over(white, stop)
+                return inks.allSatisfy { Contrast.ratio($0, lit) >= min(4.5, Contrast.ratio($0, stop)) }
+            }
+        }
+        var alpha = dark ? 0.06 : 0.35
+        while alpha > 0, !reads(alpha) { alpha -= 0.01 }
+        return max(alpha, 0)
+    }
 
     private var environment: EnvironmentValues {
         var environment = EnvironmentValues()

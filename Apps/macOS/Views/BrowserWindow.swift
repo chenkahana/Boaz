@@ -311,7 +311,7 @@ struct SpaceBackdrop: View {
         ZStack {
             style.gradient
             TextureOverlay(texture: style.texture, amount: style.textureAmount)
-            if style.lightStreak { LightStreak(radius: streakRadius) }
+            if style.lightStreak { LightStreak(radius: streakRadius, opacity: style.streakOpacity) }
         }
         .compositingGroup()
         // Reduce Transparency turns the system blur a flat grey: the theme turns solid rather than wash out over it.
@@ -323,11 +323,12 @@ struct SpaceBackdrop: View {
 
 /// Soft light from the top-left corner, like Arc's vibrant themes; a theme option, off by default.
 struct LightStreak: View {
-    @Environment(\.colorScheme) private var scheme
     var radius: CGFloat = 520
+    /// Its white at its brightest (`SpaceStyle.streakOpacity`).
+    let opacity: Double
 
     var body: some View {
-        RadialGradient(colors: [.white.opacity(SpaceStyle.streakOpacity(dark: scheme == .dark)), .clear],
+        RadialGradient(colors: [.white.opacity(opacity), .clear],
                        center: .topLeading, startRadius: 0, endRadius: radius)
             .allowsHitTesting(false)
     }
