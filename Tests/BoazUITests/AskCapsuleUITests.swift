@@ -63,4 +63,18 @@ final class AskCapsuleUITests: BoazUITestCase {
         XCTAssertTrue(app.staticTexts["Looking through your tabs and pages…"].waitForExistence(timeout: 1),
                       "The running line never appeared while the answer was pending")
     }
+
+    func testReduceMotionShowsTheStaticEllipsisWhileWorking() {
+        launch(fixture: "standard", environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_REDUCE_MOTION": "1"])
+        XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
+        openCommandBar()
+        XCTAssertTrue(element("screen.commandBar").waitForExistence(timeout: 5), "The command bar never opened")
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeText("which tab is a recipe")
+        app.typeText("\n")
+        XCTAssertTrue(app.images["askStatus.ellipsis"].waitForExistence(timeout: 1),
+                      "Reduce Motion did not show the static ellipsis")
+        XCTAssertTrue(app.staticTexts["Looking through your tabs and pages…"].exists,
+                      "The status text must stay with the static fallback")
+    }
 }

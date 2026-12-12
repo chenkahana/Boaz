@@ -161,7 +161,13 @@ struct CommandBar: View {
         .accessibilityIdentifier("screen.commandBar")
         .onDisappear { stopAsking(); askClock.close() }
         // Ask is about the current space: moving to another one ends the question asked in the last.
-        .onChange(of: browser.spaceID) { if asking, conversation?.spaceID != browser.spaceID { leaveAsk() } }
+        .onChange(of: browser.spaceID) {
+            // The dots stop at once; the bar then leaves Ask as before. No copy is added for this state.
+            if asking, conversation?.spaceID != browser.spaceID {
+                askClock.resolve(.stopped, at: AskCapsuleClock.now)
+                leaveAsk()
+            }
+        }
         .onAppear {
             if mode == .currentTab { text = browser.activeURL?.absoluteString ?? ""; query = text }
             if !browser.isIncognito { browser.searchSuggestions.warm(Preferences.searchEngine) }
@@ -261,6 +267,7 @@ struct CommandBar: View {
                 // The glyph slot carries the dots; under the static fallback the row shows the ellipsis instead.
                 if askClock.staticFallback {
                     Image(systemName: "ellipsis").frame(width: 20)
+                        .accessibilityIdentifier("askStatus.ellipsis")
                 } else {
                     Color.clear.frame(width: 20)
                 }
@@ -486,7 +493,7 @@ struct CommandBar: View {
             return
         }
         // Apple Intelligence went away since Ask began (turned off, or the model is being updated).
-        askClock.configure(available: browser.canAsk, reduceMotion: reduceMotion,
+        askClock.configure(available: browser.canAsk, reduceMotion: reduceMotion || UITestMode.forcesReduceMotion,
                            lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
                            reduceTransparency: reduceTransparency)
         guard browser.canAsk else {

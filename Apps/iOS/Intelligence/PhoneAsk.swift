@@ -107,6 +107,13 @@ final class PhoneAsk {
         }
     }
 
+    /// The query was edited or cleared while an answer was pending: the answer is dropped and the question stays in
+    /// the field (CK-246: the dots dissolve back to the glyph).
+    func cancelPending() {
+        guard isAnswering else { return }
+        reset(keepingQuestion: true)
+    }
+
     /// A card's tab or page, through the same ledger as the model's `openTab`.
     func open(_ card: Card) {
         guard cards.contains(card) else { return }

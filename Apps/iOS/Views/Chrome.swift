@@ -10,6 +10,7 @@ struct SearchPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
     @FocusState private var focused: Bool
     /// Off right after a deletion, so backspacing over a completion doesn't bring it straight back.
@@ -101,6 +102,8 @@ struct SearchPanel: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.brand)
                     .padding(.horizontal, 8).padding(.vertical, 3)
+                    // Reduce Transparency: an opaque capsule under the brand tint, so the fill is solid.
+                    .background(reduceTransparency ? Color(uiColor: .systemBackground) : Color.clear, in: .capsule)
                     .background(Theme.brand.opacity(contrast == .increased ? 0.3 : 0.15), in: .capsule)
             } else {
                 Image(systemName: "magnifyingglass").foregroundStyle(Theme.textSecondary)
@@ -114,6 +117,8 @@ struct SearchPanel: View {
                 .keyboardType(.webSearch)
                 .submitLabel(asking ? .search : .go)
                 .onSubmit { asking ? ask.submit() : submit() }
+                // Editing or clearing the question cancels a pending answer (CK-246).
+                .onChange(of: ask.question) { ask.cancelPending() }
             if asking {
                 // Submitting dropped the keyboard; leaving Ask brings it back for an address.
                 Button { ask.exit(); focused = true } label: {

@@ -7,6 +7,11 @@ import BoazKit
 enum UITestMode {
     static let isActive = UserDefaults.standard.bool(forKey: "BoazUITest") && isTestBuild
 
+    /// The UI suite forces Reduce Motion for Ask (`BOAZ_UITEST_REDUCE_MOTION=1`): the system setting can't be set from a test.
+    static var forcesReduceMotion: Bool {
+        isActive && ProcessInfo.processInfo.environment["BOAZ_UITEST_REDUCE_MOTION"] == "1"
+    }
+
     /// The canned Ask outcome the UI suite asks for (`BOAZ_UITEST_ASK`): "answered", "nothing", "failed" or "slow" (an
     /// answer after 1.5 s). Nil unless the test build is running under the UI suite.
     static var askFixture: String? {
