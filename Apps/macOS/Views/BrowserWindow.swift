@@ -111,6 +111,9 @@ struct BrowserWindow: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: browser.zoomTag)
         }
         .overlay(alignment: .bottom) { ToastView() }
+        #if BOAZ_CHROMIUM
+        .overlay(alignment: .bottomTrailing) { PinNameOffer(browser: browser) }
+        #endif
         .motion(.emphasized, value: browser.commandMode)
         .background { AlternateShortcuts() }
         .background(WindowAccessor { browser.attach($0); nameWindow() })
@@ -679,6 +682,53 @@ private struct ToastView: View {
         }
     }
 }
+
+#if BOAZ_CHROMIUM
+/// Kept in its own window until acted on or the pinned page is no longer eligible. No timer or default action.
+private struct PinNameOffer: View {
+    let browser: BrowserState
+    private let namer = PinnedTabNamer.shared
+
+    var body: some View {
+        let suggestion = namer.suggestion(in: browser)
+        Group {
+            if let suggestion {
+                offer(suggestion)
+            }
+        }
+        .onChange(of: suggestion?.id) { _, newID in
+            if newID == nil { namer.invalidate(in: browser) }
+        }
+        .onDisappear { namer.closeOffer(in: browser) }
+    }
+
+    private func offer(_ suggestion: PinnedTabNamer.Suggestion) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Suggested pin name").font(.caption)
+            Text(suggestion.title).font(.headline)
+            Text("Saved pin names sync if iCloud is on.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Dismiss") { namer.dismiss(in: browser, id: suggestion.id) }
+                Button("Use Name") { namer.useName(in: browser, id: suggestion.id) }
+                    .accessibilityLabel(Text("Use pin name \(suggestion.title)"))
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(14)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.trailing, 20)
+        .padding(.bottom, 72)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("screen.pinNameOffer")
+        .onAppear {
+            AccessibilityNotification.Announcement(String(localized: "A suggested pin name is available.")).post()
+        }
+        .id(suggestion.id)
+    }
+}
+#endif
 
 private struct RenameSheet: View {
     @Environment(BrowserState.self) private var browser

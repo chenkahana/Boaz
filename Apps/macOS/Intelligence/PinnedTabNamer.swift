@@ -1,82 +1,259 @@
 import BoazKit
 import Foundation
+#if BOAZ_CHROMIUM
+import AppKit
+import FoundationModels
+import NaturalLanguage
+import Observation
 
-/// Gives each tab that joins Pinned a short name with the on-device model, without asking: a tab
-/// pinned or dragged there, or a pull request a live folder adds. Only a title still the one it arrived with is
-/// replaced, so a tab the user renames meanwhile keeps their name.
+@Generable
+nonisolated private struct PinNameSuggestion {
+    @Guide(description: "Two or three words naming the site's function in its language. Empty if unclear.")
+    var name: String
+    @Guide(description: "A short verbatim phrase from the visible excerpt that supports the name. Empty if unclear.")
+    var evidence: String
+}
+#endif
+
+/// Suggests a short name for newly pinned tabs from the document already on screen at the time of pinning.
+/// Only explicit acceptance writes a name. Missing or stale evidence leaves the saved title alone.
+#if BOAZ_CHROMIUM
+@Observable
+#endif
 final class PinnedTabNamer {
     static let shared = PinnedTabNamer()
-
+    #if BOAZ_CHROMIUM
+    @ObservationIgnored
+    #endif
     private weak var model: MacModel?
-    private var queued: [String] = []
-    /// Tabs pinned before their page had a title; named once it arrives.
-    private var awaitingTitle: Set<String> = []
-    private var worker: Task<Void, Never>?
-    /// What one request holds and still leaves the model's 4096-token context room for its answer.
-    private static let batchSize = 15
 
     func start(_ model: MacModel) { self.model = model }
+
+    func committed(_ items: [SidebarItem], wasPinned: Set<String>) {
+        #if BOAZ_CHROMIUM
+        guard let model, isEnabled else { return }
+        var seen = Set<String>()
+        func visit(_ item: SidebarItem) {
+            guard item.deletedAt == nil, seen.insert(item.id).inserted,
+                  !wasPinned.contains(item.id), model.isInPinned(item) else { return }
+            if item.kind == .folder {
+                model.sidebar.children(of: item.id).forEach(visit)
+            } else if item.kind == .tab {
+                enqueue(item)
+            }
+        }
+        items.forEach(visit)
+        #endif
+    }
+
+    /// Live-folder refreshes may reconsider a title only when its page is already on screen and eligible.
+    func queue(_ ids: [String]) {
+        #if BOAZ_CHROMIUM
+        guard let model, isEnabled else { return }
+        ids.compactMap(model.item).forEach(enqueue)
+        #endif
+    }
+
+    #if BOAZ_CHROMIUM
+    fileprivate struct Job {
+        let item: SidebarItem
+        let url: URL
+        let navigationID: UInt64
+        let viewGeneration: Int
+        weak var browser: BrowserState?
+        weak var page: ChromiumEnginePageAdapter?
+    }
+
+    struct Suggestion: Identifiable {
+        let id = UUID()
+        let title: String
+        fileprivate let job: Job
+    }
+
+    @ObservationIgnored private var pending: [Job] = []
+    @ObservationIgnored private var worker: Task<Void, Never>?
+    private var offered: [ObjectIdentifier: Suggestion] = [:]
+
+    func suggestion(in browser: BrowserState) -> Suggestion? {
+        guard let suggestion = offered[ObjectIdentifier(browser)], suggestion.job.browser === browser,
+              current(suggestion.job) != nil else { return nil }
+        return suggestion
+    }
+
+    func invalidate(in browser: BrowserState) {
+        let key = ObjectIdentifier(browser)
+        if let offer = offered[key], offer.job.browser === browser, current(offer.job) == nil {
+            offered[key] = nil
+        }
+    }
+
+    func closeOffer(in browser: BrowserState) {
+        let key = ObjectIdentifier(browser)
+        if offered[key]?.job.browser === browser { offered[key] = nil }
+    }
+
+    func dismiss(in browser: BrowserState, id: UUID) {
+        let key = ObjectIdentifier(browser)
+        guard offered[key]?.id == id else { return }
+        offered[key] = nil
+    }
+
+    func useName(in browser: BrowserState, id: UUID) {
+        guard let suggestion = suggestion(in: browser), suggestion.id == id,
+              browser.window?.isKeyWindow == true, var item = current(suggestion.job) else { return }
+        dismiss(in: browser, id: id)
+        item.title = suggestion.title
+        model?.commit(item)
+    }
 
     private var isEnabled: Bool {
         !UITestMode.isActive && (UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true)
             && AIFeatures.status == .available
     }
 
-    /// Queues the tabs of a commit that weren't in Pinned before it (`wasPinned`) and are now, with those inside a
-    /// folder that joined, and pinned tabs whose first title just arrived.
-    func committed(_ items: [SidebarItem], wasPinned: Set<String>) {
-        guard let model else { return }
-        func tabs(in folder: SidebarItem) -> [SidebarItem] {
-            model.sidebar.children(of: folder.id).flatMap { $0.kind == .folder ? tabs(in: $0) : [$0] }
-        }
-        var candidates: [SidebarItem] = []
-        for item in items where item.deletedAt == nil {
-            if item.kind == .folder, !wasPinned.contains(item.id), model.isInPinned(item) {
-                candidates += tabs(in: item)
-            } else if item.kind == .tab {
-                candidates.append(item)
+    private func enqueue(_ item: SidebarItem) {
+        // ID is not a document identity. Never open a renderer or choose another page by hostname.
+        guard let model, let savedURL = item.url else { return }
+        for browser in model.openBrowsers where browser.window?.isKeyWindow == true && browser.isInView(item.id) {
+            guard let page = browser.cachedChromiumPage(for: item.id),
+                  let url = page.state.url, savedURL.isSamePage(as: url), !page.state.title.isEmpty,
+                  item.title == page.state.title || item.title == savedURL.host() else { continue }
+            let job = Job(item: item, url: url, navigationID: page.state.navigationID,
+                          viewGeneration: page.viewGeneration, browser: browser, page: page)
+            guard current(job) != nil else { continue }
+            pending.removeAll { $0.item.id == item.id }
+            pending.append(job)
+            if worker == nil {
+                worker = Task { [weak self] in
+                    guard let self else { return }
+                    await drain()
+                }
             }
-        }
-        for item in candidates where item.kind == .tab && item.deletedAt == nil {
-            let joined = !wasPinned.contains(item.id) && model.isInPinned(item)
-            guard joined || awaitingTitle.contains(item.id) else { continue }
-            if item.title?.isEmpty ?? true {
-                awaitingTitle.insert(item.id)
-            } else {
-                awaitingTitle.remove(item.id)
-                queue([item.id])
-            }
+            break
         }
     }
 
-    /// Names these tabs again, as after a live folder takes a pull request's new title from GitHub.
-    func queue(_ ids: [String]) {
-        guard isEnabled, !ids.isEmpty else { return }
-        queued.append(contentsOf: ids)
-        guard worker == nil else { return }
-        worker = Task {
-            // One drag or refresh commits in several steps; gather them into one request.
-            try? await Task.sleep(for: .milliseconds(300))
-            await drain()
-            worker = nil
-        }
+    /// Check both the saved item and the live document again after every suspension.
+    private func current(_ job: Job) -> SidebarItem? {
+        guard !Task.isCancelled, isEnabled, let model, let browser = job.browser, let page = job.page,
+              !browser.isIncognito, browser.isInView(job.item.id),
+              browser.cachedChromiumPage(for: job.item.id) === page, page.viewGeneration == job.viewGeneration,
+              let item = model.item(job.item.id), model.isInPinned(item),
+              page.profile.id == item.profileID, !page.profile.isPrivate else { return nil }
+        let state = page.state
+        guard state.lifecycle == .active, !state.isLoading, !state.awaitingPaint, state.loadFailure == nil,
+              PinNamePolicy.isCurrent(before: job.item, after: item, expectedURL: job.url, liveURL: state.url,
+                                      expectedNavigation: job.navigationID, liveNavigation: state.navigationID),
+              PageMemoryCapture.shared.canCapture(tabID: item.id, page: page, in: browser) else { return nil }
+        return item
     }
 
     private func drain() async {
-        while !queued.isEmpty {
-            var seen = Set<String>()
-            let ids = queued.filter { seen.insert($0).inserted }.prefix(Self.batchSize)
-            queued.removeAll { ids.contains($0) }
-            guard let model else { return }
-            let tabs = ids.compactMap(model.item).filter { $0.deletedAt == nil && model.isInPinned($0) && !($0.title?.isEmpty ?? true) }
-            guard !tabs.isEmpty, let changes = try? await TabTidier.names(for: tabs) else { continue }
-            let asked = Dictionary(tabs.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-            let renamed = changes.compactMap { change -> SidebarItem? in
-                guard var tab = model.item(change.tab.id), tab.deletedAt == nil, tab.title == asked[tab.id] else { return nil }
-                tab.title = change.title
-                return tab
-            }
-            if !renamed.isEmpty { model.commit(renamed) }
+        defer { worker = nil }
+        while !pending.isEmpty {
+            let job = pending.removeFirst()
+            guard current(job) != nil, let page = job.page,
+                  case .string(let raw)? = try? await page.executeTrusted(
+                    function: Self.visibleExcerpt, arguments: ["url": .string(job.url.absoluteString)]),
+                  current(job) != nil else { continue }
+            let excerpt = PinNamePolicy.normalize(String(raw.prefix(800)))
+            guard excerpt.count >= 40 else { continue }
+            let session = LanguageModelSession(model: .default, instructions: Self.instructions)
+            let prompt = AIFeatures.delimited(excerpt.replacingOccurrences(
+                of: "</?content>", with: "", options: [.regularExpression, .caseInsensitive]))
+            guard let reply = try? await session.respond(to: prompt, generating: PinNameSuggestion.self).content,
+                  let title = PinNamePolicy.accept(reply.name, evidence: reply.evidence, excerpt: excerpt),
+                  let item = current(job), item.title != title, let browser = job.browser else { continue }
+            // Keep the suggestion only in the originating window. No title write or sync until Use Name.
+            let stale = offered.filter { current($0.value.job) == nil }.map(\.key)
+            for key in stale { offered[key] = nil }
+            offered[ObjectIdentifier(browser)] = Suggestion(title: title, job: job)
         }
     }
+
+    private static let instructions = """
+        Give this pinned page a short name for what the site is for, not an account, article headline, brand alone, or \
+        person. Base it on the visible excerpt. Use exactly two or three words in its language. Do not include names \
+        of people, account details, identifiers, or anything personal. Cite a short verbatim phrase from the excerpt \
+        and reuse a meaningful word from that phrase in the name. \
+        Return empty fields when the site's function is uncertain, the page is a sign-in gate, or the text is personal. \
+        \(AIFeatures.untrustedContentRule)
+        """
+
+    /// Only bounded, rendered top-frame content, in the existing isolated world. No network or DOM writes.
+    private static let visibleExcerpt = #"""
+        ({url}) => {
+            if (location.href !== new URL(url).href) return '';
+            const visible = (el) => {
+                if (el.closest('[hidden], [aria-hidden="true"], [inert], nav, header, footer, aside, form, dialog, [contenteditable], [role="dialog"]')) return false;
+                return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+            };
+            for (const control of document.querySelectorAll('input[type="password"]')) {
+                if (control.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return '';
+            }
+            const root = document.querySelector('main, [role="main"], article') || document.body;
+            if (!root) return '';
+            const nodes = root.querySelectorAll('h1, h2, h3, p');
+            let result = '';
+            for (let i = 0; i < Math.min(nodes.length, 80) && result.length < 800; i++) {
+                const el = nodes[i];
+                if (!visible(el) || el.querySelector('input, select, textarea, [contenteditable]')) continue;
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                let text = '', visited = 0;
+                for (let node = walker.nextNode(); node && visited++ < 80 && text.length < 240; node = walker.nextNode()) {
+                    const parent = node.parentElement;
+                    if (!parent || parent.closest('script, style, template, noscript') || !visible(parent)) continue;
+                    const part = node.data.slice(0, 240 - text.length).trim();
+                    if (part) text += (text ? ' ' : '') + part;
+                }
+                if (text) result += (result ? '\n' : '') + text;
+            }
+            return result.slice(0, 800);
+        }
+        """#
+    #endif
 }
+
+#if BOAZ_CHROMIUM
+/// Pure output filter. An evidence match only checks grounding, not the model's understanding of the page.
+enum PinNamePolicy {
+    static func isCurrent<Item: Equatable>(before: Item, after: Item, expectedURL: URL, liveURL: URL?,
+                                          expectedNavigation: UInt64, liveNavigation: UInt64) -> Bool {
+        before == after && expectedURL == liveURL && expectedNavigation == liveNavigation
+    }
+
+    static func accept(_ name: String, evidence: String, excerpt: String) -> String? {
+        let title = normalize(name)
+        let quote = normalize(evidence)
+        let source = normalize(excerpt)
+        guard !title.isEmpty, title.count <= 48, (10...160).contains(quote.count),
+              source.range(of: quote, options: [.caseInsensitive, .literal]) != nil,
+              title.unicodeScalars.allSatisfy({
+                  CharacterSet.letters.contains($0) || CharacterSet.nonBaseCharacters.contains($0)
+                      || [" ", "-", "'", "’"].contains($0)
+              }) else { return nil }
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = title
+        let words = tokenizer.tokens(for: title.startIndex..<title.endIndex).map {
+            title[$0].folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        }
+        guard (2...3).contains(words.count), Set(words).count == words.count,
+              title.first?.isLetter == true, title.last?.isLetter == true else { return nil }
+        let unrelated = ["home page", "welcome page", "website home", "sign in", "log in", "account settings"]
+        guard !unrelated.contains(title.lowercased()) else { return nil }
+        // Require at least one substantive word from the cited phrase, rather than accepting an unrelated label
+        // with any valid quote. The model may still paraphrase the rest (e.g. "find" -> "finder").
+        tokenizer.string = quote
+        let cited = Set(tokenizer.tokens(for: quote.startIndex..<quote.endIndex).map {
+            quote[$0].folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        })
+        let filler: Set<String> = ["and", "the", "for", "with", "from", "this", "that", "your", "una", "para", "con", "los", "las", "del"]
+        guard words.contains(where: { $0.count >= 3 && !filler.contains($0) && cited.contains($0) }) else { return nil }
+        return title
+    }
+
+    static func normalize(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+}
+#endif
