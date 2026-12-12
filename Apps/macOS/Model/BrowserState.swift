@@ -1012,6 +1012,29 @@ final class BrowserState {
 
     func existingPage(for tabID: String) -> WebPage? { pages[tabID] }
 
+    /// Read only what this window already holds. Do not ask either engine to resolve or load a tab.
+    func resumeCandidate(_ tab: SidebarItem) -> NewTabResumePolicy.Candidate {
+        var url: URL?
+        if !isIncognito, tab.kind == .tab, tab.deletedAt == nil, let space = currentSpace,
+           tab.spaceID == space.id, tab.profileID == space.profileID,
+           tab.deviceID == nil || tab.deviceID == model.deviceID,
+           let page = enginePages[tab.id], !page.profile.isPrivate, page.profile.id == space.profileID,
+           loadFailures[tab.id] == nil {
+            let state = page.state
+            if state.lifecycle == .active, !state.isLoading, !state.awaitingPaint, state.loadFailure == nil {
+                #if BOAZ_CHROMIUM
+                if !pendingChromiumUnloads.contains(tab.id), pendingChromiumCloses[tab.id] == nil,
+                   pendingEngineSwitches[tab.id] == nil, chromiumProfileIdentity?.id == space.profileID {
+                    url = state.url
+                }
+                #else
+                url = state.url
+                #endif
+            }
+        }
+        return .init(tabID: tab.id, spaceID: tab.spaceID, profileID: tab.profileID, url: url, hasResidentPage: url != nil)
+    }
+
     /// Whether this window shows the tab or keeps its page loaded.
     func hasOpenPage(_ tabID: String) -> Bool {
         pages[tabID] != nil || enginePages[tabID] != nil || activeTabID == tabID || split?.contains(tabID) == true
