@@ -7,6 +7,27 @@ import BoazKit
 enum UITestMode {
     static let isActive = UserDefaults.standard.bool(forKey: "BoazUITest") && isTestBuild
 
+    /// How long the "slow" Ask fixture stays pending, in ms: `BOAZ_UITEST_ASK_DELAY`, 1500 by default. Only the UI suite
+    /// sets it, so a test can observe a pending answer without racing it.
+    static var askFixtureDelayMilliseconds: Int {
+        guard isActive, let raw = ProcessInfo.processInfo.environment["BOAZ_UITEST_ASK_DELAY"], let ms = Int(raw), ms > 0 else {
+            return 1500
+        }
+        return ms
+    }
+
+    /// The UI suite forces Reduce Motion for Ask (`BOAZ_UITEST_REDUCE_MOTION=1`): the system setting can't be set from a test.
+    static var forcesReduceMotion: Bool {
+        isActive && ProcessInfo.processInfo.environment["BOAZ_UITEST_REDUCE_MOTION"] == "1"
+    }
+
+    /// The canned Ask outcome the UI suite asks for (`BOAZ_UITEST_ASK`): "answered", "nothing", "failed" or "slow" (an
+    /// answer after 1.5 s). Nil unless the test build is running under the UI suite.
+    static var askFixture: String? {
+        guard isActive else { return nil }
+        return ProcessInfo.processInfo.environment["BOAZ_UITEST_ASK"].flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     private static var isTestBuild: Bool {
         Bundle.main.bundleIdentifier?.hasSuffix(".uitest") == true
             || Bundle.main.object(forInfoDictionaryKey: "BoazDistributionChannel") as? String == "development"
@@ -86,4 +107,21 @@ enum UITestMode {
     }
     /// Canned github.com answers for live folders (`BOAZ_GITHUB_FIXTURE`, in `GitHubWeb.Answer`'s format).
     static var githubFixtureURL: URL? { path("BOAZ_GITHUB_FIXTURE") }
+}
+
+/// The canned outcome for `UITestMode.askFixture`, so the bar's Ask glyph and result paths run without a model.
+enum UITestAskFixture {
+    static func outcome(_ name: String) async -> AskConversation.Outcome {
+        switch name {
+        case "nothing":
+            return .nothing
+        case "failed":
+            return .failed("Canned failure for the UI suite.")
+        case "slow":
+            try? await Task.sleep(for: .milliseconds(UITestMode.askFixtureDelayMilliseconds))
+            return .answered("Canned answer for the UI suite.")
+        default:
+            return .answered("Canned answer for the UI suite.")
+        }
+    }
 }
