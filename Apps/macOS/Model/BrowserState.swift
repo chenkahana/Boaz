@@ -682,6 +682,23 @@ final class BrowserState {
 
     var activeFailure: LoadFailure? { activeTabID.flatMap { loadFailures[$0] } }
 
+    /// The full address shown above `tab`'s page when it matches its space's "Show the full address" pattern.
+    func fullAddress(of tab: SidebarItem) -> URL? {
+        guard !isIncognito, let space = currentSpace,
+              let pattern = model.fullAddressPattern(in: space) else { return nil }
+        let url: URL?
+        if tab.id == activeTabID {
+            url = activeURL
+        } else if let failed = loadFailures[tab.id]?.url {
+            url = failed
+        } else if let page = enginePages[tab.id]?.state.url, page.absoluteString != "about:blank" {
+            url = page
+        } else {
+            url = tab.url
+        }
+        return url.flatMap { SpaceFullAddress.matches(pattern, $0) ? $0 : nil }
+    }
+
     /// Only a page that loaded over HTTPS: a failed load has no certificate to vouch for, and the previous page's
     /// certificate isn't this address's.
     var activeIsSecure: Bool {
