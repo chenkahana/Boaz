@@ -494,7 +494,7 @@ struct CommandBar: View {
         }
         // Apple Intelligence went away since Ask began (turned off, or the model is being updated).
         askClock.configure(available: browser.canAsk, reduceMotion: reduceMotion || UITestMode.forcesReduceMotion,
-                           lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                           lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled || UITestMode.forcesLowPower,
                            reduceTransparency: reduceTransparency)
         guard browser.canAsk else {
             // Never enters the working state: no dots, just the note.

@@ -7,6 +7,11 @@ import BoazKit
 enum UITestMode {
     static let isActive = UserDefaults.standard.bool(forKey: "BoazUITest") && isTestBuild
 
+    /// The UI suite forces Low Power Mode for Ask (`BOAZ_UITEST_LOW_POWER=1`), like `forcesReduceMotion`.
+    static var forcesLowPower: Bool {
+        isActive && ProcessInfo.processInfo.environment["BOAZ_UITEST_LOW_POWER"] == "1"
+    }
+
     /// How long the "slow" Ask fixture stays pending, in ms: `BOAZ_UITEST_ASK_DELAY`, 1500 by default. Only the UI suite
     /// sets it, so a test can observe a pending answer without racing it.
     static var askFixtureDelayMilliseconds: Int {

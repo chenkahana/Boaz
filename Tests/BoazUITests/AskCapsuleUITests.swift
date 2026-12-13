@@ -64,10 +64,11 @@ final class AskCapsuleUITests: BoazUITestCase {
                       "The running line never appeared while the answer was pending")
     }
 
-    func testReduceMotionShowsTheStaticEllipsisWhileWorking() {
+    /// The static fallback while an answer is pending: the ellipsis and the status text, both in one observation.
+    private func assertStaticFallbackWhileWorking(_ environment: [String: String]) {
         // A longer pending window than the default 1.5 s, so both indicators are observed while the answer is still running.
-        launch(fixture: "standard", environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_REDUCE_MOTION": "1",
-                                                  "BOAZ_UITEST_ASK_DELAY": "8000"])
+        launch(fixture: "standard", environment: environment.merging(["BOAZ_UITEST_ASK": "slow",
+                                                                    "BOAZ_UITEST_ASK_DELAY": "8000"]) { $1 })
         XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
         openCommandBar()
         XCTAssertTrue(element("screen.commandBar").waitForExistence(timeout: 5), "The command bar never opened")
@@ -82,7 +83,15 @@ final class AskCapsuleUITests: BoazUITestCase {
             // Diagnostic only: the assertions below are unchanged. The tree goes to the test output, which the CI log keeps.
             print("CK246-DEBUG ellipsis=\(ellipsis) status=\(status)\n\(String(app.debugDescription.prefix(40_000)))")
         }
-        XCTAssertTrue(ellipsis, "Reduce Motion did not show the static ellipsis")
+        XCTAssertTrue(ellipsis, "The static fallback did not show the ellipsis")
         XCTAssertTrue(status, "The status text must stay with the static fallback")
+    }
+
+    func testReduceMotionShowsTheStaticEllipsisWhileWorking() {
+        assertStaticFallbackWhileWorking(["BOAZ_UITEST_REDUCE_MOTION": "1"])
+    }
+
+    func testLowPowerShowsTheStaticEllipsisWhileWorking() {
+        assertStaticFallbackWhileWorking(["BOAZ_UITEST_LOW_POWER": "1"])
     }
 }
