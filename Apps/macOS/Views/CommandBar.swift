@@ -166,6 +166,10 @@ struct CommandBar: View {
             // after the switch with its normal timeout: no persistent row, no layout change.
             if asking, conversation?.spaceID != browser.spaceID {
                 askClock.resolve(.stopped, at: AskCapsuleClock.now)
+                // The aborted question belongs to the Space it was asked in: reset only its input and the
+                // suggestions derived from it, so the new Space's bar starts empty. Ordinary search is untouched.
+                query = ""
+                browser.searchSuggestions.clear()
                 leaveAsk()
                 model.showToast("Stopped when you switched spaces.",
                                 scope: .init(browser: ObjectIdentifier(browser), space: browser.spaceID))
