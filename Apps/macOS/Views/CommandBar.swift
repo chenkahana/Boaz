@@ -162,10 +162,12 @@ struct CommandBar: View {
         .onDisappear { stopAsking(); askClock.close() }
         // Ask is about the current space: moving to another one ends the question asked in the last.
         .onChange(of: browser.spaceID) {
-            // The dots stop at once; the bar then leaves Ask as before. No copy is added for this state.
+            // The dots stop at once; the bar then leaves Ask as before. The notice is the existing toast, shown
+            // after the switch with its normal timeout: no persistent row, no layout change.
             if asking, conversation?.spaceID != browser.spaceID {
                 askClock.resolve(.stopped, at: AskCapsuleClock.now)
                 leaveAsk()
+                model.showToast("Stopped when you switched spaces.")
             }
         }
         .onAppear {
