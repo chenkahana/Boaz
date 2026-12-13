@@ -62,6 +62,17 @@ end run
 """
 
 
+def detach_dmg(device):
+    try:
+        run('/usr/bin/hdiutil', 'detach', device)
+    except RuntimeError:
+        # An already detached image is safe to convert, but only after a fresh device check.
+        info, _ = run('/usr/bin/hdiutil', 'info', '-plist')
+        if any(entity.get('dev-entry') == device
+               for image in plistlib.loads(info)['images'] for entity in image['system-entities']):
+            raise
+
+
 def styled_dmg(staging, dmg):
     """A compressed image whose Finder window shows the drag-to-Applications background. If Finder can't be
     scripted (no Automation permission), the image is still built, just without the layout."""
@@ -73,7 +84,9 @@ def styled_dmg(staging, dmg):
     run('/usr/bin/hdiutil', 'create', '-volname', 'Boaz', '-srcfolder', str(staging), '-fs', 'HFS+',
         '-format', 'UDRW', str(writable))
     attached, _ = run('/usr/bin/hdiutil', 'attach', '-readwrite', '-noverify', '-noautoopen', '-plist', str(writable))
-    mount = next(entity['mount-point'] for entity in plistlib.loads(attached)['system-entities'] if 'mount-point' in entity)
+    mounted = next(entity for entity in plistlib.loads(attached)['system-entities'] if 'mount-point' in entity)
+    mount = mounted['mount-point']
+    device = mounted['dev-entry']
     try:
         layout = subprocess.run(['/usr/bin/osascript', '-', mount], input=DMG_LAYOUT.encode(), capture_output=True,
                                 timeout=120, check=False)
@@ -81,7 +94,9 @@ def styled_dmg(staging, dmg):
             print(f'warning: DMG window layout skipped: {layout.stderr.decode().strip()}', file=sys.stderr)
         subprocess.run(['/bin/sync'], check=False)
     finally:
-        run('/usr/bin/hdiutil', 'detach', mount)
+        # The cosmetic Finder step can invalidate its mount-point path. Use the exact
+        # image device returned by hdiutil; do not eject by volume name or ignore failure.
+        detach_dmg(device)
     run('/usr/bin/hdiutil', 'convert', str(writable), '-format', 'UDZO', '-o', str(dmg))
     writable.unlink()
 
