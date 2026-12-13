@@ -1008,7 +1008,6 @@ final class MacModel {
         do {
             try store?.deleteSpace(space.id)
             PageMemoryCapture.shared.forget(spaceID: space.id)
-            saveFullAddressPattern("", in: space)
         } catch { showError("Couldn't delete this space. Try again.", error) }
     }
 

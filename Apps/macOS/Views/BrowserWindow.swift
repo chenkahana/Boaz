@@ -406,7 +406,7 @@ private struct ContentArea: View {
                         ForEach(Array(panes.enumerated()), id: \.element.id) { index, tab in
                             if index == 1 { SplitDivider(width: available) }
                             VStack(spacing: 0) {
-                                if let url = browser.fullAddress(of: tab) { FullAddressBar(url: url) }
+                                if let url = browser.fullAddress(of: tab) { FullAddressBar(tabID: tab.id, url: url) }
                                 TabPane(tab: tab, inSplit: isSplit)
                             }
                                 .webCard(focused: isSplit && browser.activeTabID == tab.id, tint: tint)
@@ -460,10 +460,14 @@ extension View {
 /// edited, while the address matches the space's pattern (Arc's Dev Tabs, per space). Clicking it edits the address.
 private struct FullAddressBar: View {
     @Environment(BrowserState.self) private var browser
+    let tabID: String
     let url: URL
 
     var body: some View {
-        Button { browser.commandMode = .currentTab } label: {
+        Button {
+            browser.focusPane(tabID)
+            browser.commandMode = .currentTab
+        } label: {
             Text(url.absoluteString)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(.secondary)

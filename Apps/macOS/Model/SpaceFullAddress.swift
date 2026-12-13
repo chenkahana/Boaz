@@ -7,10 +7,16 @@ import Foundation
 enum SpaceFullAddress {
     static let key = "spaceFullAddressPatterns"
     @MainActor private static var compiled: [String: NSRegularExpression] = [:]
+    @MainActor private static var answers: [String: Bool] = [:]
 
-    /// Whether `url` matches `pattern`, anywhere in its address. An empty or invalid pattern matches nothing.
+    /// Whether `url` matches `pattern`, anywhere in its address. An empty or invalid pattern matches nothing, and so
+    /// does a match that runs past 20 ms (a pattern that backtracks without end never stalls the window); answers
+    /// are kept, so a page pays for its address once.
     @MainActor static func matches(_ pattern: String?, _ url: URL) -> Bool {
         guard let pattern, !pattern.isEmpty else { return false }
+        let address = url.absoluteString
+        let key = pattern + "\n" + address
+        if let known = answers[key] { return known }
         let regex: NSRegularExpression
         if let hit = compiled[pattern] {
             regex = hit
@@ -19,8 +25,16 @@ enum SpaceFullAddress {
             compiled[pattern] = made
             regex = made
         }
-        let address = url.absoluteString
-        return regex.firstMatch(in: address, range: NSRange(address.startIndex..., in: address)) != nil
+        let deadline = Date.now.addingTimeInterval(0.02)
+        var found = false
+        regex.enumerateMatches(in: address, options: .reportProgress, range: NSRange(address.startIndex..., in: address)) {
+            match, _, stop in
+            if match != nil { found = true }
+            if match != nil || Date.now > deadline { stop.pointee = true }
+        }
+        if answers.count > 500 { answers.removeAll() }
+        answers[key] = found
+        return found
     }
 }
 
