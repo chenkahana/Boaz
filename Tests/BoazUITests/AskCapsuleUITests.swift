@@ -94,4 +94,61 @@ final class AskCapsuleUITests: BoazUITestCase {
     func testLowPowerShowsTheStaticEllipsisWhileWorking() {
         assertStaticFallbackWhileWorking(["BOAZ_UITEST_LOW_POWER": "1"])
     }
+
+    /// Switches Spaces from the Spaces menu, as the acceptance suite does.
+    private func switchSpace(to name: String) {
+        app.menuBars.menuBarItems["Spaces"].click()
+        let item = app.menuBars.menuItems.matching(NSPredicate(format: "title == %@ OR title ENDSWITH %@",
+                                                               name, " " + name)).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "No \(name) in the Spaces menu")
+        item.click()
+        XCTAssertTrue(waitForSpace(name), "The window never showed \(name)")
+    }
+
+    /// CK-246 stopped notice, scoped (MacModel.Toast.Scope): a question still running in Work is stopped by a switch
+    /// to Personal. The notice shows there, in that window, with the bar out of Ask. It is gone from Work, does not
+    /// come back on return to Personal, and does not show in a second window or when focus moves to it. The toast
+    /// timeout is raised to 30 s (`-BoazUITestToastSeconds`) only so these checks are deterministic; normal timing is
+    /// unchanged.
+    func testStoppedNoticeStaysInItsWindowAndSpace() {
+        launch(fixture: "standard",
+               environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_ASK_DELAY": "8000"],
+               arguments: ["-BoazUITestToastSeconds", "30"])
+        XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
+        openCommandBar()
+        let bar = element("screen.commandBar")
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "The command bar never opened")
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeText("which tab is a recipe")
+        app.typeText("\n")
+        let running = app.staticTexts["Looking through your tabs and pages…"]
+        XCTAssertTrue(running.waitForExistence(timeout: 5), "The question never started")
+
+        // Stopped by the switch: the notice is in Personal's window, and the bar has left Ask.
+        switchSpace(to: "Personal")
+        let toast = element("screen.toast")
+        let notice = toast.staticTexts["Stopped when you switched spaces."]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), "No stopped notice in Personal")
+        XCTAssertFalse(app.staticTexts["Looking through your tabs and pages…"].exists, "The question is still running")
+        let field = element("control.commandBar.field")
+        if field.exists {
+            XCTAssertFalse((field.value as? String ?? "").contains("recipe"), "The earlier question is still in the bar")
+        }
+        attach(mainWindow, "stopped-notice-personal")
+
+        // Away: the notice ends with its Space, so it is not visible in Work.
+        switchSpace(to: "Work")
+        XCTAssertFalse(notice.waitForExistence(timeout: 3), "The notice showed in Work")
+
+        // Back: the notice does not replay.
+        switchSpace(to: "Personal")
+        XCTAssertFalse(notice.waitForExistence(timeout: 3), "The notice came back on return to Personal")
+
+        // A second regular window: it never shows the notice, and focusing it does not bring the notice back.
+        menu("File", "New Window")
+        XCTAssertTrue(app.windows.element(boundBy: 1).waitForExistence(timeout: 10), "No second window opened")
+        XCTAssertFalse(notice.waitForExistence(timeout: 3), "The notice showed in a second window")
+        app.windows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.005)).click()
+        XCTAssertFalse(notice.waitForExistence(timeout: 3), "The notice came back when focus returned to the first window")
+    }
 }

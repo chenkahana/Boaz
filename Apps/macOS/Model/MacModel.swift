@@ -35,6 +35,13 @@ final class MacModel {
         var canUndo = false
         /// A named button besides Undo ("Open in Personal").
         var action: Action?
+        /// Where a toast belongs: one window, showing one Space. Nil keeps it global, as before.
+        var scope: Scope?
+
+        struct Scope: Equatable {
+            let browser: ObjectIdentifier
+            let space: String?
+        }
 
         struct Action: Equatable {
             let title: String
@@ -1079,8 +1086,8 @@ final class MacModel {
         showToast(message)
     }
 
-    func showToast(_ message: String, canUndo: Bool = false, action: Toast.Action? = nil) {
-        let toast = Toast(message: message, canUndo: canUndo, action: action)
+    func showToast(_ message: String, canUndo: Bool = false, action: Toast.Action? = nil, scope: Toast.Scope? = nil) {
+        let toast = Toast(message: message, canUndo: canUndo, action: action, scope: scope)
         let canUndo = canUndo || action != nil
         withMotion(.standard) { self.toast = toast }
         // Toasts are visual only; VoiceOver hears them, and gets longer to reach Undo.

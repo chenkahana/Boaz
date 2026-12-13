@@ -167,7 +167,8 @@ struct CommandBar: View {
             if asking, conversation?.spaceID != browser.spaceID {
                 askClock.resolve(.stopped, at: AskCapsuleClock.now)
                 leaveAsk()
-                model.showToast("Stopped when you switched spaces.")
+                model.showToast("Stopped when you switched spaces.",
+                                scope: .init(browser: ObjectIdentifier(browser), space: browser.spaceID))
             }
         }
         .onAppear {

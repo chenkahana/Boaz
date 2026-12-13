@@ -648,13 +648,28 @@ private struct ToastView: View {
                 if note.object as? NSWindow === browser.window { keyChanges += 1 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
-                if note.object as? NSWindow === browser.window { keyChanges += 1 }
+                guard note.object as? NSWindow === browser.window else { return }
+                // A scoped toast (the stopped notice) is one-shot: leaving its window ends it, so refocusing doesn't replay it.
+                if let scope = model.toast?.scope, scope.browser == ObjectIdentifier(browser) { model.toast = nil }
+                keyChanges += 1
             }
+            .onChange(of: browser.spaceID) {
+                // Likewise, leaving the Space a scoped toast was shown in ends it, so returning doesn't replay it.
+                if let scope = model.toast?.scope, scope.browser == ObjectIdentifier(browser), scope.space != browser.spaceID {
+                    model.toast = nil
+                }
+            }
+    }
+
+    /// A scoped toast shows only in its own window and Space; an unscoped one shows wherever the key window is.
+    private func belongsHere(_ toast: MacModel.Toast) -> Bool {
+        guard let scope = toast.scope else { return true }
+        return scope.browser == ObjectIdentifier(browser) && scope.space == browser.spaceID
     }
 
     @ViewBuilder private var content: some View {
         let _ = keyChanges
-        if let toast = model.toast, browser.window?.isKeyWindow ?? true {
+        if let toast = model.toast, browser.window?.isKeyWindow ?? true, belongsHere(toast) {
             HStack(spacing: 12) {
                 Text(toast.message).font(.callout.weight(.medium))
                 if toast.canUndo {
