@@ -812,8 +812,12 @@ final class MacModel {
         let current = space(lastActiveBrowser?.spaceID)
         let candidates = (current.map { [$0] } ?? []) + sidebar.spaces
         let profileSpace = candidates.first { $0.profileID == item.profileID && sidebar.container(.unpinned, in: $0.id) != nil }
-        // The entry stays in the Archive unless the tab really came back.
-        guard let tab = newTab(item.url, title: item.title, in: item.spaceID ?? profileSpace?.id ?? current?.id) else { return nil }
+        // The entry stays in the Archive unless the tab really came back, and never in another profile's space.
+        guard let spaceID = item.spaceID ?? profileSpace?.id,
+              let tab = newTab(item.url, title: item.title, in: spaceID) else {
+            showToast("Couldn't restore this tab: its profile has no space to open it in.")
+            return nil
+        }
         try? store?.removeFromArchive(item.id)
         return tab
     }
