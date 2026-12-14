@@ -217,6 +217,12 @@ def assemble(base, receipt, output, native_launch=False, production_version=None
         for declaration in metadata.get('UTExportedTypeDeclarations', []):
             if 'UTTypeDescription' in declaration:
                 declaration['UTTypeDescription'] = declaration['UTTypeDescription'].replace('Chromium', 'Boaz')
+        # Boaz's own types from project.yml, such as the sidebar's drag type: macOS leaves an undeclared type out of a drag.
+        ours = distribution.get('UTExportedTypeDeclarations', [])
+        identifiers = {declaration['UTTypeIdentifier'] for declaration in ours}
+        metadata['UTExportedTypeDeclarations'] = [
+            declaration for declaration in metadata.get('UTExportedTypeDeclarations', [])
+            if declaration.get('UTTypeIdentifier') not in identifiers] + ours
         stage_brand(output, metadata)
         with info.open('wb') as stream:
             plistlib.dump(metadata, stream)

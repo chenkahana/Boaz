@@ -35,6 +35,25 @@ nonisolated enum SidebarDrag {
         }
     }
 
+    /// Reads a drop's provider: Boaz's own item when it carries one, else its text (a link from another app).
+    /// `loadTransferable` takes the first type the provider lists, which for a sidebar row is its address, so a
+    /// dragged tab would open again as a link instead of moving.
+    @MainActor
+    static func load(_ provider: NSItemProvider, then drop: @escaping @MainActor (Drop) -> Void) {
+        if provider.hasItemConformingToTypeIdentifier(itemType.identifier) {
+            _ = provider.loadDataRepresentation(forTypeIdentifier: itemType.identifier) { data, _ in
+                guard let data else { return }
+                let payload = String(decoding: data, as: UTF8.self)
+                Task { @MainActor in drop(Drop(payload: payload)) }
+            }
+        } else {
+            _ = provider.loadTransferable(type: Drop.self) { result in
+                guard case .success(let loaded) = result else { return }
+                Task { @MainActor in drop(loaded) }
+            }
+        }
+    }
+
     /// What a sidebar drop reads: a dragged item first, else text (a link from another app).
     struct Drop: Transferable {
         let payload: String
@@ -105,6 +124,7 @@ struct SidebarView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @AppStorage(Preferences.sidebarTextSizeKey) private var textSize = SidebarStyle.defaultTextSize
     @State private var swipe: CGFloat = 0
+    @State private var tileDrag = TileDrag()
 
     /// The open tabs' site colors (a split's two, else the active tab's), read in this view's update.
     private var openTabColors: [String: SiteColor] {
@@ -149,6 +169,9 @@ struct SidebarView: View {
             .transformAnchorPreference(key: OpenTabAnchors.self, value: .bounds) { $0.list = $1 }
             SidebarBottomBar()
         }
+        .coordinateSpace(.named(TileDrag.space))
+        .overlay(alignment: .topLeading) { TileGhost(tint: style.tint) }
+        .environment(tileDrag)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("sidebar.root")
         .padding(.horizontal, 8)
@@ -372,48 +395,336 @@ private struct PillProgress: View {
 
 // MARK: Favorites
 
+/// A favorite held by the pointer, as Team-board moves its tickets: a press that travels 4 pt lifts the tile, a copy
+/// rides the pointer where it was gripped, tilted by the hand's sideways speed, and the tile's own cell closes. The
+/// lane under the pointer (Favorites, the space's Pinned or its Today) opens a slot: in Favorites where the pointer
+/// is, so the other tiles make room; in Pinned and Today at the top. On release the copy flies into the slot and
+/// settles flat, and the tab takes its place. Over nothing, the slot is the tile's own cell again.
+@MainActor @Observable private final class TileDrag {
+    enum Lane: Equatable { case favorites(Int), pinned, today }
+    static let space = "sidebar.tileDrag"
+    /// Team-board's slot and flight curves.
+    static let slotMotion = Animation.timingCurve(0.45, 0, 0.2, 1, duration: 0.3)
+    static let flight = Animation.timingCurve(0.45, 0, 0.1, 1, duration: 0.32)
+
+    struct Held {
+        let tab: SidebarItem
+        /// Its cell when it was lifted.
+        let home: Int
+        /// Where the pointer took it, from the tile's top left.
+        let grip: CGSize
+        let size: CGSize
+    }
+
+    private(set) var held: Held?
+    /// The pointer, in the sidebar's space (`space`).
+    private(set) var pointer: CGPoint = .zero
+    private(set) var target: Lane?
+    private(set) var flying = false
+    /// The hand's sideways speed (pt a frame) and when it last moved, for the copy's tilt.
+    private(set) var speed: CGFloat = 0
+    private(set) var moved = Date.distantPast
+    /// Where the open slot is, in the sidebar's space; the copy lands there.
+    var slot: CGRect = .zero
+    @ObservationIgnored var grid: CGRect = .zero
+    @ObservationIgnored var pinned: CGRect = .zero
+    @ObservationIgnored var today: CGRect = .zero
+    /// The space's scrolling list, which Pinned and Today are cut to.
+    @ObservationIgnored var list: CGRect = .zero
+    /// Each favorite's tile, by tab id: where a press picks one up. The gesture lives on the grid, which stays while
+    /// the held tile's cell closes; on the tile it would end with it.
+    @ObservationIgnored var tiles: [String: CGRect] = [:]
+    /// Favorites less the held one, for the grid's slots.
+    @ObservationIgnored private var others = 0
+    /// When the last one landed: the release that dropped it is no click.
+    @ObservationIgnored private var dropped = Date.distantPast
+
+    /// A click on a tile, unless it ends a drag.
+    var acceptsClicks: Bool { held == nil && Date.now.timeIntervalSince(dropped) > 0.25 }
+
+    /// Where the held tile would land now; its own cell while the pointer is over no lane.
+    var lane: Lane? { held.map { target ?? .favorites($0.home) } }
+
+    func lift(_ tab: SidebarItem, home: Int, of count: Int, frame: CGRect, at start: CGPoint) {
+        guard held == nil else { return }
+        held = Held(tab: tab, home: home, grip: CGSize(width: start.x - frame.minX, height: start.y - frame.minY),
+                    size: frame.size)
+        others = count - 1
+        pointer = start
+        moved = .now
+        speed = 0
+        Haptics.slotChanged.play()
+    }
+
+    func follow(_ point: CGPoint) {
+        guard held != nil, !flying else { return }
+        let now = Date.now
+        let frames = max(now.timeIntervalSince(moved) * 60, 0.5)
+        speed = speed * 0.6 + (point.x - pointer.x) / frames * 0.4
+        pointer = point
+        moved = now
+        let lane = lane(at: point)
+        if lane != target {
+            withAnimation(Self.slotMotion) { target = lane }
+            Haptics.slotChanged.play()
+        }
+    }
+
+    /// The copy flies into the open slot; `land` then moves the tab there, in the same frame the copy goes away.
+    func drop(reduceMotion: Bool, land: @escaping (SidebarItem, Lane) -> Void) {
+        guard let held, let lane, !flying else { return }
+        flying = true
+        // A row is shorter than a tile: the copy lands on the row's leading end, centered on it.
+        let origin = switch lane {
+        case .favorites: slot.origin
+        case .pinned, .today: CGPoint(x: slot.minX, y: slot.midY - held.size.height / 2)
+        }
+        dropped = .now
+        let finish = { [self] in
+            var quiet = Transaction()
+            quiet.disablesAnimations = true
+            withTransaction(quiet) {
+                land(held.tab, lane)
+                self.held = nil
+                target = nil
+                flying = false
+            }
+            Haptics.dropAccepted.play()
+        }
+        if reduceMotion { return finish() }
+        withAnimation(Self.flight) {
+            pointer = CGPoint(x: origin.x + held.grip.width, y: origin.y + held.grip.height)
+        } completion: { finish() }
+    }
+
+    /// The system ended the drag without a release, as a trackpad pinch can: the tile goes back to its cell.
+    func cancel() {
+        guard held != nil, !flying else { return }
+        withAnimation(Self.slotMotion) {
+            held = nil
+            target = nil
+        }
+    }
+
+    private func lane(at point: CGPoint) -> Lane? {
+        if grid.insetBy(dx: -6, dy: -8).contains(point) { return .favorites(cell(at: point)) }
+        if pinned.intersection(list).contains(point) { return .pinned }
+        if today.intersection(list).contains(point) { return .today }
+        return nil
+    }
+
+    /// The grid's cell under `point`, laid out for the favorites less the held one plus the open slot.
+    private func cell(at point: CGPoint) -> Int {
+        let count = others + 1
+        let columns = FavoritesGrid.columns(for: count)
+        let column = Int((point.x - grid.minX) / ((grid.width + FavoritesGrid.spacing) / CGFloat(columns)))
+        let row = Int((point.y - grid.minY) / (FavoritesGrid.tileHeight + FavoritesGrid.spacing))
+        return min(max(row, 0) * columns + min(max(column, 0), columns - 1), count - 1)
+    }
+}
+
+/// The held favorite's copy, riding the pointer above the whole sidebar.
+private struct TileGhost: View {
+    @Environment(TileDrag.self) private var drag
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let tint: Color
+
+    var body: some View {
+        if let held = drag.held {
+            TimelineView(.animation(paused: drag.flying || reduceMotion)) { context in
+                let origin = CGPoint(x: drag.pointer.x - held.grip.width, y: drag.pointer.y - held.grip.height)
+                // Solid, as a held card is: the rows it passes over don't show through.
+                FavoriteFace(tab: held.tab, tint: tint, active: false)
+                    .frame(width: held.size.width, height: held.size.height)
+                    .background(Color(nsColor: .windowBackgroundColor),
+                                in: RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous))
+                    .shadow(color: .black.opacity(drag.flying ? 0.12 : 0.28), radius: drag.flying ? 4 : 14, y: drag.flying ? 2 : 9)
+                    .scaleEffect(drag.flying ? 1 : 1.06, anchor: UnitPoint(x: held.grip.width / held.size.width,
+                                                                         y: held.grip.height / held.size.height))
+                    .rotationEffect(.degrees(drag.flying ? 0 : tilt(at: context.date)))
+                    .offset(x: origin.x, y: origin.y)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transition(.identity)
+        }
+    }
+
+    /// Eased toward the hand's sideways speed, which fades once the hand stops; a slight lean at rest.
+    private func tilt(at date: Date) -> Double {
+        guard !reduceMotion else { return 0 }
+        let decay = pow(0.85, max(date.timeIntervalSince(drag.moved) * 60, 0))
+        return Double(max(-3, min(3, 1.2 + drag.speed * decay * 0.35)))
+    }
+}
+
 private struct FavoritesGrid: View {
+    static let spacing: CGFloat = 8
+    static let tileHeight: CGFloat = 44
+
+    /// Up to four a row, with the rows as even as they can be: six are two rows of three, not four and two.
+    static func columns(for count: Int) -> Int {
+        let rows = (max(count, 1) + 3) / 4
+        return max(3, (count + rows - 1) / rows)
+    }
+
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
+    @Environment(TileDrag.self) private var drag
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tint: Color
-    @State private var targeted = false
+    /// A tab or link dragged in from elsewhere: the cell it would take.
+    @State private var incoming: Int?
+    /// True while the grid's drag gesture runs; it resets even when the system cancels the drag without `onEnded`.
+    @GestureState private var dragging = false
+
+    private enum Cell: Identifiable {
+        case tile(SidebarItem), slot
+        var id: String { if case .tile(let tab) = self { tab.id } else { "favorites.slot" } }
+    }
 
     var body: some View {
         let favorites = model.favorites(profileID: browser.currentSpace?.profileID)
         let container = browser.currentSpace.flatMap { model.sidebar.favoritesContainer(profileID: $0.profileID) }
+        let cells = cells(favorites)
+        let over: Bool = incoming != nil || { if case .favorites = drag.lane { return true }; return false }()
         Group {
-            if favorites.isEmpty {
-                RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                    .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    .opacity(targeted ? 0.6 : 0)
-                    .frame(height: targeted ? 44 : 6)
+            if cells.isEmpty {
+                // While its only favorite is held elsewhere, the grid keeps a tile's height to come back to.
+                Color.clear.frame(height: drag.held == nil ? 6 : Self.tileHeight)
             } else {
-                // Up to four a row, with the rows as even as they can be: six are two rows of three, not four and two.
-                let rows = (favorites.count + 3) / 4
-                let columns = max(3, (favorites.count + rows - 1) / rows)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
-                    ForEach(favorites) { FavoriteTile(tab: $0, tint: tint) }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.spacing), count: Self.columns(for: cells.count)),
+                          spacing: Self.spacing) {
+                    ForEach(Array(cells.enumerated()), id: \.element.id) { index, cell in
+                        switch cell {
+                        case .tile(let tab): FavoriteTile(tab: tab, tint: tint)
+                        case .slot:
+                            Color.clear.frame(height: Self.tileHeight)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.slot = $0 }
+                        }
+                    }
                 }
             }
         }
-        .animation(SidebarStyle.motion, value: favorites.map(\.id))
+        .background { LaneHighlight(tint: tint, on: over) }
+        .animation(TileDrag.slotMotion, value: cells.map(\.id))
+        .animation(TileDrag.slotMotion, value: over)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.grid = $0 }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 4, coordinateSpace: .named(TileDrag.space))
+                .updating($dragging) { _, state, _ in state = true }
+                .onChanged { value in
+                    if drag.held == nil, drag.acceptsClicks,
+                       let home = favorites.firstIndex(where: { drag.tiles[$0.id]?.contains(value.startLocation) == true }),
+                       let frame = drag.tiles[favorites[home].id] {
+                        drag.lift(favorites[home], home: home, of: favorites.count, frame: frame, at: value.startLocation)
+                    }
+                    drag.follow(value.location)
+                }
+                .onEnded { _ in
+                    // The space at release: a switch during the flight must not send the tab elsewhere.
+                    let space = browser.currentSpace
+                    drag.drop(reduceMotion: reduceMotion) { tab, lane in land(tab, in: lane, of: space, model: model) }
+                }
+        )
+        .onChange(of: dragging) { _, now in if !now { drag.cancel() } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Favorites")
-        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-            guard let container else { return false }
-            return dropItems(payloads, into: container.id, before: nil, model: model, browser: browser)
-        } isTargeted: { targeted = $0; if $0 { Haptics.slotChanged.play() } }
+        .onDrop(of: [SidebarDrag.itemType, .plainText, .url],
+                delegate: IncomingFavorite(count: favorites.count, width: drag.grid.width, incoming: $incoming) { providers, cell in
+                    guard let container else { return false }
+                    let before = cell < favorites.count ? favorites[cell].id : nil
+                    // A link becomes a tab in the space it was dropped in, even if the space changes while it loads.
+                    let space = browser.spaceID
+                    for provider in providers {
+                        SidebarDrag.load(provider) { drop in
+                            dropItems([drop], into: container.id, before: before, inSpace: space, model: model, browser: browser)
+                        }
+                    }
+                    return !providers.isEmpty
+                })
+    }
+
+    /// The favorites as they stand while something is held: the held tile's cell closed, and the slot open where it
+    /// would land.
+    private func cells(_ favorites: [SidebarItem]) -> [Cell] {
+        if let held = drag.held, favorites.contains(where: { $0.id == held.tab.id }) {
+            var cells = favorites.filter { $0.id != held.tab.id }.map(Cell.tile)
+            if case .favorites(let index) = drag.lane { cells.insert(.slot, at: min(index, cells.count)) }
+            return cells
+        }
+        var cells = favorites.map(Cell.tile)
+        if let incoming { cells.insert(.slot, at: min(incoming, cells.count)) }
+        return cells
+    }
+}
+
+/// A tab or link dragged in from the sidebar's list or another app: the grid opens a slot under the pointer and the
+/// drop lands there.
+private struct IncomingFavorite: DropDelegate {
+    let count: Int
+    let width: CGFloat
+    @Binding var incoming: Int?
+    let perform: ([NSItemProvider], Int) -> Bool
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [SidebarDrag.itemType, .plainText, .url]) }
+    func dropEntered(info: DropInfo) { aim(info) }
+    /// A sidebar tab moves; a link from another app is copied, so its source keeps it.
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        aim(info)
+        return DropProposal(operation: info.hasItemsConforming(to: [SidebarDrag.itemType]) ? .move : .copy)
+    }
+    func dropExited(info: DropInfo) { withAnimation(TileDrag.slotMotion) { incoming = nil } }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let cell = incoming ?? count
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet) { incoming = nil }
+        let handled = perform(info.itemProviders(for: [SidebarDrag.itemType, .plainText, .url]), cell)
+        if handled { Haptics.dropAccepted.play() }
+        return handled
+    }
+
+    private func aim(_ info: DropInfo) {
+        let cells = count + 1
+        let columns = FavoritesGrid.columns(for: cells)
+        let column = Int(info.location.x / ((width + FavoritesGrid.spacing) / CGFloat(columns)))
+        let row = Int(info.location.y / (FavoritesGrid.tileHeight + FavoritesGrid.spacing))
+        let cell = min(max(row, 0) * columns + min(max(column, 0), columns - 1), cells - 1)
+        guard cell != incoming else { return }
+        withAnimation(TileDrag.slotMotion) { incoming = cell }
+        Haptics.slotChanged.play()
+    }
+}
+
+/// A favorite's look: its site's monogram on a glass bead washed with the site's color; the open one is white.
+private struct FavoriteFace: View {
+    let tab: SidebarItem
+    let tint: Color
+    let active: Bool
+
+    var body: some View {
+        // The icon's own color, once its icon is known; a black, white or gray icon keeps the neutral fill.
+        let color = Favicons.shared.resolved(for: tab.url)?.color
+        let tile = RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous)
+        SiteMonogram(url: tab.url, tint: tint, size: 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                GlassBead(shape: tile, selected: active)
+                    .overlay { if !active, let color { tile.fill(color.opacity(0.22)) } }
+            }
     }
 }
 
 private struct FavoriteTile: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
+    @Environment(TileDrag.self) private var drag
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let tab: SidebarItem
     let tint: Color
     @State private var hovering = false
-    @State private var targeted = false
 
     var body: some View {
         #if BOAZ_CHROMIUM
@@ -423,7 +734,7 @@ private struct FavoriteTile: View {
                 ChromiumAudioButton(page: page).padding(2)
             }
         }
-        .modifier(ChromiumTabPreview(tabID: tab.id, title: tab.title, url: tab.url, enabled: true))
+        .modifier(ChromiumTabPreview(tabID: tab.id, title: tab.title, url: tab.url, enabled: drag.held == nil))
         #else
         activationTile
         #endif
@@ -431,34 +742,82 @@ private struct FavoriteTile: View {
 
     private var activationTile: some View {
         let active = browser.activeTabID == tab.id
-        // The icon's own color, once its icon is known; a black, white or gray icon keeps the neutral fill.
-        let color = Favicons.shared.resolved(for: tab.url)?.color
         // Flat at rest; only hovering lifts a tile.
-        let tile = RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous)
-        return SiteMonogram(url: tab.url, tint: tint, size: 24)
-                .frame(maxWidth: .infinity).frame(height: 44)
-                // A glass bead washed with the site's color; the open one is white.
-                .background {
-                    GlassBead(shape: tile, selected: active)
-                        .overlay { if !active, let color { tile.fill(color.opacity(0.22)) } }
-                }
-                .overlay {
-                    if targeted { RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).strokeBorder(tint, lineWidth: 2) }
-                }
-                .offset(y: hovering && !reduceMotion ? -1 : 0)
-                .animation(SidebarStyle.motion, value: hovering)
-                .animation(SidebarStyle.motion, value: active)
-        .sidebarPress(onMouseDown: browser.commandMode == nil) { browser.activate(tab) }
-        .accessibilityLabel(tab.title ?? tab.url?.host() ?? "Favorite")
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityAction(named: "Remove") { browser.remove(tab) }
+        return FavoriteFace(tab: tab, tint: tint, active: active)
+            .frame(height: FavoritesGrid.tileHeight)
+            .offset(y: hovering && drag.held == nil && !reduceMotion ? -1 : 0)
+            .animation(SidebarStyle.motion, value: hovering)
+            .animation(SidebarStyle.motion, value: active)
+            // On release, not on press: a press may be picking the tile up.
+            .sidebarPress { if drag.acceptsClicks { browser.activate(tab) } }
+            .accessibilityLabel(tab.title ?? tab.url?.host() ?? "Favorite")
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityAction(named: "Remove") { browser.remove(tab) }
+            .accessibilityAction(named: "Move Earlier") { reorder(by: -1) }
+            .accessibilityAction(named: "Move Later") { reorder(by: 1) }
             .onHover { hovering = $0 }
             .help(tab.title ?? tab.url?.absoluteString ?? "")
-            .draggable(SidebarDrag.Item(tab)) { SiteMonogram(url: tab.url, tint: tint, size: 28) }
-            .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                dropItems(payloads, into: tab.parentID ?? "", before: tab.id, model: model, browser: browser)
-            } isTargeted: { targeted = $0; if $0 { Haptics.slotChanged.play() } }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.tiles[tab.id] = $0 }
             .contextMenu { TabMenu(tab: tab) }
+    }
+
+    /// VoiceOver's and Voice Control's way to move a favorite a cell at a time.
+    private func reorder(by step: Int) {
+        let favorites = model.favorites(profileID: tab.profileID)
+        guard let index = favorites.firstIndex(where: { $0.id == tab.id }), let box = tab.parentID else { return }
+        let target = index + step
+        guard favorites.indices.contains(target) else { return }
+        let before = step < 0 ? favorites[target].id : favorites.indices.contains(target + 1) ? favorites[target + 1].id : nil
+        withAnimation(TileDrag.slotMotion) { model.move(tab.id, into: box, before: before) }
+    }
+}
+
+/// The lane a held favorite is over: Team-board's highlight, a tinted well with a ring.
+private struct LaneHighlight: View {
+    let tint: Color
+    let on: Bool
+    /// How far the well reaches past what it holds; a lane under the space's clipped list keeps to its own height.
+    var inset = EdgeInsets(top: -4, leading: -4, bottom: -4, trailing: -4)
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: Radius.tile + 6, style: .continuous)
+            .fill(tint.opacity(on ? 0.14 : 0))
+            .strokeBorder(tint.opacity(on ? 0.55 : 0), lineWidth: 1.5)
+            .padding(inset)
+            .animation(TileDrag.slotMotion, value: on)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Where a held favorite lands at the top of Pinned or Today: a row's room, opened while it's over that lane.
+private struct LaneSlot: View {
+    @Environment(TileDrag.self) private var drag
+    let lane: TileDrag.Lane
+
+    var body: some View {
+        if drag.lane == lane {
+            Color.clear.frame(height: SidebarStyle.rowHeight)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.slot = $0 }
+                .transition(.opacity)
+        }
+    }
+}
+
+/// Moves a dropped favorite into the lane it landed in: a cell of Favorites, or the top of the space's Pinned or Today.
+@MainActor
+private func land(_ tab: SidebarItem, in lane: TileDrag.Lane, of space: Space?, model: MacModel) {
+    switch lane {
+    case .favorites(let cell):
+        let favorites = model.favorites(profileID: tab.profileID)
+        guard let box = tab.parentID, favorites.firstIndex(where: { $0.id == tab.id }) != cell else { return }
+        let others = favorites.filter { $0.id != tab.id }
+        model.move(tab.id, into: box, before: cell < others.count ? others[cell].id : nil)
+    case .pinned, .today:
+        guard let space,
+              let box = model.sidebar.container(lane == .pinned ? .pinned : .unpinned, in: space.id) else { return }
+        let first = lane == .pinned ? model.pinnedItems(in: space).first
+            : model.sidebar.today(in: space.id, onDevice: model.deviceID).first
+        model.move(tab.id, into: box.id, before: first?.id)
     }
 }
 
@@ -467,6 +826,7 @@ private struct FavoriteTile: View {
 private struct SpaceColumn: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
+    @Environment(TileDrag.self) private var drag
     let space: Space
     let tint: Color
     // Unused directly; held only so a Live Folders toggle in Settings redraws this space right away.
@@ -475,6 +835,7 @@ private struct SpaceColumn: View {
     @State private var todayTargeted = false
     /// Rows continue below the visible list (a short window): the last one fades so the list reads as scrollable.
     @State private var moreBelow = false
+    private static let laneInset = EdgeInsets(top: 0, leading: -4, bottom: 0, trailing: -4)
 
     init(space: Space, tint: Color) {
         self.space = space
@@ -491,35 +852,48 @@ private struct SpaceColumn: View {
         let today = model.sidebar.today(in: space.id, onDevice: model.deviceID)
         ScrollView {
             VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
-                SpaceHeader(space: space)
-                    .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                        guard let pinnedBox else { return false }
-                        return dropItems(payloads, into: pinnedBox.id, before: pinned.first?.id, model: model, browser: browser)
-                    } isTargeted: { pinnedTargeted = $0; if $0 { Haptics.slotChanged.play() } }
-                    .overlay(alignment: .bottom) { if pinnedTargeted { InsertionLine(tint: tint) } }
-                ForEach(pinned) { ItemRow(item: $0, depth: 0, tint: tint) }
+                // Pinned and Today are the lanes a held favorite can land in (`TileDrag`).
+                VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                    SpaceHeader(space: space)
+                        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
+                            guard let pinnedBox else { return false }
+                            return dropItems(payloads, into: pinnedBox.id, before: pinned.first?.id, model: model, browser: browser)
+                        } isTargeted: { pinnedTargeted = $0; if $0 { Haptics.slotChanged.play() } }
+                        .overlay(alignment: .bottom) { if pinnedTargeted { InsertionLine(tint: tint) } }
+                    LaneSlot(lane: .pinned)
+                    ForEach(pinned) { ItemRow(item: $0, depth: 0, tint: tint) }
+                }
+                .background { LaneHighlight(tint: tint, on: drag.lane == .pinned, inset: Self.laneInset) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.pinned = $0 }
 
-                // Clear shows while there's a tab to archive, not for empty groups alone.
-                TodayDivider(space: space,
-                             hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)
-                    .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                        guard let todayBox else { return false }
-                        return dropItems(payloads, into: todayBox.id, before: today.first?.id, model: model, browser: browser)
-                    } isTargeted: { todayTargeted = $0; if $0 { Haptics.slotChanged.play() } }
-                    .overlay(alignment: .bottom) { if todayTargeted { InsertionLine(tint: tint) } }
-                NewTabRow()
-                ForEach(today) { ItemRow(item: $0, depth: 0, tint: tint) }
-                Color.clear
-                    .frame(height: 80)
-                    .contentShape(Rectangle())
-                    .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                        guard let todayBox else { return false }
-                        return dropItems(payloads, into: todayBox.id, before: nil, model: model, browser: browser)
-                    }
+                VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                    // Clear shows while there's a tab to archive, not for empty groups alone.
+                    TodayDivider(space: space,
+                                 hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)
+                        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
+                            guard let todayBox else { return false }
+                            return dropItems(payloads, into: todayBox.id, before: today.first?.id, model: model, browser: browser)
+                        } isTargeted: { todayTargeted = $0; if $0 { Haptics.slotChanged.play() } }
+                        .overlay(alignment: .bottom) { if todayTargeted { InsertionLine(tint: tint) } }
+                    NewTabRow()
+                    LaneSlot(lane: .today)
+                    ForEach(today) { ItemRow(item: $0, depth: 0, tint: tint) }
+                    Color.clear
+                        .frame(height: 80)
+                        .contentShape(Rectangle())
+                        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
+                            guard let todayBox else { return false }
+                            return dropItems(payloads, into: todayBox.id, before: nil, model: model, browser: browser)
+                        }
+                }
+                .background { LaneHighlight(tint: tint, on: drag.lane == .today, inset: Self.laneInset) }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.today = $0 }
             }
             .animation(SidebarStyle.motion, value: pinned.map(\.id) + today.map(\.id))
+            .animation(TileDrag.slotMotion, value: drag.lane)
         }
         .scrollIndicators(.never)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.list = $0 }
         // The 80 pt drop area under the last row doesn't count as more.
         .onScrollGeometryChange(for: Bool.self) { geometry in
             geometry.contentOffset.y + geometry.containerSize.height < geometry.contentSize.height - 80
@@ -1274,7 +1648,7 @@ private struct SpaceDot: View {
 /// Moves dragged sidebar items, or opens dropped links as tabs at the drop point.
 @discardableResult
 func dropItems(_ drops: [SidebarDrag.Drop], into parentID: String, before beforeID: String?,
-               model: MacModel, browser: BrowserState) -> Bool {
+               inSpace spaceID: String? = nil, model: MacModel, browser: BrowserState) -> Bool {
     guard !parentID.isEmpty, !browser.isIncognito else { return false }
     var handled = false
     withAnimation(SidebarStyle.motion) {
@@ -1284,7 +1658,7 @@ func dropItems(_ drops: [SidebarDrag.Drop], into parentID: String, before before
                 handled = true
             } else if let url = URL(string: payload.trimmingCharacters(in: .whitespacesAndNewlines)),
                       url.scheme?.hasPrefix("http") == true,
-                      let tab = model.newTab(url, in: browser.spaceID) {
+                      let tab = model.newTab(url, in: spaceID ?? browser.spaceID) {
                 model.move(tab.id, into: parentID, before: beforeID)
                 handled = true
             }

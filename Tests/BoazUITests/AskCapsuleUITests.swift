@@ -111,8 +111,10 @@ final class AskCapsuleUITests: BoazUITestCase {
     /// timeout is raised to 30 s (`-BoazUITestToastSeconds`) only so these checks are deterministic; normal timing is
     /// unchanged.
     func testStoppedNoticeStaysInItsWindowAndSpace() {
+        // The answer must still be pending when the switch lands, and on CI the Spaces menu alone can take 7 s to open.
+        // The switch stops the question, so the long hold never delays the test.
         launch(fixture: "standard",
-               environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_ASK_DELAY": "8000"],
+               environment: ["BOAZ_UITEST_ASK": "slow", "BOAZ_UITEST_ASK_DELAY": "60000"],
                arguments: ["-BoazUITestToastSeconds", "30"])
         XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
         openCommandBar()
