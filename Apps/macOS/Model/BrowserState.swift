@@ -355,18 +355,20 @@ final class BrowserState {
     /// extensions and pages), opened the first time one of its spaces shows. This opens `profileID`'s and then
     /// runs `then`; it returns false, without running it, when that browser is open already.
     @ObservationIgnored var openChromiumProfile: ((_ profileID: String, _ then: @escaping () -> Void) -> Bool)?
-    @ObservationIgnored private var awaitedChromiumProfile: String?
+    /// The latest action waiting for a profile's browser (`awaitsChromiumProfile`); earlier ones give way to it.
+    @ObservationIgnored private var awaitedChromiumProfile: UUID?
 
     /// Whether `action` waits for `profileID`'s Chromium browser to open. A later switch replaces one still waiting.
     private func awaitsChromiumProfile(_ profileID: String?, _ action: @escaping () -> Void) -> Bool {
         let id = profileID ?? "default"
+        let token = UUID()
         awaitedChromiumProfile = nil
         guard openChromiumProfile?(id, { [weak self] in
-            guard let self, awaitedChromiumProfile == id else { return }
+            guard let self, awaitedChromiumProfile == token else { return }
             awaitedChromiumProfile = nil
             action()
         }) == true else { return false }
-        awaitedChromiumProfile = id
+        awaitedChromiumProfile = token
         return true
     }
     /// Live Chromium pages of profiles other than `profile`. Like WebKit pages, they keep its browser open when
