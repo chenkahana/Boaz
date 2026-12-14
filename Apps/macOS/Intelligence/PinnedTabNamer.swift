@@ -23,9 +23,10 @@ nonisolated private struct PinNameSuggestion {
 final class PinnedTabNamer {
     static let shared = PinnedTabNamer()
     #if BOAZ_CHROMIUM
-    @ObservationIgnored
-    #endif
+    @ObservationIgnored private weak var model: MacModel?
+    #else
     private weak var model: MacModel?
+    #endif
 
     func start(_ model: MacModel) { self.model = model }
 
