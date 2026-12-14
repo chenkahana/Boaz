@@ -609,6 +609,8 @@ final class BrowserState {
 
     /// Whether Ask runs here: Apple Intelligence is ready, "Show AI features" is on, and the window isn't Incognito.
     var canAsk: Bool {
+        // The UI suite's Ask fixture (`BOAZ_UITEST_ASK`) answers without Apple Intelligence; Incognito still never asks.
+        if UITestMode.askFixture != nil { return !isIncognito }
         let shown = UserDefaults.standard.object(forKey: AIFeatures.preferenceKey) as? Bool ?? true
         return !isIncognito && !UITestMode.isActive && shown && AIFeatures.status == .available
     }

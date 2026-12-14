@@ -2,6 +2,8 @@
 // (Apps/macOS/Engine/AutomationControl.swift), compiled without the app.
 import Foundation
 
+// Piped stdout is block-buffered: a FAIL line could be lost if the process died before exit. Line-buffer it.
+setvbuf(stdout, nil, _IOLBF, 0)
 var failures = 0
 @MainActor func check(_ condition: Bool, _ name: String, line: Int = #line) {
     if !condition { failures += 1; print("FAIL line \(line): \(name)") }
@@ -67,14 +69,23 @@ check(rejects(#"{"command":"list","pad":"\#(String(repeating: "x", count: Automa
 var pair: [Int32] = [0, 0]
 check(socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0, "socketpair")
 let (server, client) = (pair[0], pair[1])
+// The app sets SO_NOSIGPIPE on each client socket (AutomationControl.swift); do the same here, so a write after the
+// peer closes returns EPIPE instead of killing the test process with SIGPIPE before its checks are reported.
+var noSigPipe: Int32 = 1
+check(setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size)) == 0, "no SIGPIPE")
 _ = Darwin.write(client, "{\"command\":\"list\"}\n", 19)
 check(AutomationControlProtocol.readLine(server, until: .now() + 2) == Data(#"{"command":"list"}"#.utf8), "reads one line")
-let dripper = Thread { for _ in 0..<12 { _ = Darwin.write(client, "x", 1); Thread.sleep(forTimeInterval: 0.25) } }
+// The trickler finishes before the sockets close, so nothing writes to a closed or reused descriptor.
+let dripped = DispatchSemaphore(value: 0)
+let dripper = Thread {
+    defer { dripped.signal() }
+    for _ in 0..<12 { _ = Darwin.write(client, "x", 1); Thread.sleep(forTimeInterval: 0.25) }
+}
 dripper.start()
 let started = Date()
 check(AutomationControlProtocol.readLine(server, until: .now() + 1) == nil, "a trickling client times out")
 check(Date().timeIntervalSince(started) < 1.5, "within the deadline, not per read")
-Thread.sleep(forTimeInterval: 2.5)
+dripped.wait()
 close(server); close(client)
 
 // Replies are one line.
