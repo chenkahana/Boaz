@@ -134,6 +134,18 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
             }
             return true
         }
+        // Back and Forward in the app menu also act only on browser windows.
+        for forward in [false, true] where model.keyBindings.shortcut(forward ? .goForward : .goBack)?.matches(event) == true {
+            queue { owner in
+                guard let page = owner.page,
+                      forward ? page.state.canGoForward : page.state.canGoBack else { return }
+                do {
+                    if forward { try page.goForward() } else { try page.goBack() }
+                    owner.failure = ""
+                } catch { owner.failure = forward ? "The page could not go forward." : "The page could not go back." }
+            }
+            return true
+        }
         if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
             queue { owner in
                 do {
@@ -149,12 +161,6 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
         case "w": queue { $0.window.performClose(nil) }
         case "r": queue { owner in
             do { try owner.page?.reload() } catch { owner.failure = "The page could not reload." }
-        }
-        case "[": queue { owner in
-            do { try owner.page?.goBack() } catch { owner.failure = "The page could not go back." }
-        }
-        case "]": queue { owner in
-            do { try owner.page?.goForward() } catch { owner.failure = "The page could not go forward." }
         }
         default: return false
         }
