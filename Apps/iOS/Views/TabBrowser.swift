@@ -521,6 +521,7 @@ private struct BrowserBar: View {
         .opacity(collapsed ? 0 : 1)
         .scaleEffect(collapsed && !reduceMotion ? 0.8 : 1, anchor: .bottom)
         .allowsHitTesting(!collapsed)
+        .accessibilityHidden(collapsed)
         .popoverTip(SwipeTabsTip(), arrowEdge: .bottom)
         .frame(maxWidth: .infinity)
         .background(alignment: .bottom) {
@@ -546,6 +547,8 @@ private struct BrowserBar: View {
             .opacity(collapsed ? 1 : 0)
             .allowsHitTesting(collapsed)
             .accessibilityHidden(!collapsed)
+            .accessibilityLabel(Text(collapsedTitle))
+            .accessibilityIdentifier("boaz.collapsedPageTitle")
             .accessibilityHint("Shows the toolbar")
         }
         .chromeScheme(edges?.bottom)

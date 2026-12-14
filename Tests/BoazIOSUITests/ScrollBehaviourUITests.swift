@@ -45,14 +45,17 @@ final class ScrollBehaviourUITests: XCTestCase {
     private var barShown: Bool { newTab.exists && newTab.isHittable }
 
     func testCollapsedTitleScalesAndStillExpandsAtAccessibilitySize() throws {
-        let title = "A long page title for checking the collapsed browser toolbar at larger accessibility text sizes"
         app.terminate()
-        server.stop()
-        server = LocalPage(title: title)
-        try server.start()
         var heights: [CGFloat] = []
         for (name, category) in [("default", "UICTContentSizeCategoryL"),
                                  ("accessibility", "UICTContentSizeCategoryAccessibilityXXXL")] {
+            // A page of its own each time: the same address again would switch back to the tab left scrolled down
+            // (bar collapsed) by the last launch, and a title shared with a kept tab would match that tab's button.
+            let title = "A long page title for checking the collapsed browser toolbar at larger accessibility text sizes"
+                + " (\(name) \(UUID().uuidString.prefix(8)))"
+            server.stop()
+            server = LocalPage(title: title)
+            try server.start()
             app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestCollapsingBar", "YES",
                                    "-BoazUITestOpen", "http://127.0.0.1:\(server.port)/",
                                    "-UIPreferredContentSizeCategoryName", category]
@@ -62,19 +65,24 @@ final class ScrollBehaviourUITests: XCTestCase {
             let firstParagraph = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Paragraph 1.'")).firstMatch
             XCTAssertTrue(firstParagraph.waitForExistence(timeout: 30), "The long page must be loaded before scrolling")
             XCTAssertTrue(waitUntil(20) { self.barShown }, "Expanded toolbar must start visible")
-            let button = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            let button = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier == %@ AND label == %@", "boaz.collapsedPageTitle", title)).firstMatch
             for _ in 0..<3 {
-                if button.exists && button.isHittable { break }
+                if !barShown { break }
                 web.swipeUp()
             }
-            XCTAssertTrue(waitUntil(15) { button.exists && button.isHittable }, "Collapsed title was not accessible")
+            let collapsed = waitUntil(15) { !self.barShown }
+            attach("CK-256 collapsed title \(name)")
+            XCTAssertTrue(collapsed, "Scrolling down must collapse the toolbar")
+            XCTAssertTrue(button.exists, "Collapsed title is missing from the accessibility tree")
+            XCTAssertEqual(button.elementType, .button)
             XCTAssertEqual(button.label, title)
             XCTAssertTrue(app.frame.contains(button.frame), "Collapsed title button extends off-screen")
             heights.append(button.frame.height)
-            attach("CK-256 collapsed title \(name)")
-            button.tap()
-            XCTAssertTrue(waitUntil(15) { self.barShown && !(button.exists && button.isHittable) },
-                          "Tapping the collapsed title must restore the toolbar")
+            // A real touch at the title's position. Not `isHittable`/`tap()`: WebKit keeps the page's paragraphs below
+            // the web view in the accessibility tree, so the hit test can land on one of them under the strip.
+            button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(waitUntil(15) { self.barShown }, "Tapping the collapsed title must restore the toolbar")
             attach("CK-256 expanded toolbar \(name)")
             app.terminate()
         }
