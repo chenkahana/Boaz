@@ -17,6 +17,8 @@ struct SpaceEditor: View {
     /// Mac, editing: saves this space's site rules ("Sites that open here", as `github.com/acme` labels) with the
     /// sheet; nil hides the section.
     var onSaveSites: (([String]) -> Void)?
+    /// Mac, editing: saves this space's "Show the full address" pattern with the sheet; nil hides the section.
+    var onSaveFullAddress: ((String) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -30,6 +32,7 @@ struct SpaceEditor: View {
     @State private var confirmDelete = false
     @State private var sites: [String]
     @State private var newSite = ""
+    @State private var fullAddress: String
     @State private var deleted = false
     @FocusState private var nameFocused: Bool
 
@@ -38,11 +41,14 @@ struct SpaceEditor: View {
                                  "☕️", "❤️", "⭐️", "✦"]
 
     init(mode: Mode, deleteMessage: String? = nil, sites: [String] = [], onSaveSites: (([String]) -> Void)? = nil,
+         fullAddress: String = "", onSaveFullAddress: ((String) -> Void)? = nil,
          onSave: @escaping (String, String?, Data?) -> Void,
          onDelete: (() -> Void)? = nil, onPreview: ((Data?) -> Void)? = nil) {
         self.mode = mode
         self.onSaveSites = onSaveSites
         _sites = State(initialValue: sites)
+        self.onSaveFullAddress = onSaveFullAddress
+        _fullAddress = State(initialValue: fullAddress)
         self.onSave = onSave
         self.onDelete = onDelete
         self.onPreview = onPreview
@@ -67,6 +73,12 @@ struct SpaceEditor: View {
     private var editing: Space? { if case .edit(let space, _) = mode { space } else { nil } }
     private var canDelete: Bool { if case .edit(_, let canDelete) = mode { canDelete && onDelete != nil } else { false } }
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// An empty pattern is valid: it turns the full address off.
+    private var fullAddressValid: Bool {
+        let pattern = fullAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        return pattern.isEmpty || (try? NSRegularExpression(pattern: pattern)) != nil
+    }
+    private var canSave: Bool { !trimmedTitle.isEmpty && fullAddressValid }
 
     /// The theme to save; nil keeps the space's.
     private var themeJSON: Data? {
@@ -89,7 +101,7 @@ struct SpaceEditor: View {
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(isCreating ? "Create Space" : "Save", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(trimmedTitle.isEmpty)
+                    .disabled(!canSave)
             }
             .padding(16)
         }
@@ -120,7 +132,7 @@ struct SpaceEditor: View {
                 TextField("Name", text: $title, prompt: Text("Work, Home, Reading…"))
                     .focused($nameFocused)
                     .submitLabel(.done)
-                    .onSubmit { if !trimmedTitle.isEmpty { save() } }
+                    .onSubmit { if canSave { save() } }
             }
 
             Section("Icon") {
@@ -154,6 +166,7 @@ struct SpaceEditor: View {
             #if os(macOS)
             Section("Color") { ThemeColorPicker(options: $options).padding(.vertical, 6) }
             if onSaveSites != nil { sitesSection }
+            if onSaveFullAddress != nil { fullAddressSection }
             #else
             Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 10)], spacing: 10) {
@@ -262,9 +275,10 @@ struct SpaceEditor: View {
     }
 
     private func save() {
-        guard !trimmedTitle.isEmpty else { return }
+        guard canSave else { return }
         onSave(trimmedTitle, icon, themeJSON)
         onSaveSites?(sites)
+        onSaveFullAddress?(fullAddress)
         dismiss()
     }
 }
@@ -299,6 +313,24 @@ extension SpaceEditor {
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    /// A regular expression matched against the whole address of the page in front; a match keeps that address in
+    /// view above the page.
+    fileprivate var fullAddressSection: some View {
+        Section {
+            TextField("Pattern", text: $fullAddress, prompt: Text(verbatim: #"github\.com/.+/pull/"#))
+                .font(.body.monospaced())
+                .autocorrectionDisabled()
+                .accessibilityLabel("Full address pattern")
+        } header: {
+            Text("Show the full address")
+        } footer: {
+            Text(fullAddressValid
+                 ? "Pages whose address matches this regular expression (host, path or query) show their full address above the page. Leave it empty to show only the site."
+                 : "This isn't a valid regular expression.")
+                .foregroundStyle(fullAddressValid ? Color.secondary : Color.red)
         }
     }
 

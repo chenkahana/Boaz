@@ -47,6 +47,14 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   (`SpaceStyle`). Pages keep following the system. The iPhone follows the system.
 - Grain and the light streak from the top corner are theme options (Customize Space), off by default.
 
+## Full address
+
+- The sidebar's address pill shows only the site. A space can keep a page's whole address in view instead: Customize
+  Space › Show the full address takes a regular expression, matched anywhere in the address (host, path or query).
+  While the page in front matches, a slim bar above it shows the full address, edited or not; clicking it edits the
+  address (`FullAddressBar`, [`SpaceFullAddress.swift`](../Apps/macOS/Model/SpaceFullAddress.swift)). Arc's Dev Tabs,
+  per space. Only the pattern is kept, on this Mac; never the addresses it matched.
+
 ## Glass sidebar
 
 - The sidebar is a glass card floating 6 pt in from the window's edges, its corners concentric with the window's
