@@ -150,6 +150,12 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
         case "r": queue { owner in
             do { try owner.page?.reload() } catch { owner.failure = "The page could not reload." }
         }
+        case "[": queue { owner in
+            do { try owner.page?.goBack() } catch { owner.failure = "The page could not go back." }
+        }
+        case "]": queue { owner in
+            do { try owner.page?.goForward() } catch { owner.failure = "The page could not go forward." }
+        }
         default: return false
         }
         return true
@@ -202,6 +208,13 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Spacer().frame(width: 64)
+                    if let adapter = owner.page?.adapter as? ChromiumEnginePageAdapter {
+                        let keys = model.keyBindings
+                        ChromiumHistoryButton(adapter: adapter, forward: false, hint: keys.hint("Back", .goBack),
+                            onError: { owner.failure = $0 }).frame(width: 26, height: 26)
+                        ChromiumHistoryButton(adapter: adapter, forward: true, hint: keys.hint("Forward", .goForward),
+                            onError: { owner.failure = $0 }).frame(width: 26, height: 26)
+                    }
                     Image(systemName: owner.page?.state.url?.scheme == "https" ? "lock.fill" : "globe")
                         .font(.caption).foregroundStyle(.secondary)
                     ChromiumAddressField(field: owner.addressField, text: $owner.address,
