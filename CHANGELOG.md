@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.14] - 2026-12-14
+
+### Added
+
+- Mac: When you pin a tab, Boaz can suggest a short name for it from what the page shows, using Apple Intelligence on
+  this Mac. Choose Use Name to rename the tab, or Dismiss to keep its name.
+
 ## [0.5.13] - 2026-12-14
 
 ### Added
