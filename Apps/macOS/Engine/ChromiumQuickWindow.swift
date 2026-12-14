@@ -139,10 +139,8 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
             queue { owner in
                 guard let page = owner.page,
                       forward ? page.state.canGoForward : page.state.canGoBack else { return }
-                do {
-                    if forward { try page.goForward() } else { try page.goBack() }
-                    owner.failure = ""
-                } catch { owner.failure = forward ? "The page could not go forward." : "The page could not go back." }
+                do { if forward { try page.goForward() } else { try page.goBack() } }
+                catch { owner.failure = forward ? "The page could not go forward." : "The page could not go back." }
             }
             return true
         }
@@ -264,6 +262,8 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
             .ignoresSafeArea()
             .frame(minWidth: 420, minHeight: 320)
             .onChange(of: owner.page?.state.url) { old, url in
+                // Reaching another page, by any button, history menu or shortcut, retires an earlier error.
+                owner.failure = ""
                 // The field is focused from the moment the window opens; only text the user typed is kept.
                 if owner.addressField.currentEditor() == nil || owner.address == (old?.absoluteString ?? "") {
                     owner.address = url?.absoluteString ?? ""
