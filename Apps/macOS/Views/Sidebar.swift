@@ -610,7 +610,9 @@ private struct FavoritesGrid: View {
                     drag.follow(value.location)
                 }
                 .onEnded { _ in
-                    drag.drop(reduceMotion: reduceMotion) { tab, lane in land(tab, in: lane, model: model, browser: browser) }
+                    // The space at release: a switch during the flight must not send the tab elsewhere.
+                    let space = browser.currentSpace
+                    drag.drop(reduceMotion: reduceMotion) { tab, lane in land(tab, in: lane, of: space, model: model) }
                 }
         )
         .accessibilityElement(children: .contain)
@@ -652,7 +654,11 @@ private struct IncomingFavorite: DropDelegate {
 
     func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [SidebarDrag.itemType, .plainText, .url]) }
     func dropEntered(info: DropInfo) { aim(info) }
-    func dropUpdated(info: DropInfo) -> DropProposal? { aim(info); return DropProposal(operation: .move) }
+    /// A sidebar tab moves; a link from another app is copied, so its source keeps it.
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        aim(info)
+        return DropProposal(operation: info.hasItemsConforming(to: [SidebarDrag.itemType]) ? .move : .copy)
+    }
     func dropExited(info: DropInfo) { withAnimation(TileDrag.slotMotion) { incoming = nil } }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -784,7 +790,7 @@ private struct LaneSlot: View {
 
 /// Moves a dropped favorite into the lane it landed in: a cell of Favorites, or the top of the space's Pinned or Today.
 @MainActor
-private func land(_ tab: SidebarItem, in lane: TileDrag.Lane, model: MacModel, browser: BrowserState) {
+private func land(_ tab: SidebarItem, in lane: TileDrag.Lane, of space: Space?, model: MacModel) {
     switch lane {
     case .favorites(let cell):
         let favorites = model.favorites(profileID: tab.profileID)
@@ -792,7 +798,7 @@ private func land(_ tab: SidebarItem, in lane: TileDrag.Lane, model: MacModel, b
         let others = favorites.filter { $0.id != tab.id }
         model.move(tab.id, into: box, before: cell < others.count ? others[cell].id : nil)
     case .pinned, .today:
-        guard let space = browser.currentSpace,
+        guard let space,
               let box = model.sidebar.container(lane == .pinned ? .pinned : .unpinned, in: space.id) else { return }
         let first = lane == .pinned ? model.pinnedItems(in: space).first
             : model.sidebar.today(in: space.id, onDevice: model.deviceID).first
