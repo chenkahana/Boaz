@@ -42,5 +42,18 @@
 	<string>Websites you visit can ask for your location, for example to show nearby places on a map.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you visit can ask to use your microphone, for example for calls or voice search.</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Boaz sidebar item</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.chenkahana.boaz.sidebar-item</string>
+		</dict>
+	</array>
 </dict>
 </plist>

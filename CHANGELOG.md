@@ -4,6 +4,19 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.19] - 2026-12-14
+
+### Changed
+
+- Mac: Favorites move like Team-board's tickets. Pick a tile up and it follows the pointer while the other tiles make
+  room; let go and it settles into the open slot. Drag it onto Pinned or Today to take it out of Favorites, or drag a
+  tab from the list into the grid to add it. A click opens a favorite on release, so picking one up no longer opens it.
+
+### Fixed
+
+- Mac: A tab dragged within the sidebar moves instead of opening again as a new tab. The sidebar's drag type was
+  never declared to macOS, so every drag carried only the page's address.
+
 ## [0.5.18] - 2026-12-14
 
 ### Fixed

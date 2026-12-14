@@ -147,6 +147,12 @@ targets:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: com.chenkahana.boaz.web
             CFBundleURLSchemes: [http, https]
+        # The sidebar's own drag type (`SidebarDrag.itemType`). Undeclared, macOS leaves it out of a drag, so a tab
+        # dragged within the sidebar arrived as just its address and opened again instead of moving.
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.chenkahana.boaz.sidebar-item
+            UTTypeDescription: Boaz sidebar item
+            UTTypeConformsTo: [public.data]
     postBuildScripts: *recordCommit
     settings:
       base:
