@@ -8,6 +8,8 @@ struct ChromiumHistoryButton: NSViewRepresentable {
     let forward: Bool
     let hint: String
     let onError: (String) -> Void
+    /// Runs after a step or a history-menu jump the engine accepted.
+    var onNavigated: () -> Void = {}
 
     /// Back or forward: dims and goes down as the button is pressed, steps on release, and holds for the page's
     /// history. Its own mouse tracking instead of a press recognizer, which held every click back until release.
@@ -71,6 +73,7 @@ struct ChromiumHistoryButton: NSViewRepresentable {
         @objc func clicked(_ button: NSButton) {
             do {
                 if control.forward { try control.adapter.goForward() } else { try control.adapter.goBack() }
+                control.onNavigated()
             } catch { control.onError("Navigation failed: \(error.localizedDescription)") }
         }
         func menuNeedsUpdate(_ menu: NSMenu) {
@@ -103,9 +106,9 @@ struct ChromiumHistoryButton: NSViewRepresentable {
         @objc func selectEntry(_ item: NSMenuItem) {
             guard let id = item.representedObject as? NSNumber, let adapter = menuAdapter else { return }
             let entryID = id.int32Value
-            let report = control.onError
+            let report = control.onError, navigated = control.onNavigated
             DispatchQueue.main.async {
-                do { try adapter.gotoStableEntry(entryID) }
+                do { try adapter.gotoStableEntry(entryID); navigated() }
                 catch { report("Could not open history entry: \(error.localizedDescription)") }
             }
         }

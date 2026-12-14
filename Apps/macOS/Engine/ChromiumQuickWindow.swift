@@ -134,6 +134,18 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
             }
             return true
         }
+        // Back and Forward in the app menu also act only on browser windows.
+        for forward in [false, true] where model.keyBindings.shortcut(forward ? .goForward : .goBack)?.matches(event) == true {
+            queue { owner in
+                guard let page = owner.page,
+                      forward ? page.state.canGoForward : page.state.canGoBack else { return }
+                do {
+                    if forward { try page.goForward() } else { try page.goBack() }
+                    owner.failure = ""
+                } catch { owner.failure = forward ? "The page could not go forward." : "The page could not go back." }
+            }
+            return true
+        }
         if modifiers == [.command, .shift], event.charactersIgnoringModifiers?.lowercased() == "r" {
             queue { owner in
                 do {
@@ -202,6 +214,13 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Spacer().frame(width: 64)
+                    if let adapter = owner.page?.adapter as? ChromiumEnginePageAdapter {
+                        let keys = model.keyBindings
+                        ChromiumHistoryButton(adapter: adapter, forward: false, hint: keys.hint("Back", .goBack),
+                            onError: { owner.failure = $0 }, onNavigated: { owner.failure = "" }).frame(width: 26, height: 26)
+                        ChromiumHistoryButton(adapter: adapter, forward: true, hint: keys.hint("Forward", .goForward),
+                            onError: { owner.failure = $0 }, onNavigated: { owner.failure = "" }).frame(width: 26, height: 26)
+                    }
                     Image(systemName: owner.page?.state.url?.scheme == "https" ? "lock.fill" : "globe")
                         .font(.caption).foregroundStyle(.secondary)
                     ChromiumAddressField(field: owner.addressField, text: $owner.address,

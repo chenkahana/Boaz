@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.18] - 2026-12-14
+
+### Fixed
+
+- Mac: The Quick Window that opens links from other apps has Back and Forward buttons, with history on a long
+  press, and Command-[ and Command-] go back and forward in it.
+
 ## [0.5.17] - 2026-12-14
 
 ### Fixed
