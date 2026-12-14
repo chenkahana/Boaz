@@ -408,7 +408,10 @@ private struct ContentArea: View {
                     HStack(spacing: 0) {
                         ForEach(Array(panes.enumerated()), id: \.element.id) { index, tab in
                             if index == 1 { SplitDivider(width: available) }
-                            TabPane(tab: tab, inSplit: isSplit)
+                            VStack(spacing: 0) {
+                                if let url = browser.fullAddress(of: tab) { FullAddressBar(tabID: tab.id, url: url) }
+                                TabPane(tab: tab, inSplit: isSplit)
+                            }
                                 .webCard(focused: isSplit && browser.activeTabID == tab.id, tint: tint)
                                 .frame(width: isSplit && index == 0 ? available * (browser.split?.fraction ?? 0.5) : nil)
                         }
@@ -453,6 +456,38 @@ extension View {
             .background {
                 shape.fill(Color(nsColor: .textBackgroundColor)).shadow(color: .black.opacity(0.16), radius: 5, y: 1)
             }
+    }
+}
+
+/// Customize Space's "Show the full address": the page's whole address above it, there whether or not it's being
+/// edited, while the address matches the space's pattern (Arc's Dev Tabs, per space). Clicking it edits the address.
+private struct FullAddressBar: View {
+    @Environment(BrowserState.self) private var browser
+    let tabID: String
+    let url: URL
+
+    var body: some View {
+        Button {
+            browser.focusPane(tabID)
+            browser.commandMode = .currentTab
+        } label: {
+            Text(url.absoluteString)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .frame(height: 28)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .help(url.absoluteString)
+        .accessibilityIdentifier("page.fullAddress")
+        .accessibilityLabel("Full address")
+        .accessibilityValue(url.absoluteString)
     }
 }
 
@@ -819,7 +854,9 @@ private struct MacSpaceEditor: View {
                     SpaceEditor(mode: .edit(space, canDelete: model.sidebar.spaces.count > 1),
                                 deleteMessage: model.deletionMessage(for: space),
                                 sites: model.routes(in: space).map { SiteRuleInput.label($0.host, $0.pathPrefix) },
-                                onSaveSites: { model.saveRoutes($0, in: space) }) { title, icon, themeJSON in
+                                onSaveSites: { model.saveRoutes($0, in: space) },
+                                fullAddress: model.fullAddressPattern(in: space) ?? "",
+                                onSaveFullAddress: { model.saveFullAddressPattern($0, in: space) }) { title, icon, themeJSON in
                         try? model.store?.updateSpace(space.id, title: title, icon: icon, themeJSON: themeJSON)
                     } onDelete: {
                         model.deleteSpace(space)

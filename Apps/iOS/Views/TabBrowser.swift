@@ -442,6 +442,8 @@ private struct BrowserBar: View {
     @Environment(\.siteEdges) private var edges
     @Environment(\.paneIndex) private var pane
     @Environment(\.collapsesBar) private var collapsesBar
+    /// The collapsed strip's height scales with the title's Dynamic Type style, so the title keeps its room at large sizes.
+    @ScaledMetric(relativeTo: .caption2) private var stripHeight: CGFloat = 16
     let tab: SidebarItem
     let page: WebPage
     let axis: Axis
@@ -530,14 +532,14 @@ private struct BrowserBar: View {
                 }
             }
             .ignoresSafeArea(.container, edges: .bottom)
-            .frame(height: collapsed ? 14 : nil)
+            .frame(height: collapsed ? stripHeight : nil)
             .overlay(alignment: .top) { Divider() }
         }
         .overlay(alignment: .bottom) {
             Button(action: expand) {
-                Text(collapsedTitle).font(.system(size: 10, weight: .medium)).lineLimit(1)
+                Text(collapsedTitle).font(.caption2.weight(.medium)).lineLimit(1)
                     .padding(.horizontal, 24)
-                    .frame(maxWidth: .infinity, minHeight: 14, maxHeight: 14)
+                    .frame(maxWidth: .infinity, minHeight: stripHeight, maxHeight: stripHeight)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
