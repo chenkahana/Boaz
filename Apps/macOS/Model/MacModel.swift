@@ -55,6 +55,8 @@ final class MacModel {
     var toast: Toast?
     /// Site rules, in list order (`SpaceRoute`, synced). See `SpaceHostRules.swift`.
     var spaceRoutes: [SpaceRoute] = []
+    /// Each space's "Show the full address" pattern, by space id (this Mac only). See `SpaceFullAddress.swift`.
+    var fullAddressPatterns = UserDefaults.standard.dictionary(forKey: SpaceFullAddress.key) as? [String: String] ?? [:]
     /// Tabs the user placed in a space by hand, which rules leave alone (this Mac only).
     @ObservationIgnored var tabSpaceOverrides: Set<String> = []
     /// Links from other apps wait for the rules, so a launch from a link routes like any other.

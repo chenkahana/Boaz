@@ -684,6 +684,23 @@ final class BrowserState {
 
     var activeFailure: LoadFailure? { activeTabID.flatMap { loadFailures[$0] } }
 
+    /// The full address shown above `tab`'s page when it matches its space's "Show the full address" pattern.
+    func fullAddress(of tab: SidebarItem) -> URL? {
+        guard !isIncognito, let space = currentSpace,
+              let pattern = model.fullAddressPattern(in: space) else { return nil }
+        let url: URL?
+        if tab.id == activeTabID {
+            url = activeURL
+        } else if let failed = loadFailures[tab.id]?.url {
+            url = failed
+        } else if let page = enginePages[tab.id]?.state.url, page.absoluteString != "about:blank" {
+            url = page
+        } else {
+            url = tab.url
+        }
+        return url.flatMap { SpaceFullAddress.matches(pattern, $0) ? $0 : nil }
+    }
+
     /// Only a page that loaded over HTTPS: a failed load has no certificate to vouch for, and the previous page's
     /// certificate isn't this address's.
     var activeIsSecure: Bool {
@@ -1013,6 +1030,29 @@ final class BrowserState {
     }
 
     func existingPage(for tabID: String) -> WebPage? { pages[tabID] }
+
+    /// Read only what this window already holds. Do not ask either engine to resolve or load a tab.
+    func resumeCandidate(_ tab: SidebarItem) -> NewTabResumePolicy.Candidate {
+        var url: URL?
+        if !isIncognito, tab.kind == .tab, tab.deletedAt == nil, let space = currentSpace,
+           tab.spaceID == space.id, tab.profileID == space.profileID,
+           tab.deviceID == nil || tab.deviceID == model.deviceID,
+           let page = enginePages[tab.id], !page.profile.isPrivate, page.profile.id == space.profileID,
+           loadFailures[tab.id] == nil {
+            let state = page.state
+            if state.lifecycle == .active, !state.isLoading, !state.awaitingPaint, state.loadFailure == nil {
+                #if BOAZ_CHROMIUM
+                if !pendingChromiumUnloads.contains(tab.id), pendingChromiumCloses[tab.id] == nil,
+                   pendingEngineSwitches[tab.id] == nil, chromiumProfileIdentity?.id == space.profileID {
+                    url = state.url
+                }
+                #else
+                url = state.url
+                #endif
+            }
+        }
+        return .init(tabID: tab.id, spaceID: tab.spaceID, profileID: tab.profileID, url: url, hasResidentPage: url != nil)
+    }
 
     /// Whether this window shows the tab or keeps its page loaded.
     func hasOpenPage(_ tabID: String) -> Bool {

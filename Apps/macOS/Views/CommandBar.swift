@@ -21,8 +21,10 @@ struct CommandBar: View {
     /// What was typed. Rows match this, so previewing a row doesn't change them.
     @State private var query = ""
     @State private var selection = 0
+    @State private var resumeWindowID = UUID()
     /// The rows as they were when a preview began; answers landing meanwhile wait until the next edit or row 1.
     @State private var frozen: [Suggestion]?
+    @State private var frozenScope: ResumeScope?
     @State private var history: [HistoryVisit] = []
     /// Pages remembered by Page Memory that match by meaning, not only by their words.
     @State private var memory: [PageMemoryHit] = []
@@ -49,7 +51,7 @@ struct CommandBar: View {
 
     enum Suggestion: Identifiable {
         case go(URL, label: String, isSearch: Bool)
-        case tab(SidebarItem)
+        case tab(SidebarItem, resume: NewTabResumePolicy.Reason? = nil)
         case search(String)
         case history(HistoryVisit)
         case memory(PageMemoryHit)
@@ -58,7 +60,7 @@ struct CommandBar: View {
         var id: String {
             switch self {
             case .go(let url, _, _): "go:\(url.absoluteString)"
-            case .tab(let tab): "tab:\(tab.id)"
+            case .tab(let tab, _): "tab:\(tab.id)"
             case .search(let suggestion): "search:\(suggestion)"
             case .history(let visit): "history:\(visit.id)"
             case .memory(let hit): "memory:\(hit.page.id)"
@@ -70,7 +72,7 @@ struct CommandBar: View {
         func preview(typed: String) -> String {
             switch self {
             case .go, .ask: typed
-            case .tab(let tab): tab.url?.absoluteString ?? typed
+            case .tab(let tab, _): tab.url?.absoluteString ?? typed
             case .search(let suggestion): suggestion
             case .history(let visit): visit.url.absoluteString
             case .memory(let hit): hit.page.url.absoluteString
@@ -78,9 +80,36 @@ struct CommandBar: View {
         }
     }
 
+    private struct ResumeScope: Equatable {
+        let mode: BrowserState.CommandMode?
+        let commandSession: UUID
+        let spaceID: String?
+        let profileID: String?
+    }
+
+    private var resumeScope: ResumeScope {
+        let space = browser.currentSpace
+        return ResumeScope(mode: browser.commandMode, commandSession: browser.commandSession,
+                           spaceID: space?.id, profileID: space?.profileID)
+    }
+
+    private var resumeContext: NewTabResumePolicy.Context? {
+        guard mode == .newTab, browser.commandMode == .newTab, !asking, !browser.isIncognito, query.isEmpty,
+              (browser.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return nil }
+        let scope = resumeScope
+        return NewTabResumePolicy.Context(windowID: resumeWindowID, sessionID: scope.commandSession,
+                                          spaceID: scope.spaceID, profileID: scope.profileID,
+                                          activeTabID: browser.activeTabID, isRegularUntypedNewTab: true)
+    }
+
+    private var displayedSuggestions: [Suggestion] {
+        if let frozen, frozenScope == nil || frozenScope == resumeScope { return frozen }
+        return suggestions
+    }
+
     var body: some View {
         let tint = SpaceStyle(browser.currentSpace, scheme: scheme).tint
-        let suggestions = frozen ?? self.suggestions
+        let suggestions = displayedSuggestions
         ZStack(alignment: .top) {
             Color.black.opacity(0.12)
                 .onTapGesture { browser.commandMode = nil }
@@ -174,6 +203,15 @@ struct CommandBar: View {
                 model.showToast("Stopped when you switched spaces.",
                                 scope: .init(browser: ObjectIdentifier(browser), space: browser.spaceID))
             }
+        }
+        .onChange(of: resumeScope) {
+            // Do not keep a preview's selected index or field text when its underlying window scope changed.
+            guard !asking, frozen != nil, let frozenScope, frozenScope != resumeScope else { return }
+            frozen = nil
+            self.frozenScope = nil
+            selection = 0
+            text = query
+            showTextInField()
         }
         .onAppear {
             if mode == .currentTab { text = browser.activeURL?.absoluteString ?? ""; query = text }
@@ -323,6 +361,7 @@ struct CommandBar: View {
         query = newText
         selection = asking ? -1 : 0
         frozen = nil
+        frozenScope = nil
         if asking {
             // A new question: the last one's run and answer no longer apply.
             stopAsking()
@@ -343,6 +382,7 @@ struct CommandBar: View {
         if asking, index == -1, selection == 0 {
             selection = -1
             frozen = nil
+            frozenScope = nil
             text = query
             showTextInField()
             return
@@ -350,6 +390,11 @@ struct CommandBar: View {
         guard index != selection, suggestions.indices.contains(index) else { return }
         selection = index
         frozen = index == 0 && !asking ? nil : frozen ?? suggestions
+        if frozen == nil {
+            frozenScope = nil
+        } else if frozenScope == nil, suggestions.contains(where: { if case .tab(_, .some) = $0 { true } else { false } }) {
+            frozenScope = resumeScope
+        }
         text = suggestions[index].preview(typed: query)
         showTextInField()
     }
@@ -426,7 +471,11 @@ struct CommandBar: View {
                 || (tab.title ?? "").localizedCaseInsensitiveContains(query)
                 || (tab.url?.absoluteString ?? "").localizedCaseInsensitiveContains(query))
         }
-        result += tabs.prefix(query.isEmpty ? 6 : 4).map(Suggestion.tab)
+        let shownTabs = tabs.prefix(query.isEmpty ? 6 : 4)
+        let reasons = NewTabResumePolicy.reasons(in: resumeContext) {
+            shownTabs.map { browser.resumeCandidate($0) }
+        }
+        result += shownTabs.map { tab in .tab(tab, resume: reasons.first { $0.tabID == tab.id }) }
         let typed = query.lowercased()
         result += browser.searchSuggestions.suggestions.filter { $0.lowercased() != typed }.prefix(4)
             .map(Suggestion.search)
@@ -453,6 +502,7 @@ struct CommandBar: View {
         asking = true
         selection = -1
         frozen = nil
+        frozenScope = nil
         text = query
         showTextInField()
         browser.searchSuggestions.clear()
@@ -479,12 +529,15 @@ struct CommandBar: View {
         asking = false
         selection = 0
         frozen = nil
+        frozenScope = nil
         text = query
         showTextInField()
     }
 
     /// Return: the selected row, or while asking with no row picked, the question.
     private func submit(_ suggestions: [Suggestion]) {
+        // A Space change can redraw before onChange resets the old selected index.
+        if let frozenScope, frozenScope != resumeScope { return }
         if asking, !suggestions.indices.contains(selection) { runAsk(); return }
         run(suggestions.indices.contains(selection) ? suggestions[selection] : nil)
     }
@@ -563,7 +616,8 @@ struct CommandBar: View {
 
     private func askRow(_ suggestion: Suggestion) -> AskRow? {
         switch suggestion {
-        case .tab(let tab): .tab(tab)
+        case .tab(let tab, nil): .tab(tab)
+        case .tab(_, .some): nil
         case .memory(let hit): .memory(hit)
         case .history(let visit): .history(visit)
         case .go, .search, .ask: nil
@@ -578,6 +632,17 @@ struct CommandBar: View {
             browser.commandMode = nil
             return
         }
+        // A rendered reason can only use regular new-tab routing, even if a click outlives its row.
+        if case .tab(_, let reason?) = suggestion {
+            var target: SidebarItem?
+            guard NewTabResumePolicy.canActivate(reason, in: resumeContext, resolve: { id in
+                target = browser.tab(id)
+                return target.map { browser.resumeCandidate($0) }
+            }), let target else { return }
+            model.reveal(target)
+            browser.activate(target)
+            return
+        }
         switch suggestion {
         case .ask:
             if enterAsk() { runAsk() }
@@ -590,7 +655,7 @@ struct CommandBar: View {
             open(url)
         case .history(let visit): open(visit.url)
         case .memory(let hit): open(hit.page.url)
-        case .tab(let tab):
+        case .tab(let tab, _):
             model.reveal(tab)
             if mode == .split { browser.openInSplit(tab) } else { browser.activate(tab) }
         }
@@ -624,11 +689,17 @@ private struct SuggestionRow: View {
                 Text(label).lineLimit(1)
                 Spacer()
                 Text(isSearch ? "Search" : url.host() ?? "").font(.caption).foregroundStyle(.secondary)
-            case .tab(let tab):
+            case .tab(let tab, let resume):
                 SiteMonogram(url: tab.url, tint: tint, size: 20)
                 Text(tab.title ?? tab.url?.host() ?? "New Tab").lineLimit(1)
                 Spacer()
-                Text(place.map { "Tab · \($0)" } ?? "Switch to Tab").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if resume != nil {
+                    Text("Open in this Space").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .layoutPriority(-1)
+                        .accessibilityLabel("Open in this Space, Switch to Tab")
+                } else {
+                    Text(place.map { "Tab · \($0)" } ?? "Switch to Tab").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
             case .search(let suggestion):
                 Image(systemName: "magnifyingglass").frame(width: 20)
                 Text(suggestion).lineLimit(1)

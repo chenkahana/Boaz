@@ -26,6 +26,15 @@ struct RootView: View {
         return .single
     }
 
+    private var supportsCollapsingBarInUITest: Bool {
+        #if DEBUG
+        let defaults = UserDefaults.standard
+        return defaults.bool(forKey: "BoazUITest") && defaults.bool(forKey: "BoazUITestCollapsingBar")
+        #else
+        return false
+        #endif
+    }
+
     var body: some View {
         @Bindable var model = model
         let arrangement = arrangement
@@ -56,7 +65,7 @@ struct RootView: View {
         .ignoresSafeArea(.keyboard, edges: arrangement == .single || arrangement.hasStrip ? [] : .all)
         .environment(\.listsTabsElsewhere, arrangement.hasStrip)
         // Unfolded and taller than wide: the bar gets out of the way while reading.
-        .environment(\.collapsesBar, isPortrait)
+        .environment(\.collapsesBar, isPortrait || supportsCollapsingBarInUITest)
         .environment(\.posture, Posture(arrangement: arrangement, window: window))
         // A posture change resizes the panes; their pages are never animated to the new size.
         .transaction(value: Posture(arrangement: arrangement, window: window)) { $0.animation = nil }
