@@ -1228,6 +1228,16 @@ final class BrowserState {
         }
     }
 
+    /// Takes a favorite or pinned tab off the sidebar: it goes to the Archive through Today, as a closed Today tab
+    /// does, so Undo and ⌘⇧T bring it back.
+    func remove(_ tab: SidebarItem) {
+        if model.isPinned(tab), let spaceID = tab.spaceID ?? self.spaceID,
+           let today = model.sidebar.container(.unpinned, in: spaceID) {
+            model.move(tab.id, into: today.id, before: nil)
+        }
+        close(model.item(tab.id) ?? tab)
+    }
+
     // MARK: Tabs
 
     #if BOAZ_CHROMIUM

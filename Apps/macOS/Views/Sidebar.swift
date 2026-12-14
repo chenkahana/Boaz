@@ -795,6 +795,7 @@ struct ItemRow: View {
                 if item.kind == .tab {
                     let pinned = model.isPinned(item)
                     Button(pinned ? "Unload" : "Archive") { browser.close(item) }
+                    if pinned { Button("Remove") { browser.remove(item) } }
                     if !browser.isPrivate(item) {
                         Button(pinned && !model.isFavorite(item) ? "Unpin Tab" : "Pin Tab") { browser.togglePin(item) }
                         Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
@@ -1065,7 +1066,11 @@ struct TabMenu: View {
         // Close
         Button(model.isPinned(tab) ? "Unload Tab" : "Archive Tab",
                systemImage: model.isPinned(tab) ? "minus" : "xmark") { browser.close(tab) }
-        if !model.isPinned(tab) {
+        if model.isPinned(tab) {
+            Button(model.isFavorite(tab) ? "Remove from Favorites" : "Remove from Pinned", systemImage: "xmark") {
+                browser.remove(tab)
+            }
+        } else {
             Button("Close Other Tabs", systemImage: "xmark.square") { browser.closeOthers(tab) }
             Button("Close Tabs Below", systemImage: "arrow.down.to.line") { browser.closeBelow(tab) }
         }

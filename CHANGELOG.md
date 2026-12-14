@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.17] - 2026-12-14
+
+### Fixed
+
+- Mac: Favorites and pinned tabs can be removed. Right-click one and choose Remove from Favorites or Remove from
+  Pinned; it goes to the Archive, so Undo or ⇧⌘T brings it back.
+
 ## [0.5.15] - 2026-12-14
 
 ### Changed
