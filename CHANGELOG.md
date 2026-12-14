@@ -11,6 +11,13 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: The Quick Window that opens links from other apps has Back and Forward buttons, with history on a long
   press, and Command-[ and Command-] go back and forward in it.
 
+## [0.5.17] - 2026-12-14
+
+### Fixed
+
+- Mac: Favorites and pinned tabs can be removed. Right-click one and choose Remove from Favorites or Remove from
+  Pinned; it goes to the Archive, so Undo or ⇧⌘T brings it back.
+
 ## [0.5.16] - 2026-12-14
 
 ### Changed
