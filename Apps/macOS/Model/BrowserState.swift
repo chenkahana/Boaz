@@ -1815,7 +1815,13 @@ final class BrowserState {
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
             pendingChromiumUnloads.remove(id)
-            if let destination = pendingEngineSwitches[id] {
+            if pendingRemovals.contains(id), let tab = closingTab ?? tab(id) {
+                // Removed while a protected-video switch was closing it: archived, not reopened in WebKit.
+                pendingEngineSwitches.removeValue(forKey: id)
+                reservedWebKitTabs.remove(id)
+                finishClose(tab)
+                _ = reportExternalTabs()
+            } else if let destination = pendingEngineSwitches[id] {
                 // Keep the reservation until the replacement page has been created.
                 finishUnload(id)
                 commitEngineSwitch(id, to: .webKit, url: destination)

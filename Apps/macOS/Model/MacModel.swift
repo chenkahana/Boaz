@@ -809,7 +809,11 @@ final class MacModel {
 
     func restore(_ item: ArchiveItem) -> SidebarItem? {
         try? store?.removeFromArchive(item.id)
-        return newTab(item.url, title: item.title, in: item.spaceID ?? lastActiveBrowser?.spaceID)
+        // A favorite has no space: it comes back in a space of its own profile, this window's if it is one.
+        let current = space(lastActiveBrowser?.spaceID)
+        let profileSpace = current?.profileID == item.profileID ? current
+            : sidebar.spaces.first { $0.profileID == item.profileID }
+        return newTab(item.url, title: item.title, in: item.spaceID ?? profileSpace?.id ?? current?.id)
     }
 
     /// Pinned → Today; Today or Favorites → Pinned.
