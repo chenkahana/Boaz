@@ -355,18 +355,20 @@ final class BrowserState {
     /// extensions and pages), opened the first time one of its spaces shows. This opens `profileID`'s and then
     /// runs `then`; it returns false, without running it, when that browser is open already.
     @ObservationIgnored var openChromiumProfile: ((_ profileID: String, _ then: @escaping () -> Void) -> Bool)?
-    @ObservationIgnored private var awaitedChromiumProfile: String?
+    /// The latest action waiting for a profile's browser (`awaitsChromiumProfile`); earlier ones give way to it.
+    @ObservationIgnored private var awaitedChromiumProfile: UUID?
 
     /// Whether `action` waits for `profileID`'s Chromium browser to open. A later switch replaces one still waiting.
     private func awaitsChromiumProfile(_ profileID: String?, _ action: @escaping () -> Void) -> Bool {
         let id = profileID ?? "default"
+        let token = UUID()
         awaitedChromiumProfile = nil
         guard openChromiumProfile?(id, { [weak self] in
-            guard let self, awaitedChromiumProfile == id else { return }
+            guard let self, awaitedChromiumProfile == token else { return }
             awaitedChromiumProfile = nil
             action()
         }) == true else { return false }
-        awaitedChromiumProfile = id
+        awaitedChromiumProfile = token
         return true
     }
     /// Live Chromium pages of profiles other than `profile`. Like WebKit pages, they keep its browser open when
@@ -469,6 +471,9 @@ final class BrowserState {
     @ObservationIgnored private let pageStates: PageState.Store
     /// States waiting for their tab's page to finish loading (`pageDidFinishLoading`).
     @ObservationIgnored private var pendingRestores: [String: PageState] = [:]
+    /// Favorites and pinned tabs that Remove sends to the Archive once their page closes (`finishClose`). A close
+    /// that's cancelled or fails leaves them where they were.
+    @ObservationIgnored private var pendingRemovals: Set<String> = []
     private let maxLivePages = 10
     #if BOAZ_CHROMIUM
     /// A frozen page keeps its memory: 30 Wikipedia articles measured 3.6 GB across Boaz's processes (~110 MB each).
@@ -1228,6 +1233,21 @@ final class BrowserState {
         }
     }
 
+    /// A favorite or pinned tab, except one a live folder lists: its next refresh would bring it back.
+    func canRemove(_ tab: SidebarItem) -> Bool {
+        model.isPinned(tab) && model.item(tab.parentID)?.liveSource == nil
+    }
+
+    /// Takes a favorite or pinned tab off the sidebar once its page closes. It goes to the Archive as a closed Today
+    /// tab does, so Undo and ⌘⇧T bring it back where it was.
+    func remove(_ tab: SidebarItem) {
+        guard canRemove(tab) else { return }
+        // A shared pin's live page may be in another window: that window closes it, so its beforeunload can keep it.
+        let owner = enginePages[tab.id] != nil ? self : model.openBrowsers.first { $0.enginePages[tab.id] != nil } ?? self
+        owner.pendingRemovals.insert(tab.id)
+        owner.close(tab)
+    }
+
     // MARK: Tabs
 
     #if BOAZ_CHROMIUM
@@ -1459,7 +1479,7 @@ final class BrowserState {
     private func finishClose(_ tab: SidebarItem) {
         #if BOAZ_CHROMIUM
         chromiumPreviews[tab.id] = nil
-        if isPrivate(tab) || !model.isPinned(tab) {
+        if isPrivate(tab) || !model.isPinned(tab) || pendingRemovals.contains(tab.id) {
             // Archived: its saved look goes too. An unloaded pinned tab keeps it for its return.
             TabSnapshots.remove(tabID: tab.id, profileID: tab.profileID)
             engineChoices[tab.id] = nil
@@ -1483,6 +1503,9 @@ final class BrowserState {
         withMotion(.standard) {
             if isPrivate(tab) {
                 incognitoTabs.removeAll { $0.id == tab.id }
+            } else if pendingRemovals.remove(tab.id) != nil {
+                // Where it is now: it may have moved while its page was closing.
+                model.archive(model.item(tab.id) ?? tab)
             } else if !model.isPinned(tab) {
                 model.archive(tab)
             }
@@ -1568,7 +1591,8 @@ final class BrowserState {
         return Task {
             await rememberChromiumPageState(tabID)
             guard enginePages[tabID] === engine else { return }
-            if automatic {
+            // A close the user asked for while this one waited (`close`) goes ahead even if the page is in view.
+            if automatic, pendingChromiumCloses[tabID] == nil {
                 guard !pagesInView.contains(tabID),
                       let page = engine.adapter as? ChromiumEnginePageAdapter,
                       !page.isBusyForResidency else {
@@ -1579,7 +1603,7 @@ final class BrowserState {
             if archive { await saveChromiumArchive(tabID, engine: engine) }
             guard enginePages[tabID] === engine else { return }
             // Saving takes a moment; a page shown again meanwhile stays.
-            if automatic, pagesInView.contains(tabID) {
+            if automatic, pendingChromiumCloses[tabID] == nil, pagesInView.contains(tabID) {
                 pendingChromiumUnloads.remove(tabID)
                 return
             }
@@ -1588,6 +1612,7 @@ final class BrowserState {
             } catch {
                 pendingChromiumUnloads.remove(tabID)
                 pendingChromiumCloses[tabID] = nil
+                pendingRemovals.remove(tabID)
                 protectedTransitions[tabID] = nil
                 pendingEngineSwitches.removeValue(forKey: tabID)
                 reservedWebKitTabs.remove(tabID)
@@ -1601,7 +1626,7 @@ final class BrowserState {
     /// its tab comes back to it at once (`showChromiumSnapshot`). Never for Incognito or a page that didn't load.
     private func saveChromiumArchive(_ tabID: String, engine: EnginePage) async {
         guard pendingEngineSwitches[tabID] == nil, let tab = tab(tabID), !isPrivate(tab),
-              pendingChromiumCloses[tabID] == nil || model.isPinned(tab),
+              pendingChromiumCloses[tabID] == nil || model.isPinned(tab) && !pendingRemovals.contains(tabID),
               let page = engine.adapter as? ChromiumEnginePageAdapter, page.state.lifecycle == .active,
               !page.state.isLoading, page.state.loadFailure == nil, let url = page.state.url,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
@@ -1786,6 +1811,7 @@ final class BrowserState {
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
             pendingChromiumUnloads.remove(id)
             pendingChromiumCloses[id] = nil
+            pendingRemovals.remove(id)
             protectedTransitions[id] = nil
             pendingEngineSwitches.removeValue(forKey: id)
             reservedWebKitTabs.remove(id)
@@ -1793,7 +1819,13 @@ final class BrowserState {
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
             pendingChromiumUnloads.remove(id)
-            if let destination = pendingEngineSwitches[id] {
+            if pendingRemovals.contains(id), let tab = closingTab ?? tab(id) {
+                // Removed while a protected-video switch was closing it: archived, not reopened in WebKit.
+                pendingEngineSwitches.removeValue(forKey: id)
+                reservedWebKitTabs.remove(id)
+                finishClose(tab)
+                _ = reportExternalTabs()
+            } else if let destination = pendingEngineSwitches[id] {
                 // Keep the reservation until the replacement page has been created.
                 finishUnload(id)
                 commitEngineSwitch(id, to: .webKit, url: destination)
