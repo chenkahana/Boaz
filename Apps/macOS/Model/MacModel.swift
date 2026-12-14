@@ -812,7 +812,7 @@ final class MacModel {
         // A favorite has no space: it comes back in a space of its own profile, this window's if it is one.
         let current = space(lastActiveBrowser?.spaceID)
         let profileSpace = current?.profileID == item.profileID ? current
-            : sidebar.spaces.first { $0.profileID == item.profileID }
+            : sidebar.spaces.first { $0.profileID == item.profileID && sidebar.container(.unpinned, in: $0.id) != nil }
         return newTab(item.url, title: item.title, in: item.spaceID ?? profileSpace?.id ?? current?.id)
     }
 
