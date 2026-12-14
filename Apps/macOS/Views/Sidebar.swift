@@ -497,6 +497,15 @@ private struct PillProgress: View {
         } completion: { finish() }
     }
 
+    /// The system ended the drag without a release, as a trackpad pinch can: the tile goes back to its cell.
+    func cancel() {
+        guard held != nil, !flying else { return }
+        withAnimation(Self.slotMotion) {
+            held = nil
+            target = nil
+        }
+    }
+
     private func lane(at point: CGPoint) -> Lane? {
         if grid.insetBy(dx: -6, dy: -8).contains(point) { return .favorites(cell(at: point)) }
         if pinned.intersection(list).contains(point) { return .pinned }
@@ -566,6 +575,8 @@ private struct FavoritesGrid: View {
     let tint: Color
     /// A tab or link dragged in from elsewhere: the cell it would take.
     @State private var incoming: Int?
+    /// True while the grid's drag gesture runs; it resets even when the system cancels the drag without `onEnded`.
+    @GestureState private var dragging = false
 
     private enum Cell: Identifiable {
         case tile(SidebarItem), slot
@@ -601,6 +612,7 @@ private struct FavoritesGrid: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.grid = $0 }
         .simultaneousGesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named(TileDrag.space))
+                .updating($dragging) { _, state, _ in state = true }
                 .onChanged { value in
                     if drag.held == nil, drag.acceptsClicks,
                        let home = favorites.firstIndex(where: { drag.tiles[$0.id]?.contains(value.startLocation) == true }),
@@ -615,15 +627,18 @@ private struct FavoritesGrid: View {
                     drag.drop(reduceMotion: reduceMotion) { tab, lane in land(tab, in: lane, of: space, model: model) }
                 }
         )
+        .onChange(of: dragging) { _, now in if !now { drag.cancel() } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Favorites")
         .onDrop(of: [SidebarDrag.itemType, .plainText, .url],
                 delegate: IncomingFavorite(count: favorites.count, width: drag.grid.width, incoming: $incoming) { providers, cell in
                     guard let container else { return false }
                     let before = cell < favorites.count ? favorites[cell].id : nil
+                    // A link becomes a tab in the space it was dropped in, even if the space changes while it loads.
+                    let space = browser.spaceID
                     for provider in providers {
                         SidebarDrag.load(provider) { drop in
-                            dropItems([drop], into: container.id, before: before, model: model, browser: browser)
+                            dropItems([drop], into: container.id, before: before, inSpace: space, model: model, browser: browser)
                         }
                     }
                     return !providers.isEmpty
@@ -1633,7 +1648,7 @@ private struct SpaceDot: View {
 /// Moves dragged sidebar items, or opens dropped links as tabs at the drop point.
 @discardableResult
 func dropItems(_ drops: [SidebarDrag.Drop], into parentID: String, before beforeID: String?,
-               model: MacModel, browser: BrowserState) -> Bool {
+               inSpace spaceID: String? = nil, model: MacModel, browser: BrowserState) -> Bool {
     guard !parentID.isEmpty, !browser.isIncognito else { return false }
     var handled = false
     withAnimation(SidebarStyle.motion) {
@@ -1643,7 +1658,7 @@ func dropItems(_ drops: [SidebarDrag.Drop], into parentID: String, before before
                 handled = true
             } else if let url = URL(string: payload.trimmingCharacters(in: .whitespacesAndNewlines)),
                       url.scheme?.hasPrefix("http") == true,
-                      let tab = model.newTab(url, in: browser.spaceID) {
+                      let tab = model.newTab(url, in: spaceID ?? browser.spaceID) {
                 model.move(tab.id, into: parentID, before: beforeID)
                 handled = true
             }
