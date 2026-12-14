@@ -4,6 +4,15 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.15] - 2026-12-14
+
+### Changed
+
+- Mac and iPhone: While Ask works on an answer, dots move in place of the spinner, and the answer fades in when
+  it's ready. With Reduce Motion or Low Power Mode on, a still ellipsis shows instead.
+- Mac: Switching spaces while Ask is working stops the question and says so, and the new space's bar starts
+  empty.
+
 ## [0.5.14] - 2026-12-14
 
 ### Added
