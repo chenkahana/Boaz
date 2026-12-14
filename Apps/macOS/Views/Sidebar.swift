@@ -188,6 +188,12 @@ private struct SidebarTopBar: View {
     var body: some View {
         let page = browser.activePage
         let keys = browser.model.keyBindings
+        // While the command bar is up, a middle click goes to it.
+        let idle = browser.commandMode == nil
+        // Reload's middle click opens this page again in a new tab, as Chrome's does.
+        let duplicate: (() -> Void)? = idle ? browser.activeURL.map { url in
+            { browser.openInNewTab(url, title: browser.activeTab?.title) }
+        } : nil
         HStack(spacing: 2) {
             Spacer().frame(width: fullScreen ? 6 : 64) // traffic lights, hidden in full screen
             HoverIconButton(symbol: "sidebar.left", help: "Toggle Sidebar", hint: keys.hint("Toggle Sidebar", .toggleSidebar)) {
@@ -199,14 +205,17 @@ private struct SidebarTopBar: View {
                 if let adapter = engine.adapter as? ChromiumEnginePageAdapter {
                     ChromiumHistoryButton(adapter: adapter, forward: false, hint: keys.hint("Back", .goBack),
                         onError: { browser.model.showToast($0) }).frame(width: 26, height: 26)
+                        .onMiddleClick(idle && adapter.state.canGoBack ? { browser.openHistoryEntryInNewTab(adapter, offset: -1) } : nil)
                     ChromiumHistoryButton(adapter: adapter, forward: true, hint: keys.hint("Forward", .goForward),
                         onError: { browser.model.showToast($0) }).frame(width: 26, height: 26)
+                        .onMiddleClick(idle && adapter.state.canGoForward ? { browser.openHistoryEntryInNewTab(adapter, offset: 1) } : nil)
                 }
                 #endif
                 HoverIconButton(symbol: engine.state.isLoading ? "xmark" : "arrow.clockwise",
                     help: engine.state.isLoading ? "Stop" : "Reload", hint: keys.hint("Reload", .reload)) {
                     if engine.state.isLoading { browser.stopLoading() } else { browser.reload() }
                 }
+                .onMiddleClick(duplicate)
             } else {
             HistoryButton(symbol: "arrow.left", help: "Back", hint: keys.hint("Back", .goBack),
                           items: (page?.backForwardList.backList ?? []).reversed(), action: browser.goBack)
@@ -216,6 +225,7 @@ private struct SidebarTopBar: View {
                             help: page?.isLoading == true ? "Stop" : "Reload", hint: keys.hint("Reload", .reload)) {
                 if page?.isLoading == true { page?.stopLoading() } else { browser.reload() }
             }
+            .onMiddleClick(duplicate)
             }
         }
         .frame(height: 40)
@@ -252,7 +262,7 @@ private struct HistoryButton: View {
             }
         } label: {
             Image(systemName: symbol)
-                .font(ChromeType(base: textSize).glyph)
+                .font(.system(size: textSize - 3, weight: items.isEmpty ? .regular : .bold))
                 .frame(width: 26, height: 26)
                 .background(.primary.opacity(hovering && !items.isEmpty ? 0.12 : 0),
                             in: .rect(cornerRadius: Radius.icon, style: .continuous))
@@ -270,6 +280,9 @@ private struct HistoryButton: View {
         .accessibilityLabel(help)
         .onHover { hovering = $0 }
         .motion(.quick, value: hovering)
+        .onMiddleClick(browser.commandMode == nil ? items.first.map { item in
+            { browser.openInNewTab(item.url, title: item.title) }
+        } : nil)
     }
 }
 
@@ -854,7 +867,7 @@ struct ItemRow: View {
         }
         // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one already
         // unloaded leaves Pinned.
-        .background { if item.kind == .tab { MiddleClickReader(action: browser.commandMode == nil ? { browser.middleClick(item) } : nil) } }
+        .onMiddleClick(item.kind == .tab && browser.commandMode == nil ? { browser.middleClick(item) } : nil)
         .overlay(alignment: item.kind == .folder ? .center : .top) {
             if targeted {
                 if item.kind == .folder {
@@ -1276,9 +1289,14 @@ func dropItems(_ drops: [SidebarDrag.Drop], into parentID: String, before before
 
 // MARK: Middle click
 
-/// A middle click (the wheel button) on this view, as Safari and Chrome close a tab with it. Taken before the window
-/// handles the click, so it works the first time on a window in the background without bringing it forward; other
-/// clicks, and middle clicks anywhere else (a link in the page), pass through.
+extension View {
+    /// A middle click (the wheel button) on this view. On a sidebar tab it closes the tab, as in Safari and Chrome;
+    /// everywhere else it opens where the click leads in a new tab, as on a link. Nil passes the click through.
+    func onMiddleClick(_ action: (() -> Void)?) -> some View {
+        background { MiddleClickReader(action: action) }
+    }
+}
+
 extension View {
     /// A sidebar row or tile's click. Not a `Button`: a button inside a `draggable` view claims the mouse-down, so
     /// drags started on it failed and a click that moved a pixel was lost. A tap gesture leaves the drag to `draggable`.
@@ -1331,6 +1349,8 @@ private struct MouseDownReader: NSViewRepresentable {
     }
 }
 
+/// Taken before the window handles the click, so it works the first time on a window in the background without
+/// bringing it forward; other clicks, and middle clicks anywhere else (a link in the page), pass through.
 struct MiddleClickReader: NSViewRepresentable {
     /// Nil while something covers the sidebar (the command bar), so the click goes to that.
     var action: (() -> Void)?

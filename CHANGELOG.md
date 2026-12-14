@@ -4,6 +4,16 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.16] - 2026-12-14
+
+### Changed
+
+- Mac: A middle click opens where a click would go in a new tab right below the open one, as on a link. Back and
+  Forward open the previous or next page, Reload opens the page again, and a command bar suggestion opens its page.
+  On a sidebar tab, a middle click still closes it.
+- Mac: Back and Forward are bold while there's a page to go to, and faint when there isn't. They darken the moment
+  you press them and go on release; holding still shows the page's history.
+
 ## [0.5.15] - 2026-12-14
 
 ### Changed

@@ -162,6 +162,10 @@ struct CommandBar: View {
                                               tint: tint)
                             }
                             .buttonStyle(.plain)
+                            .onMiddleClick(destination(of: suggestion).map { url in {
+                                browser.openInNewTab(url, below: browser.newTabAnchor)
+                                browser.commandMode = nil
+                            } })
                             .accessibilityAddTraits(index == selection ? .isSelected : [])
                             .onContinuousHover { phase in
                                 guard case .active = phase, NSEvent.mouseLocation != pointer else { return }
@@ -660,6 +664,19 @@ struct CommandBar: View {
             if mode == .split { browser.openInSplit(tab) } else { browser.activate(tab) }
         }
         browser.commandMode = nil
+    }
+
+    /// Where a suggestion leads, for a middle click; none for one that switches tabs or asks.
+    private func destination(of suggestion: Suggestion) -> URL? {
+        switch suggestion {
+        case .go(let url, _, _): url
+        case .search(let suggestion):
+            SearchInput.url(for: suggestion, searchTemplate: Preferences.searchEngine.template,
+                            schemes: SearchInput.typedSchemes)
+        case .history(let visit): visit.url
+        case .memory(let hit): hit.page.url
+        case .tab, .ask: nil
+        }
     }
 
     /// Site rules never apply to a tab opened here: only links from other apps are routed.
