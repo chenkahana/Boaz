@@ -51,7 +51,8 @@ struct ChromiumHistoryButton: NSViewRepresentable {
                 }
                 pressed = inside
             }
-            // Held past the deadline: the page's history.
+            // Held past the deadline: the page's history, unless the pointer was dragged off the button.
+            guard pressed else { return }
             pressed = false
             menu?.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: bounds.maxY), in: self)
         }

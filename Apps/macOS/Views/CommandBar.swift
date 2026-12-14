@@ -666,9 +666,11 @@ struct CommandBar: View {
         browser.commandMode = nil
     }
 
-    /// Where a suggestion leads, for a middle click; none for one that switches tabs or asks.
+    /// Where a suggestion leads, for a middle click; none for one that switches tabs or asks. None while asking, too:
+    /// an Ask result can come from another profile, and only its own opener keeps it there.
     private func destination(of suggestion: Suggestion) -> URL? {
-        switch suggestion {
+        guard !asking else { return nil }
+        return switch suggestion {
         case .go(let url, _, _): url
         case .search(let suggestion):
             SearchInput.url(for: suggestion, searchTemplate: Preferences.searchEngine.template,
