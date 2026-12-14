@@ -17,6 +17,11 @@ struct BoazApp: App {
     static let syncTaskID = "com.chenkahana.boaz.sync"
 
     init() {
+        #if DEBUG
+        // UI tests: a tip popover over the toolbar takes its controls away from XCUITest whenever TipKit decides to
+        // show it, so tests run without tips.
+        if UserDefaults.standard.bool(forKey: "BoazUITest") { Tips.hideAllTipsForTesting() }
+        #endif
         // Gesture tips: each shows once, and at most one a day, so they stay out of the way.
         try? Tips.configure([.displayFrequency(.daily)])
     }
