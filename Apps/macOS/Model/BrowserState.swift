@@ -1843,6 +1843,23 @@ final class BrowserState {
         if Preferences.skipsPinnedRemovalWarning { removePinned(tab) } else { pinnedTabToRemove = tab }
     }
 
+    /// A middle click anywhere but a sidebar tab: where it leads opens in a new tab right below the open one, in the
+    /// background, as a middle-clicked link does.
+    func openInNewTab(_ url: URL, title: String? = nil, below source: SidebarItem? = nil) {
+        openTab(url, title: title.flatMap { $0.isEmpty ? nil : $0 }, below: source ?? activeTab, inBackground: true)
+    }
+
+    #if BOAZ_CHROMIUM
+    /// The page `offset` steps back (negative) or forward in `adapter`'s history, in a new background tab.
+    func openHistoryEntryInNewTab(_ adapter: ChromiumEnginePageAdapter, offset: Int32) {
+        do {
+            guard let entry = try adapter.historySnapshot().first(where: { $0.offset == offset }),
+                  let url = URL(string: entry.url) else { return }
+            openInNewTab(url, title: entry.title)
+        } catch { model.showToast("Could not read page history: \(error.localizedDescription)") }
+    }
+    #endif
+
     func removePinned(_ tab: SidebarItem) {
         #if BOAZ_CHROMIUM
         chromiumPreviews[tab.id] = nil

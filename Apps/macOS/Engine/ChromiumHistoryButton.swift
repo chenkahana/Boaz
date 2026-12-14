@@ -9,7 +9,61 @@ struct ChromiumHistoryButton: NSViewRepresentable {
     let hint: String
     let onError: (String) -> Void
 
-    final class Coordinator: NSObject, NSMenuDelegate, NSGestureRecognizerDelegate {
+    /// Back or forward: dims and goes down as the button is pressed, steps on release, and holds for the page's
+    /// history. Its own mouse tracking instead of a press recognizer, which held every click back until release.
+    final class PressButton: NSButton {
+        static let holdDuration: TimeInterval = 0.45
+        private var hovering = false { didSet { refreshFill() } }
+        private var pressed = false { didSet { refreshFill() } }
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            isBordered = false
+            wantsLayer = true
+            layer?.cornerRadius = Radius.icon
+            layer?.cornerCurve = .continuous
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp,
+                                                                   .inVisibleRect], owner: self))
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override var isEnabled: Bool {
+            didSet { if !isEnabled { hovering = false; pressed = false } }
+        }
+
+        override func mouseEntered(with event: NSEvent) { hovering = isEnabled }
+        override func mouseExited(with event: NSEvent) { hovering = false }
+
+        override func mouseDown(with event: NSEvent) {
+            // Control-click is the history menu, as before.
+            guard isEnabled, let window, !event.modifierFlags.contains(.control) else {
+                super.mouseDown(with: event); return
+            }
+            pressed = true
+            defer { pressed = false }
+            let deadline = Date(timeIntervalSinceNow: Self.holdDuration)
+            while let next = window.nextEvent(matching: [.leftMouseUp, .leftMouseDragged], until: deadline,
+                                              inMode: .eventTracking, dequeue: true) {
+                let inside = bounds.contains(convert(next.locationInWindow, from: nil))
+                if next.type == .leftMouseUp {
+                    if inside { sendAction(action, to: target) }
+                    return
+                }
+                pressed = inside
+            }
+            // Held past the deadline: the page's history, unless the pointer was dragged off the button.
+            guard pressed else { return }
+            pressed = false
+            menu?.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: bounds.maxY), in: self)
+        }
+
+        private func refreshFill() {
+            let alpha: CGFloat = pressed ? 0.2 : hovering ? 0.12 : 0
+            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+        }
+    }
+
+    final class Coordinator: NSObject, NSMenuDelegate {
         var control: ChromiumHistoryButton
         private var menuAdapter: ChromiumEnginePageAdapter?
         init(_ control: ChromiumHistoryButton) { self.control = control }
@@ -18,17 +72,6 @@ struct ChromiumHistoryButton: NSViewRepresentable {
             do {
                 if control.forward { try control.adapter.goForward() } else { try control.adapter.goBack() }
             } catch { control.onError("Navigation failed: \(error.localizedDescription)") }
-        }
-        func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
-                               shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
-            guard let button = gestureRecognizer.view as? NSButton else { return false }
-            return button.isEnabled && !event.modifierFlags.contains(.control)
-        }
-        @objc func held(_ gesture: NSPressGestureRecognizer) {
-            guard gesture.state == .began, let button = gesture.view as? NSButton,
-                  button.isEnabled, let menu = button.menu else { return }
-            menu.popUp(positioning: nil, at: NSPoint(x: button.bounds.minX, y: button.bounds.maxY),
-                       in: button)
         }
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
@@ -68,39 +111,32 @@ struct ChromiumHistoryButton: NSViewRepresentable {
         }
     }
     func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeNSView(context: Context) -> NSButton {
-        let button = NSButton(title: "", target: context.coordinator, action: #selector(Coordinator.clicked(_:)))
-        button.isBordered = false
-        let press = NSPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.held(_:)))
-        press.buttonMask = 1
-        press.minimumPressDuration = 0.45
-        press.delaysPrimaryMouseButtonEvents = true
-        press.delegate = context.coordinator
-        button.addGestureRecognizer(press)
+    func makeNSView(context: Context) -> PressButton {
+        let button = PressButton(frame: NSRect(x: 0, y: 0, width: 26, height: 26))
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.clicked(_:))
         let menu = NSMenu(title: "Page history")
         menu.autoenablesItems = false
         menu.delegate = context.coordinator
         button.menu = menu
         return button
     }
-    func updateNSView(_ button: NSButton, context: Context) {
+    func updateNSView(_ button: PressButton, context: Context) {
         context.coordinator.control = self
+        let enabled = adapter.state.lifecycle == .active &&
+            (forward ? adapter.state.canGoForward : adapter.state.canGoBack)
+        // Bold and full ink while there's somewhere to go; light and faint when there isn't.
+        let size = ChromeType(base: context.environment.sidebarTextSize).scaled(13)
         button.image = NSImage(systemSymbolName: forward ? "chevron.right" : "chevron.left",
-                               accessibilityDescription: hint)
+                               accessibilityDescription: hint)?
+            .withSymbolConfiguration(.init(pointSize: size, weight: enabled ? .bold : .regular))
+        button.contentTintColor = enabled ? .labelColor : .tertiaryLabelColor
         button.toolTip = hint + " — Hold or Control-click for history"
         button.setAccessibilityLabel(hint)
-        button.isEnabled = adapter.state.lifecycle == .active &&
-            (forward ? adapter.state.canGoForward : adapter.state.canGoBack)
-        for gesture in button.gestureRecognizers { gesture.isEnabled = button.isEnabled }
+        button.isEnabled = enabled
         button.setFrameSize(NSSize(width: 26, height: 26))
     }
-    static func dismantleNSView(_ button: NSButton, coordinator: Coordinator) {
-        for gesture in button.gestureRecognizers {
-            gesture.isEnabled = false
-            gesture.target = nil
-            gesture.delegate = nil
-            button.removeGestureRecognizer(gesture)
-        }
+    static func dismantleNSView(_ button: PressButton, coordinator: Coordinator) {
         button.target = nil
         button.menu?.delegate = nil
         button.menu = nil
