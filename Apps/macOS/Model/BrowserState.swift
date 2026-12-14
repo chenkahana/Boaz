@@ -469,6 +469,9 @@ final class BrowserState {
     @ObservationIgnored private let pageStates: PageState.Store
     /// States waiting for their tab's page to finish loading (`pageDidFinishLoading`).
     @ObservationIgnored private var pendingRestores: [String: PageState] = [:]
+    /// Favorites and pinned tabs that Remove sends to the Archive once their page closes (`finishClose`). A close
+    /// that's cancelled or fails leaves them where they were.
+    @ObservationIgnored private var pendingRemovals: Set<String> = []
     private let maxLivePages = 10
     #if BOAZ_CHROMIUM
     /// A frozen page keeps its memory: 30 Wikipedia articles measured 3.6 GB across Boaz's processes (~110 MB each).
@@ -1228,14 +1231,17 @@ final class BrowserState {
         }
     }
 
-    /// Takes a favorite or pinned tab off the sidebar: it goes to the Archive through Today, as a closed Today tab
-    /// does, so Undo and ⌘⇧T bring it back.
+    /// A favorite or pinned tab, except one a live folder lists: its next refresh would bring it back.
+    func canRemove(_ tab: SidebarItem) -> Bool {
+        model.isPinned(tab) && model.item(tab.parentID)?.liveSource == nil
+    }
+
+    /// Takes a favorite or pinned tab off the sidebar once its page closes. It goes to the Archive as a closed Today
+    /// tab does, so Undo and ⌘⇧T bring it back where it was.
     func remove(_ tab: SidebarItem) {
-        if model.isPinned(tab), let spaceID = tab.spaceID ?? self.spaceID,
-           let today = model.sidebar.container(.unpinned, in: spaceID) {
-            model.move(tab.id, into: today.id, before: nil)
-        }
-        close(model.item(tab.id) ?? tab)
+        guard canRemove(tab) else { return }
+        pendingRemovals.insert(tab.id)
+        close(tab)
     }
 
     // MARK: Tabs
@@ -1469,7 +1475,7 @@ final class BrowserState {
     private func finishClose(_ tab: SidebarItem) {
         #if BOAZ_CHROMIUM
         chromiumPreviews[tab.id] = nil
-        if isPrivate(tab) || !model.isPinned(tab) {
+        if isPrivate(tab) || !model.isPinned(tab) || pendingRemovals.contains(tab.id) {
             // Archived: its saved look goes too. An unloaded pinned tab keeps it for its return.
             TabSnapshots.remove(tabID: tab.id, profileID: tab.profileID)
             engineChoices[tab.id] = nil
@@ -1493,6 +1499,9 @@ final class BrowserState {
         withMotion(.standard) {
             if isPrivate(tab) {
                 incognitoTabs.removeAll { $0.id == tab.id }
+            } else if pendingRemovals.remove(tab.id) != nil {
+                // Where it is now: it may have moved while its page was closing.
+                model.archive(model.item(tab.id) ?? tab)
             } else if !model.isPinned(tab) {
                 model.archive(tab)
             }
@@ -1578,7 +1587,8 @@ final class BrowserState {
         return Task {
             await rememberChromiumPageState(tabID)
             guard enginePages[tabID] === engine else { return }
-            if automatic {
+            // A close the user asked for while this one waited (`close`) goes ahead even if the page is in view.
+            if automatic, pendingChromiumCloses[tabID] == nil {
                 guard !pagesInView.contains(tabID),
                       let page = engine.adapter as? ChromiumEnginePageAdapter,
                       !page.isBusyForResidency else {
@@ -1589,7 +1599,7 @@ final class BrowserState {
             if archive { await saveChromiumArchive(tabID, engine: engine) }
             guard enginePages[tabID] === engine else { return }
             // Saving takes a moment; a page shown again meanwhile stays.
-            if automatic, pagesInView.contains(tabID) {
+            if automatic, pendingChromiumCloses[tabID] == nil, pagesInView.contains(tabID) {
                 pendingChromiumUnloads.remove(tabID)
                 return
             }
@@ -1598,6 +1608,7 @@ final class BrowserState {
             } catch {
                 pendingChromiumUnloads.remove(tabID)
                 pendingChromiumCloses[tabID] = nil
+                pendingRemovals.remove(tabID)
                 protectedTransitions[tabID] = nil
                 pendingEngineSwitches.removeValue(forKey: tabID)
                 reservedWebKitTabs.remove(tabID)
@@ -1611,7 +1622,7 @@ final class BrowserState {
     /// its tab comes back to it at once (`showChromiumSnapshot`). Never for Incognito or a page that didn't load.
     private func saveChromiumArchive(_ tabID: String, engine: EnginePage) async {
         guard pendingEngineSwitches[tabID] == nil, let tab = tab(tabID), !isPrivate(tab),
-              pendingChromiumCloses[tabID] == nil || model.isPinned(tab),
+              pendingChromiumCloses[tabID] == nil || model.isPinned(tab) && !pendingRemovals.contains(tabID),
               let page = engine.adapter as? ChromiumEnginePageAdapter, page.state.lifecycle == .active,
               !page.state.isLoading, page.state.loadFailure == nil, let url = page.state.url,
               ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
@@ -1796,6 +1807,7 @@ final class BrowserState {
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
             pendingChromiumUnloads.remove(id)
             pendingChromiumCloses[id] = nil
+            pendingRemovals.remove(id)
             protectedTransitions[id] = nil
             pendingEngineSwitches.removeValue(forKey: id)
             reservedWebKitTabs.remove(id)

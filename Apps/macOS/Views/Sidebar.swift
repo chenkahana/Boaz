@@ -438,6 +438,7 @@ private struct FavoriteTile: View {
         .sidebarPress(onMouseDown: browser.commandMode == nil) { browser.activate(tab) }
         .accessibilityLabel(tab.title ?? tab.url?.host() ?? "Favorite")
         .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityAction(named: "Remove") { browser.remove(tab) }
             .onHover { hovering = $0 }
             .help(tab.title ?? tab.url?.absoluteString ?? "")
             .draggable(SidebarDrag.Item(tab)) { SiteMonogram(url: tab.url, tint: tint, size: 28) }
@@ -795,7 +796,7 @@ struct ItemRow: View {
                 if item.kind == .tab {
                     let pinned = model.isPinned(item)
                     Button(pinned ? "Unload" : "Archive") { browser.close(item) }
-                    if pinned { Button("Remove") { browser.remove(item) } }
+                    if browser.canRemove(item) { Button("Remove") { browser.remove(item) } }
                     if !browser.isPrivate(item) {
                         Button(pinned && !model.isFavorite(item) ? "Unpin Tab" : "Pin Tab") { browser.togglePin(item) }
                         Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
@@ -1066,11 +1067,12 @@ struct TabMenu: View {
         // Close
         Button(model.isPinned(tab) ? "Unload Tab" : "Archive Tab",
                systemImage: model.isPinned(tab) ? "minus" : "xmark") { browser.close(tab) }
-        if model.isPinned(tab) {
+        if browser.canRemove(tab) {
             Button(model.isFavorite(tab) ? "Remove from Favorites" : "Remove from Pinned", systemImage: "xmark") {
                 browser.remove(tab)
             }
-        } else {
+        }
+        if !model.isPinned(tab) {
             Button("Close Other Tabs", systemImage: "xmark.square") { browser.closeOthers(tab) }
             Button("Close Tabs Below", systemImage: "arrow.down.to.line") { browser.closeBelow(tab) }
         }
