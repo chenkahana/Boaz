@@ -4,6 +4,22 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.13] - 2026-12-14
+
+### Added
+
+- Mac: In a new tab's command bar, up to three suggestions for pages already open in this space say Open in this
+  Space. Choosing one switches to that tab instead of opening the page again.
+
+## [0.5.12] - 2026-12-13
+
+### Added
+
+- Mac: A space can keep a page's full address in view. In Customize Space, set Show the full address to a regular
+  expression; pages whose address matches it (by site, path or query) show the whole address in a bar above the
+  page, whether or not you're editing it. Other pages keep showing just the site. Each space keeps its own pattern
+  on this Mac.
+
 ## [0.5.11] - 2026-12-11
 
 ### Fixed
