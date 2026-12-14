@@ -1242,8 +1242,10 @@ final class BrowserState {
     /// tab does, so Undo and ⌘⇧T bring it back where it was.
     func remove(_ tab: SidebarItem) {
         guard canRemove(tab) else { return }
-        pendingRemovals.insert(tab.id)
-        close(tab)
+        // A shared pin's live page may be in another window: that window closes it, so its beforeunload can keep it.
+        let owner = enginePages[tab.id] != nil ? self : model.openBrowsers.first { $0.enginePages[tab.id] != nil } ?? self
+        owner.pendingRemovals.insert(tab.id)
+        owner.close(tab)
     }
 
     // MARK: Tabs
