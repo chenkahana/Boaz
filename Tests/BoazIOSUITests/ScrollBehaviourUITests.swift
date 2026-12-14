@@ -44,6 +44,44 @@ final class ScrollBehaviourUITests: XCTestCase {
 
     private var barShown: Bool { newTab.exists && newTab.isHittable }
 
+    func testCollapsedTitleScalesAndStillExpandsAtAccessibilitySize() throws {
+        let title = "A long page title for checking the collapsed browser toolbar at larger accessibility text sizes"
+        app.terminate()
+        server.stop()
+        server = LocalPage(title: title)
+        try server.start()
+        var heights: [CGFloat] = []
+        for (name, category) in [("default", "UICTContentSizeCategoryL"),
+                                 ("accessibility", "UICTContentSizeCategoryAccessibilityXXXL")] {
+            app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestCollapsingBar", "YES",
+                                   "-BoazUITestOpen", "http://127.0.0.1:\(server.port)/",
+                                   "-UIPreferredContentSizeCategoryName", category]
+            app.launch()
+            XCTAssertTrue(web.waitForExistence(timeout: 30))
+            XCTAssertLessThanOrEqual(app.frame.width, 430, "Use a narrow iPhone portrait viewport")
+            let firstParagraph = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Paragraph 1.'")).firstMatch
+            XCTAssertTrue(firstParagraph.waitForExistence(timeout: 30), "The long page must be loaded before scrolling")
+            XCTAssertTrue(waitUntil(20) { self.barShown }, "Expanded toolbar must start visible")
+            let button = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            for _ in 0..<3 {
+                if button.exists && button.isHittable { break }
+                web.swipeUp()
+            }
+            XCTAssertTrue(waitUntil(15) { button.exists && button.isHittable }, "Collapsed title was not accessible")
+            XCTAssertEqual(button.label, title)
+            XCTAssertTrue(app.frame.contains(button.frame), "Collapsed title button extends off-screen")
+            heights.append(button.frame.height)
+            attach("CK-256 collapsed title \(name)")
+            button.tap()
+            XCTAssertTrue(waitUntil(15) { self.barShown && !(button.exists && button.isHittable) },
+                          "Tapping the collapsed title must restore the toolbar")
+            attach("CK-256 expanded toolbar \(name)")
+            app.terminate()
+        }
+        XCTAssertEqual(heights.count, 2)
+        XCTAssertGreaterThan(heights[1], heights[0], "The accessibility-size title needs a taller strip")
+    }
+
     func testBarCollapsesDownReturnsUpAndPullReloads() throws {
         XCTAssertTrue(web.waitForExistence(timeout: 30), "The page view never appeared")
         XCTAssertTrue(waitUntil(30) { self.server.requests(for: "/") >= 1 }, "The page was never requested")
