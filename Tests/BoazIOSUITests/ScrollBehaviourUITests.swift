@@ -62,16 +62,19 @@ final class ScrollBehaviourUITests: XCTestCase {
             let firstParagraph = app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Paragraph 1.'")).firstMatch
             XCTAssertTrue(firstParagraph.waitForExistence(timeout: 30), "The long page must be loaded before scrolling")
             XCTAssertTrue(waitUntil(20) { self.barShown }, "Expanded toolbar must start visible")
-            let button = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            let button = app.descendants(matching: .any).matching(identifier: "boaz.collapsedPageTitle").firstMatch
             for _ in 0..<3 {
                 if button.exists && button.isHittable { break }
                 web.swipeUp()
             }
-            XCTAssertTrue(waitUntil(15) { button.exists && button.isHittable }, "Collapsed title was not accessible")
+            let exposed = waitUntil(15) { button.exists }
+            attach("CK-256 collapsed title \(name)")
+            XCTAssertTrue(exposed, "Collapsed title is missing from the accessibility tree")
+            XCTAssertEqual(button.elementType, .button)
+            XCTAssertTrue(button.isHittable, "Collapsed title is exposed but cannot be tapped")
             XCTAssertEqual(button.label, title)
             XCTAssertTrue(app.frame.contains(button.frame), "Collapsed title button extends off-screen")
             heights.append(button.frame.height)
-            attach("CK-256 collapsed title \(name)")
             button.tap()
             XCTAssertTrue(waitUntil(15) { self.barShown && !(button.exists && button.isHittable) },
                           "Tapping the collapsed title must restore the toolbar")
