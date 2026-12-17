@@ -222,8 +222,9 @@ private final class ChromiumApplication: NSObject {
         runtime.reopenRequested = { [weak self] in
             Task { @MainActor in await self?.reopen() }
         }
-        runtime.downloadsChanged = { [weak self] progress in
-            self?.windows.forEach { if $0.browser.downloadProgress != progress { $0.browser.downloadProgress = progress } }
+        runtime.downloadsChanged = { [weak self] in
+            guard let self else { return }
+            windows.forEach(showDownloadProgress)
         }
         runtime.downloadStarted = { [weak self] profile, filename in
             // Only a window whose Library lists the download: the clicked one if it shows the profile, else another.
@@ -583,8 +584,13 @@ private final class ChromiumApplication: NSObject {
 
     /// Lets `window` show the spaces of every profile: the first switch to a space of a profile it hasn't shown
     /// opens that profile's browser in it, then goes on.
+    private func showDownloadProgress(in window: ChromiumAppWindow) {
+        let progress = runtime.downloadProgress(includingPrivate: window.profile.identity.isPrivate)
+        if window.browser.downloadProgress != progress { window.browser.downloadProgress = progress }
+    }
+
     private func adopt(_ window: ChromiumAppWindow) {
-        window.browser.downloadProgress = runtime.downloadProgress
+        showDownloadProgress(in: window)
         window.browser.chromiumProfileShown = { [weak self] in self?.runtime.offerPendingThrows(of: $0) }
         if let profile = window.browser.chromiumProfileIdentity { runtime.offerPendingThrows(of: profile) }
         window.browser.openChromiumProfile = { [weak self, weak window] profileID, then in

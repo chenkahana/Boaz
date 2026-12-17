@@ -34,6 +34,8 @@ struct DownloadFlightLayer: View {
                     ThrownFile(filename: flight.filename,
                                from: flight.origin ?? CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2),
                                basket: basket(in: proxy.size), reduceMotion: reduceMotion) { fromRight in
+                        // Dropped in the air by a profile switch: the basket now belongs to another profile.
+                        guard browser.downloadFlights.contains(where: { $0.id == flight.id }) else { return }
                         browser.catchTilt = fromRight ? 1 : -1
                         browser.downloadArrivals += 1
                         browser.downloadFlights.removeAll { $0.id == flight.id }

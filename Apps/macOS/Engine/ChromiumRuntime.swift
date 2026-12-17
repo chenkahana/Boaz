@@ -34,8 +34,8 @@ final class ChromiumRuntime {
     /// A download began (not one already in the profile's history), once Chromium has named its file. Returns
     /// whether a window showed it; if none did, the next update of that download asks again.
     var downloadStarted: ((EngineProfileIdentity, String) -> Bool)?
-    /// Every profile's in-progress downloads taken together, after each change; nil once none is running.
-    var downloadsChanged: ((DownloadProgress?) -> Void)?
+    /// A download changed: windows read `downloadProgress(includingPrivate:)` again.
+    var downloadsChanged: (() -> Void)?
 
     private static weak var callbackOwner: ChromiumRuntime?
     private var downloads: [BoazHostProfile: ChromiumDownloads] = [:]
@@ -215,7 +215,7 @@ final class ChromiumRuntime {
                     model.update(copied)
                     // Chromium names the file a moment after creating the download; history arrives complete.
                     if !copied.removed { owner.offerThrow(copied, in: model, of: prepared.identity) }
-                    owner.downloadsChanged?(owner.downloadProgress)
+                    owner.downloadsChanged?()
                 }
             }
         }
@@ -775,10 +775,12 @@ final class ChromiumRuntime {
         model.announced.insert(download.id)
     }
 
-    /// Every profile's running downloads together, as `downloadsChanged` last reported them.
-    var downloadProgress: DownloadProgress? {
+    /// The running downloads of every profile together. A private session's count only in private windows, so a
+    /// regular window never shows its activity.
+    func downloadProgress(includingPrivate: Bool) -> DownloadProgress? {
         // Named ones only: a download is thrown once it has a name, and the ring waits for that throw to land.
-        let running = downloads.values.flatMap(\.items.values).filter {
+        let running = downloads.filter { includingPrivate || preparedProfiles[$0.key]?.identity.isPrivate == false }
+            .values.flatMap(\.items.values).filter {
             $0.state == BOAZ_DOWNLOAD_PROGRESS && !$0.filename.isEmpty
         }
         guard !running.isEmpty else { return nil }
@@ -847,7 +849,7 @@ final class ChromiumRuntime {
         preparedProfiles.removeValue(forKey: profile.handle)
         blockingConfigurations.removeValue(forKey: profile.handle)
         downloads.removeValue(forKey: profile.handle)?.dispose()
-        downloadsChanged?(downloadProgress)
+        downloadsChanged?()
     }
 
     private final class ProfileRequest {
