@@ -228,7 +228,9 @@ private final class ChromiumApplication: NSObject {
         runtime.downloadStarted = { [weak self] profile, filename in
             // Only a window whose Library lists the download: the clicked one if it shows the profile, else another.
             let windows = self?.windows.filter { $0.browser.chromiumProfileIdentity == profile } ?? []
-            (windows.first { $0.window.isKeyWindow } ?? windows.first)?.browser.downloadStarted(filename: filename)
+            guard let window = windows.first(where: { $0.window.isKeyWindow }) ?? windows.first else { return false }
+            window.browser.downloadStarted(filename: filename)
+            return true
         }
         runtime.askAboutPage = { [weak self] page, selection in
             self?.windows.forEach { $0.browser.askAboutPage(page, selection: selection) }
