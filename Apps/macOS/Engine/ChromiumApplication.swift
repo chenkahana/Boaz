@@ -222,6 +222,17 @@ private final class ChromiumApplication: NSObject {
         runtime.reopenRequested = { [weak self] in
             Task { @MainActor in await self?.reopen() }
         }
+        runtime.downloadsChanged = { [weak self] in
+            guard let self else { return }
+            windows.forEach(showDownloadProgress)
+        }
+        runtime.downloadStarted = { [weak self] profile, filename in
+            // Only a window whose Library lists the download: the clicked one if it shows the profile, else another.
+            let windows = self?.windows.filter { $0.browser.chromiumProfileIdentity == profile } ?? []
+            guard let window = windows.first(where: { $0.window.isKeyWindow }) ?? windows.first else { return false }
+            window.browser.downloadStarted(filename: filename)
+            return true
+        }
         runtime.askAboutPage = { [weak self] page, selection in
             self?.windows.forEach { $0.browser.askAboutPage(page, selection: selection) }
         }
@@ -573,7 +584,15 @@ private final class ChromiumApplication: NSObject {
 
     /// Lets `window` show the spaces of every profile: the first switch to a space of a profile it hasn't shown
     /// opens that profile's browser in it, then goes on.
+    private func showDownloadProgress(in window: ChromiumAppWindow) {
+        let progress = runtime.downloadProgress(for: window.profile.identity)
+        if window.browser.downloadProgress != progress { window.browser.downloadProgress = progress }
+    }
+
     private func adopt(_ window: ChromiumAppWindow) {
+        showDownloadProgress(in: window)
+        window.browser.chromiumProfileShown = { [weak self] in self?.runtime.offerPendingThrows(of: $0) }
+        if let profile = window.browser.chromiumProfileIdentity { runtime.offerPendingThrows(of: profile) }
         window.browser.openChromiumProfile = { [weak self, weak window] profileID, then in
             guard let self, let window, !window.finished, !window.profile.identity.isPrivate,
                   !window.hasBrowser(for: profileID) else { return false }

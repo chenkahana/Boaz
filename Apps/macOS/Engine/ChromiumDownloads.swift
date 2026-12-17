@@ -37,6 +37,8 @@ final class ChromiumDownloadSnapshotCollector {
 final class ChromiumDownloads {
     private(set) var items: [UInt64: ChromiumDownload] = [:]
     var error: String?
+    /// Downloads already flown to the Library button (`ChromiumRuntime.downloadStarted`).
+    @ObservationIgnored var announced = Set<UInt64>()
     @ObservationIgnored var perform: ((UInt64, BoazHostDownloadAction) throws -> Void)?
 
     func update(_ download: ChromiumDownload) {

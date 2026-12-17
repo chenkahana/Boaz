@@ -31,6 +31,11 @@ final class ChromiumRuntime {
     var passwordSubmission: ((ChromiumEnginePageAdapter, ChromiumCapturedDocument, URL, String, String) -> Void)?
     var passwordFocus: ((ChromiumEnginePageAdapter, UInt64, ChromiumCapturedDocument?, CGRect) -> Void)?
     var protectedMedia: ((BoazHostPage, UInt64, EngineProfileIdentity, ProtectedMediaService.KeySystem) -> Void)?
+    /// A download began (not one already in the profile's history), once Chromium has named its file. Returns
+    /// whether a window showed it; if none did, the next update of that download asks again.
+    var downloadStarted: ((EngineProfileIdentity, String) -> Bool)?
+    /// A download changed: windows read `downloadProgress(for:)` again.
+    var downloadsChanged: (() -> Void)?
 
     private static weak var callbackOwner: ChromiumRuntime?
     private var downloads: [BoazHostProfile: ChromiumDownloads] = [:]
@@ -205,8 +210,12 @@ final class ChromiumRuntime {
                 let owner = Unmanaged<ChromiumRuntime>.fromOpaque(context).takeUnretainedValue()
                 let copied = ChromiumDownload(pointer.pointee)
                 DispatchQueue.main.async { [weak owner] in
-                    guard let owner, !owner.stopped, owner.preparedProfiles[profile] != nil else { return }
-                    owner.downloadModel(profile).update(copied)
+                    guard let owner, !owner.stopped, let prepared = owner.preparedProfiles[profile] else { return }
+                    let model = owner.downloadModel(profile)
+                    model.update(copied)
+                    // Chromium names the file a moment after creating the download; history arrives complete.
+                    if !copied.removed { owner.offerThrow(copied, in: model, of: prepared.identity) }
+                    owner.downloadsChanged?()
                 }
             }
         }
@@ -753,6 +762,37 @@ final class ChromiumRuntime {
         return model
     }
 
+    /// Offers again the throws of `identity`'s running downloads that no window could show, now that one may.
+    func offerPendingThrows(of identity: EngineProfileIdentity) {
+        for (profile, model) in downloads where preparedProfiles[profile]?.identity == identity {
+            model.items.values.forEach { offerThrow($0, in: model, of: identity) }
+        }
+    }
+
+    private func offerThrow(_ download: ChromiumDownload, in model: ChromiumDownloads, of identity: EngineProfileIdentity) {
+        guard download.state == BOAZ_DOWNLOAD_PROGRESS, !download.filename.isEmpty,
+              !model.announced.contains(download.id), downloadStarted?(identity, download.filename) == true else { return }
+        model.announced.insert(download.id)
+    }
+
+    /// The running downloads of every regular profile together, plus those of `viewer` when it is a private
+    /// session, so no window shows another private session's activity.
+    func downloadProgress(for viewer: EngineProfileIdentity) -> DownloadProgress? {
+        // Named ones only: a download is thrown once it has a name, and the ring waits for that throw to land.
+        let running = downloads.filter { profile, _ in
+            preparedProfiles[profile].map { !$0.identity.isPrivate || $0.identity == viewer } ?? false
+        }
+            .values.flatMap(\.items.values).filter {
+            $0.state == BOAZ_DOWNLOAD_PROGRESS && !$0.filename.isEmpty
+        }
+        guard !running.isEmpty else { return nil }
+        guard running.allSatisfy({ $0.total > 0 }) else { return DownloadProgress(fraction: nil) }
+        // Summed as Double: two servers claiming huge sizes would overflow Int64 and trap.
+        let received = running.reduce(0.0) { $0 + Double(max($1.received, 0)) }
+        let total = running.reduce(0.0) { $0 + Double(max($1.total, $1.received)) }
+        return DownloadProgress(fraction: received / total)
+    }
+
     private func downloadModel(_ profile: BoazHostProfile) -> ChromiumDownloads {
         if let model = downloads[profile] { return model }
         let model = ChromiumDownloads()
@@ -811,6 +851,7 @@ final class ChromiumRuntime {
         preparedProfiles.removeValue(forKey: profile.handle)
         blockingConfigurations.removeValue(forKey: profile.handle)
         downloads.removeValue(forKey: profile.handle)?.dispose()
+        downloadsChanged?()
     }
 
     private final class ProfileRequest {

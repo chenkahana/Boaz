@@ -4,6 +4,16 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.21] - 2026-12-17
+
+### Added
+
+- Mac: Starting a download shows where it went. The file's icon is flicked from where you clicked, tumbles through a
+  quick arc and drops into the Library button at the bottom left of the sidebar, which tips toward the throw and
+  bounces back. With Reduce Motion on, the button only dims for a moment.
+- Mac: A thin ring around the Library button shows how far your downloads have got. It fills as they arrive, spins
+  while a size is unknown, and closes and blooms out when the last one finishes.
+
 ## [0.5.20] - 2026-12-17
 
 ### Fixed

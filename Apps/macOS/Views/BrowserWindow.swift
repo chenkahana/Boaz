@@ -76,6 +76,8 @@ struct BrowserWindow: View {
             }
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
+        .coordinateSpace(.named(DownloadFlight.space))
+        .overlay { DownloadFlightLayer() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(browser.isIncognito ? "Incognito window" : "Boaz window")
         .accessibilityIdentifier(browser.isIncognito ? "screen.incognito" : "screen.browser")
@@ -642,6 +644,10 @@ struct HoverIconButton: View {
     let help: String
     var hint: String?
     var size: CGFloat = 26
+    /// Each change plays a catch on the symbol (`BasketCatch`).
+    var bounce = 0
+    /// Which way the catch tips the symbol (`BasketCatch.tilt`).
+    var tilt = 1.0
     let action: () -> Void
     @State private var hovering = false
 
@@ -649,6 +655,7 @@ struct HoverIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
+                .modifier(BasketCatch(trigger: bounce, tilt: tilt))
                 .frame(width: size, height: size)
                 .background(.primary.opacity(hovering ? 0.12 : 0), in: .rect(cornerRadius: Radius.icon, style: .continuous))
                 .contentShape(Rectangle())

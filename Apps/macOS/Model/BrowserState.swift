@@ -146,6 +146,18 @@ final class BrowserState {
     /// The Library popover (Media, Downloads, Spaces, Archive), opened from the sidebar's bottom-left
     /// button or the Downloads… menu item; always opens on the Downloads pane.
     var libraryPanelPresented = false
+    /// Downloads flying from the click that started them to the Library button (`DownloadFlightLayer`).
+    var downloadFlights: [DownloadFlight] = []
+    /// Bumped as each flight lands, so the Library button bounces to take it.
+    var downloadArrivals = 0
+    /// Which way the basket tips as the last one lands: 1 when it came from the right, -1 from the left.
+    var catchTilt = 1.0
+    /// The downloads running now, shown as a ring around the Library button (`DownloadRing`).
+    var downloadProgress: DownloadProgress?
+    /// The Library button's frame in `DownloadFlight.space` while a sidebar shows it.
+    @ObservationIgnored var libraryButtonFrame: CGRect?
+    /// The last mouse-down in this window, in `DownloadFlight.space`: where a download it starts flies from.
+    @ObservationIgnored var lastClick: (point: CGPoint, time: ContinuousClock.Instant)?
     private(set) var incognitoTabs: [SidebarItem] = []
     /// The load each tab's page shows as failed. Kept here so ⌘R retries a refused address as Try Again does.
     var loadFailures: [String: LoadFailure] = [:]
@@ -349,7 +361,16 @@ final class BrowserState {
     }
 
     /// The profile whose Chromium browser is in front in this window: the current space's, or the private session.
-    var chromiumProfileIdentity: EngineProfileIdentity?
+    var chromiumProfileIdentity: EngineProfileIdentity? {
+        // A throw in the air belongs to the profile it came from, whose Library this window no longer shows.
+        didSet {
+            guard chromiumProfileIdentity != oldValue else { return }
+            downloadFlights.removeAll()
+            if let chromiumProfileIdentity { chromiumProfileShown?(chromiumProfileIdentity) }
+        }
+    }
+    /// The window now shows `profile`, so it can take that profile's throws that no window could.
+    @ObservationIgnored var chromiumProfileShown: ((EngineProfileIdentity) -> Void)?
     @ObservationIgnored var chromiumSpaceChanged: (() -> Void)?
     /// A window shows the spaces of every profile, as in Arc, each with its own Chromium browser (its cookies,
     /// extensions and pages), opened the first time one of its spaces shows. This opens `profileID`'s and then
