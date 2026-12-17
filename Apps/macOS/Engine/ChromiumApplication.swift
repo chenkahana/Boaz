@@ -585,6 +585,8 @@ private final class ChromiumApplication: NSObject {
     /// opens that profile's browser in it, then goes on.
     private func adopt(_ window: ChromiumAppWindow) {
         window.browser.downloadProgress = runtime.downloadProgress
+        window.browser.chromiumProfileShown = { [weak self] in self?.runtime.offerPendingThrows(of: $0) }
+        if let profile = window.browser.chromiumProfileIdentity { runtime.offerPendingThrows(of: profile) }
         window.browser.openChromiumProfile = { [weak self, weak window] profileID, then in
             guard let self, let window, !window.finished, !window.profile.identity.isPrivate,
                   !window.hasBrowser(for: profileID) else { return false }

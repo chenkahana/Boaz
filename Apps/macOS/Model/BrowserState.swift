@@ -363,8 +363,14 @@ final class BrowserState {
     /// The profile whose Chromium browser is in front in this window: the current space's, or the private session.
     var chromiumProfileIdentity: EngineProfileIdentity? {
         // A throw in the air belongs to the profile it came from, whose Library this window no longer shows.
-        didSet { if chromiumProfileIdentity != oldValue { downloadFlights.removeAll() } }
+        didSet {
+            guard chromiumProfileIdentity != oldValue else { return }
+            downloadFlights.removeAll()
+            if let chromiumProfileIdentity { chromiumProfileShown?(chromiumProfileIdentity) }
+        }
     }
+    /// The window now shows `profile`, so it can take that profile's throws that no window could.
+    @ObservationIgnored var chromiumProfileShown: ((EngineProfileIdentity) -> Void)?
     @ObservationIgnored var chromiumSpaceChanged: (() -> Void)?
     /// A window shows the spaces of every profile, as in Arc, each with its own Chromium browser (its cookies,
     /// extensions and pages), opened the first time one of its spaces shows. This opens `profileID`'s and then

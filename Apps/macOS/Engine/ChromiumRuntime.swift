@@ -214,11 +214,7 @@ final class ChromiumRuntime {
                     let model = owner.downloadModel(profile)
                     model.update(copied)
                     // Chromium names the file a moment after creating the download; history arrives complete.
-                    if copied.state == BOAZ_DOWNLOAD_PROGRESS, !copied.removed, !copied.filename.isEmpty,
-                       !model.announced.contains(copied.id),
-                       owner.downloadStarted?(prepared.identity, copied.filename) == true {
-                        model.announced.insert(copied.id)
-                    }
+                    if !copied.removed { owner.offerThrow(copied, in: model, of: prepared.identity) }
                     owner.downloadsChanged?(owner.downloadProgress)
                 }
             }
@@ -764,6 +760,19 @@ final class ChromiumRuntime {
             collector.items.forEach { model.update($0) }
         } catch { model.error = "Downloads could not be refreshed. Please try again." }
         return model
+    }
+
+    /// Offers again the throws of `identity`'s running downloads that no window could show, now that one may.
+    func offerPendingThrows(of identity: EngineProfileIdentity) {
+        for (profile, model) in downloads where preparedProfiles[profile]?.identity == identity {
+            model.items.values.forEach { offerThrow($0, in: model, of: identity) }
+        }
+    }
+
+    private func offerThrow(_ download: ChromiumDownload, in model: ChromiumDownloads, of identity: EngineProfileIdentity) {
+        guard download.state == BOAZ_DOWNLOAD_PROGRESS, !download.filename.isEmpty,
+              !model.announced.contains(download.id), downloadStarted?(identity, download.filename) == true else { return }
+        model.announced.insert(download.id)
     }
 
     /// Every profile's running downloads together, as `downloadsChanged` last reported them.
