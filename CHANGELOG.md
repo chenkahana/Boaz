@@ -11,6 +11,8 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: Starting a download shows where it went. A ball is thrown from where you clicked, arcs through the air and
   drops into the Library button at the bottom left of the sidebar, which gives under it and bounces back. With
   Reduce Motion on, the button only dims for a moment.
+- Mac: A thin ring around the Library button shows how far your downloads have got. It fills as they arrive, spins
+  while a size is unknown, and closes and fades out when the last one finishes.
 
 ## [0.5.19] - 2026-12-14
 

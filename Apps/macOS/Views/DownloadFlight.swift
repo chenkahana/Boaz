@@ -207,3 +207,74 @@ private struct ClickRecorder: NSViewRepresentable {
         }
     }
 }
+
+/// Every running download taken together: the share received so far, or nil while a size is still unknown.
+struct DownloadProgress: Equatable {
+    var fraction: Double?
+
+    var spoken: String {
+        fraction.map { "Downloading, \($0.formatted(.percent.precision(.fractionLength(0))))" } ?? "Downloading"
+    }
+}
+
+/// A thin ring around the Library button while downloads run. It waits for the thrown ball to land (`held`), fills
+/// as bytes arrive, spins while the size is unknown, and when the last download ends it closes and fades out.
+struct DownloadRing: View {
+    let progress: DownloadProgress?
+    let held: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    /// What the ring draws: nil spins.
+    @State private var drawn: Double?
+    @State private var finishing: Task<Void, Never>?
+
+    private static let fill = Animation.spring(duration: 0.45, bounce: 0)
+
+    var body: some View {
+        ZStack {
+            if visible {
+                Circle().stroke(.primary.opacity(0.14), lineWidth: 2)
+                if let drawn {
+                    Circle().trim(from: 0, to: max(drawn, 0.04))
+                        .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                } else if reduceMotion {
+                    Circle().stroke(Color.accentColor.opacity(0.5), lineWidth: 2)
+                } else {
+                    TimelineView(.animation) { context in
+                        Circle().trim(from: 0, to: 0.28)
+                            .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                            .rotationEffect(.degrees(context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1) * 360))
+                    }
+                }
+            }
+        }
+        .frame(width: 22, height: 22)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onChange(of: progress, initial: true) { update() }
+        .onChange(of: held) { update() }
+    }
+
+    private func update() {
+        if let progress {
+            guard !held else { return }
+            finishing?.cancel()
+            finishing = nil
+            if !visible {
+                // It appears empty and fills from there, rather than popping in part full.
+                drawn = progress.fraction.map { _ in 0 }
+                withAnimation(.easeOut(duration: 0.2)) { visible = true }
+            }
+            withAnimation(Self.fill) { drawn = progress.fraction }
+        } else if visible, finishing == nil {
+            finishing = Task { @MainActor in
+                withAnimation(Self.fill) { drawn = 1 }
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.3)) { visible = false }
+                finishing = nil
+            }
+        }
+    }
+}

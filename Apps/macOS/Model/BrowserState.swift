@@ -150,6 +150,8 @@ final class BrowserState {
     var downloadFlights: [DownloadFlight] = []
     /// Bumped as each flight lands, so the Library button bounces to take it.
     var downloadArrivals = 0
+    /// The downloads running now, shown as a ring around the Library button (`DownloadRing`).
+    var downloadProgress: DownloadProgress?
     /// The Library button's frame in `DownloadFlight.space` while a sidebar shows it.
     @ObservationIgnored var libraryButtonFrame: CGRect?
     /// The last mouse-down in this window, in `DownloadFlight.space`: where a download it starts flies from.

@@ -33,6 +33,8 @@ final class ChromiumRuntime {
     var protectedMedia: ((BoazHostPage, UInt64, EngineProfileIdentity, ProtectedMediaService.KeySystem) -> Void)?
     /// A download began (not one already in the profile's history).
     var downloadStarted: ((EngineProfileIdentity) -> Void)?
+    /// Every profile's in-progress downloads taken together, after each change; nil once none is running.
+    var downloadsChanged: ((DownloadProgress?) -> Void)?
 
     private static weak var callbackOwner: ChromiumRuntime?
     private var downloads: [BoazHostProfile: ChromiumDownloads] = [:]
@@ -214,6 +216,7 @@ final class ChromiumRuntime {
                     let started = copied.state == BOAZ_DOWNLOAD_PROGRESS && !copied.removed
                         && model.announced.insert(copied.id).inserted
                     if started { owner.downloadStarted?(prepared.identity) }
+                    owner.downloadsChanged?(owner.downloadProgress)
                 }
             }
         }
@@ -760,6 +763,15 @@ final class ChromiumRuntime {
         return model
     }
 
+    private var downloadProgress: DownloadProgress? {
+        let running = downloads.values.flatMap(\.items.values).filter { $0.state == BOAZ_DOWNLOAD_PROGRESS }
+        guard !running.isEmpty else { return nil }
+        guard running.allSatisfy({ $0.total > 0 }) else { return DownloadProgress(fraction: nil) }
+        let received = running.reduce(Int64(0)) { $0 + max($1.received, 0) }
+        let total = running.reduce(Int64(0)) { $0 + max($1.total, $1.received) }
+        return DownloadProgress(fraction: Double(received) / Double(total))
+    }
+
     private func downloadModel(_ profile: BoazHostProfile) -> ChromiumDownloads {
         if let model = downloads[profile] { return model }
         let model = ChromiumDownloads()
@@ -818,6 +830,7 @@ final class ChromiumRuntime {
         preparedProfiles.removeValue(forKey: profile.handle)
         blockingConfigurations.removeValue(forKey: profile.handle)
         downloads.removeValue(forKey: profile.handle)?.dispose()
+        downloadsChanged?(downloadProgress)
     }
 
     private final class ProfileRequest {

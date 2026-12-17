@@ -222,6 +222,9 @@ private final class ChromiumApplication: NSObject {
         runtime.reopenRequested = { [weak self] in
             Task { @MainActor in await self?.reopen() }
         }
+        runtime.downloadsChanged = { [weak self] progress in
+            self?.windows.forEach { if $0.browser.downloadProgress != progress { $0.browser.downloadProgress = progress } }
+        }
         runtime.downloadStarted = { [weak self] profile in
             // The window that was clicked; failing that, one showing the profile.
             guard let windows = self?.windows else { return }

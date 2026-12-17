@@ -1510,6 +1510,8 @@ private struct SidebarBottomBar: View {
                             bounce: browser.downloadArrivals) {
                 browser.libraryPanelPresented = true
             }
+            .overlay { DownloadRing(progress: browser.downloadProgress, held: !browser.downloadFlights.isEmpty) }
+            .accessibilityValue(browser.downloadProgress.map(\.spoken) ?? "")
             .accessibilityIdentifier("sidebar.libraryButton")
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(DownloadFlight.space)) } action: {
                 browser.libraryButtonFrame = $0
