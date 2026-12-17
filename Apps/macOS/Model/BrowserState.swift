@@ -146,6 +146,14 @@ final class BrowserState {
     /// The Library popover (Media, Downloads, Spaces, Archive), opened from the sidebar's bottom-left
     /// button or the Downloads… menu item; always opens on the Downloads pane.
     var libraryPanelPresented = false
+    /// Downloads flying from the click that started them to the Library button (`DownloadFlightLayer`).
+    var downloadFlights: [DownloadFlight] = []
+    /// Bumped as each flight lands, so the Library button bounces to take it.
+    var downloadArrivals = 0
+    /// The Library button's frame in `DownloadFlight.space` while a sidebar shows it.
+    @ObservationIgnored var libraryButtonFrame: CGRect?
+    /// The last mouse-down in this window, in `DownloadFlight.space`: where a download it starts flies from.
+    @ObservationIgnored var lastClick: (point: CGPoint, time: ContinuousClock.Instant)?
     private(set) var incognitoTabs: [SidebarItem] = []
     /// The load each tab's page shows as failed. Kept here so ⌘R retries a refused address as Try Again does.
     var loadFailures: [String: LoadFailure] = [:]

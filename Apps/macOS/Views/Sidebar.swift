@@ -1506,10 +1506,15 @@ private struct SidebarBottomBar: View {
     var body: some View {
         @Bindable var browser = browser
         HStack(spacing: 4) {
-            HoverIconButton(symbol: "tray.full", help: "Library", hint: model.keyBindings.hint("Library", .showArchive)) {
+            HoverIconButton(symbol: "tray.full", help: "Library", hint: model.keyBindings.hint("Library", .showArchive),
+                            bounce: browser.downloadArrivals) {
                 browser.libraryPanelPresented = true
             }
             .accessibilityIdentifier("sidebar.libraryButton")
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(DownloadFlight.space)) } action: {
+                browser.libraryButtonFrame = $0
+            }
+            .onDisappear { browser.libraryButtonFrame = nil }
             .popover(isPresented: $browser.libraryPanelPresented, arrowEdge: .trailing) {
                 LibraryPanel().environment(model).environment(browser)
             }

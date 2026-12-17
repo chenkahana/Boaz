@@ -4,6 +4,14 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.20] - 2026-12-17
+
+### Added
+
+- Mac: Starting a download shows where it went. The file's icon pops up where you clicked, arcs into the Library
+  button at the bottom left of the sidebar, and the button bounces as it lands. With Reduce Motion on, only the
+  button reacts.
+
 ## [0.5.19] - 2026-12-14
 
 ### Changed

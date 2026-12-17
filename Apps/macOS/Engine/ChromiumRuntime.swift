@@ -31,6 +31,8 @@ final class ChromiumRuntime {
     var passwordSubmission: ((ChromiumEnginePageAdapter, ChromiumCapturedDocument, URL, String, String) -> Void)?
     var passwordFocus: ((ChromiumEnginePageAdapter, UInt64, ChromiumCapturedDocument?, CGRect) -> Void)?
     var protectedMedia: ((BoazHostPage, UInt64, EngineProfileIdentity, ProtectedMediaService.KeySystem) -> Void)?
+    /// A download began (not one already in the profile's history), once Chromium has named its file.
+    var downloadStarted: ((EngineProfileIdentity, String) -> Void)?
 
     private static weak var callbackOwner: ChromiumRuntime?
     private var downloads: [BoazHostProfile: ChromiumDownloads] = [:]
@@ -205,8 +207,13 @@ final class ChromiumRuntime {
                 let owner = Unmanaged<ChromiumRuntime>.fromOpaque(context).takeUnretainedValue()
                 let copied = ChromiumDownload(pointer.pointee)
                 DispatchQueue.main.async { [weak owner] in
-                    guard let owner, !owner.stopped, owner.preparedProfiles[profile] != nil else { return }
-                    owner.downloadModel(profile).update(copied)
+                    guard let owner, !owner.stopped, let prepared = owner.preparedProfiles[profile] else { return }
+                    let model = owner.downloadModel(profile)
+                    model.update(copied)
+                    // Chromium names the file a moment after creating the download; history arrives complete.
+                    let started = copied.state == BOAZ_DOWNLOAD_PROGRESS && !copied.removed && !copied.filename.isEmpty
+                        && model.announced.insert(copied.id).inserted
+                    if started { owner.downloadStarted?(prepared.identity, copied.filename) }
                 }
             }
         }

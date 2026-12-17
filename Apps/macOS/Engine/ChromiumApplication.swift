@@ -222,6 +222,12 @@ private final class ChromiumApplication: NSObject {
         runtime.reopenRequested = { [weak self] in
             Task { @MainActor in await self?.reopen() }
         }
+        runtime.downloadStarted = { [weak self] profile, filename in
+            // The window that was clicked; failing that, one showing the profile.
+            guard let windows = self?.windows else { return }
+            let window = windows.first { $0.window.isKeyWindow } ?? windows.first { $0.browser.chromiumProfileIdentity == profile }
+            window?.browser.downloadStarted(filename: filename)
+        }
         runtime.askAboutPage = { [weak self] page, selection in
             self?.windows.forEach { $0.browser.askAboutPage(page, selection: selection) }
         }
