@@ -31,8 +31,8 @@ final class ChromiumRuntime {
     var passwordSubmission: ((ChromiumEnginePageAdapter, ChromiumCapturedDocument, URL, String, String) -> Void)?
     var passwordFocus: ((ChromiumEnginePageAdapter, UInt64, ChromiumCapturedDocument?, CGRect) -> Void)?
     var protectedMedia: ((BoazHostPage, UInt64, EngineProfileIdentity, ProtectedMediaService.KeySystem) -> Void)?
-    /// A download began (not one already in the profile's history).
-    var downloadStarted: ((EngineProfileIdentity) -> Void)?
+    /// A download began (not one already in the profile's history), once Chromium has named its file.
+    var downloadStarted: ((EngineProfileIdentity, String) -> Void)?
     /// Every profile's in-progress downloads taken together, after each change; nil once none is running.
     var downloadsChanged: ((DownloadProgress?) -> Void)?
 
@@ -212,10 +212,10 @@ final class ChromiumRuntime {
                     guard let owner, !owner.stopped, let prepared = owner.preparedProfiles[profile] else { return }
                     let model = owner.downloadModel(profile)
                     model.update(copied)
-                    // History arrives complete, so only a download made now is in progress the first time it's seen.
-                    let started = copied.state == BOAZ_DOWNLOAD_PROGRESS && !copied.removed
+                    // Chromium names the file a moment after creating the download; history arrives complete.
+                    let started = copied.state == BOAZ_DOWNLOAD_PROGRESS && !copied.removed && !copied.filename.isEmpty
                         && model.announced.insert(copied.id).inserted
-                    if started { owner.downloadStarted?(prepared.identity) }
+                    if started { owner.downloadStarted?(prepared.identity, copied.filename) }
                     owner.downloadsChanged?(owner.downloadProgress)
                 }
             }
@@ -764,7 +764,10 @@ final class ChromiumRuntime {
     }
 
     private var downloadProgress: DownloadProgress? {
-        let running = downloads.values.flatMap(\.items.values).filter { $0.state == BOAZ_DOWNLOAD_PROGRESS }
+        // Only downloads already thrown to the basket, so the ring never shows before the throw lands.
+        let running = downloads.values.flatMap { model in
+            model.items.values.filter { $0.state == BOAZ_DOWNLOAD_PROGRESS && model.announced.contains($0.id) }
+        }
         guard !running.isEmpty else { return nil }
         guard running.allSatisfy({ $0.total > 0 }) else { return DownloadProgress(fraction: nil) }
         let received = running.reduce(Int64(0)) { $0 + max($1.received, 0) }

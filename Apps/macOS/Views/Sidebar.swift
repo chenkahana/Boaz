@@ -1507,7 +1507,7 @@ private struct SidebarBottomBar: View {
         @Bindable var browser = browser
         HStack(spacing: 4) {
             HoverIconButton(symbol: "tray.full", help: "Library", hint: model.keyBindings.hint("Library", .showArchive),
-                            bounce: browser.downloadArrivals) {
+                            bounce: browser.downloadArrivals, tilt: browser.catchTilt) {
                 browser.libraryPanelPresented = true
             }
             .overlay { DownloadRing(progress: browser.downloadProgress, held: !browser.downloadFlights.isEmpty) }

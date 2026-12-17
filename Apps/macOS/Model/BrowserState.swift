@@ -150,6 +150,8 @@ final class BrowserState {
     var downloadFlights: [DownloadFlight] = []
     /// Bumped as each flight lands, so the Library button bounces to take it.
     var downloadArrivals = 0
+    /// Which way the basket tips as the last one lands: 1 when it came from the right, -1 from the left.
+    var catchTilt = 1.0
     /// The downloads running now, shown as a ring around the Library button (`DownloadRing`).
     var downloadProgress: DownloadProgress?
     /// The Library button's frame in `DownloadFlight.space` while a sidebar shows it.
