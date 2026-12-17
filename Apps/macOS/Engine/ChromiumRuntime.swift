@@ -34,7 +34,7 @@ final class ChromiumRuntime {
     /// A download began (not one already in the profile's history), once Chromium has named its file. Returns
     /// whether a window showed it; if none did, the next update of that download asks again.
     var downloadStarted: ((EngineProfileIdentity, String) -> Bool)?
-    /// A download changed: windows read `downloadProgress(includingPrivate:)` again.
+    /// A download changed: windows read `downloadProgress(for:)` again.
     var downloadsChanged: (() -> Void)?
 
     private static weak var callbackOwner: ChromiumRuntime?
@@ -775,11 +775,13 @@ final class ChromiumRuntime {
         model.announced.insert(download.id)
     }
 
-    /// The running downloads of every profile together. A private session's count only in private windows, so a
-    /// regular window never shows its activity.
-    func downloadProgress(includingPrivate: Bool) -> DownloadProgress? {
+    /// The running downloads of every regular profile together, plus those of `viewer` when it is a private
+    /// session, so no window shows another private session's activity.
+    func downloadProgress(for viewer: EngineProfileIdentity) -> DownloadProgress? {
         // Named ones only: a download is thrown once it has a name, and the ring waits for that throw to land.
-        let running = downloads.filter { includingPrivate || preparedProfiles[$0.key]?.identity.isPrivate == false }
+        let running = downloads.filter { profile, _ in
+            preparedProfiles[profile].map { !$0.identity.isPrivate || $0.identity == viewer } ?? false
+        }
             .values.flatMap(\.items.values).filter {
             $0.state == BOAZ_DOWNLOAD_PROGRESS && !$0.filename.isEmpty
         }

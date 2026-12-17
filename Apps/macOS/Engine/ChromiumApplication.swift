@@ -585,7 +585,7 @@ private final class ChromiumApplication: NSObject {
     /// Lets `window` show the spaces of every profile: the first switch to a space of a profile it hasn't shown
     /// opens that profile's browser in it, then goes on.
     private func showDownloadProgress(in window: ChromiumAppWindow) {
-        let progress = runtime.downloadProgress(includingPrivate: window.profile.identity.isPrivate)
+        let progress = runtime.downloadProgress(for: window.profile.identity)
         if window.browser.downloadProgress != progress { window.browser.downloadProgress = progress }
     }
 
