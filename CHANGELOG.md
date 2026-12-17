@@ -4,6 +4,14 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.20] - 2026-12-17
+
+### Fixed
+
+- Mac: Boaz no longer crashes on launch when its home folder sits under `/tmp` or `/var`, as in isolated test runs.
+  macOS spells those folders without `/private`, and Boaz's startup check refused the profile folder it had just
+  chosen.
+
 ## [0.5.19] - 2026-12-14
 
 ### Changed

@@ -8,6 +8,7 @@
 #include "base/check.h"
 #include "base/check_op.h"
 #include "base/command_line.h"
+#include "base/files/file_util.h"
 
 namespace boaz {
 std::optional<base::FilePath> PackagedApplicationUserDataPath() {
@@ -33,7 +34,14 @@ std::optional<base::FilePath> PackagedApplicationUserDataPath() {
     CHECK(path.isFileURL);
     base::FilePath result(path.fileSystemRepresentation);
     CHECK(result.IsAbsolute());
-    return result;
+    // NSURL spells /private/tmp and /private/var as /tmp and /var, but the bootstrap CHECKs the canonical spelling.
+    // Canonicalize the deepest existing ancestor; the rest doesn't exist yet, so it holds no symlink.
+    base::FilePath existing = result;
+    while (!base::PathExists(existing)) existing = existing.DirName();
+    base::FilePath canonical = base::MakeAbsoluteFilePath(existing);
+    CHECK(!canonical.empty());
+    if (existing != result) CHECK(existing.AppendRelativePath(result, &canonical));
+    return canonical;
   }
 }
 
