@@ -644,7 +644,7 @@ struct HoverIconButton: View {
     let help: String
     var hint: String?
     var size: CGFloat = 26
-    /// Each change bounces the symbol.
+    /// Each change plays a catch on the symbol (`BasketCatch`).
     var bounce = 0
     let action: () -> Void
     @State private var hovering = false
@@ -653,7 +653,7 @@ struct HoverIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
-                .symbolEffect(.bounce, value: bounce)
+                .modifier(BasketCatch(trigger: bounce))
                 .frame(width: size, height: size)
                 .background(.primary.opacity(hovering ? 0.12 : 0), in: .rect(cornerRadius: Radius.icon, style: .continuous))
                 .contentShape(Rectangle())

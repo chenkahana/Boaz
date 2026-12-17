@@ -1,23 +1,21 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// A download that just started: its file icon is tossed from where the user clicked into the sidebar's Library
-/// button, which bounces as it lands.
+/// A download that just started: a ball is thrown from where the user clicked into the sidebar's Library button,
+/// the basket, which gives under it and springs back.
 struct DownloadFlight: Identifiable, Equatable {
     /// The window's coordinate space, shared by the flight layer and the Library button.
     static let space = "downloadFlight"
 
     let id = UUID()
-    let filename: String
     /// The click that started it, in `space`; nil when there was no click in the last few seconds.
     let origin: CGPoint?
 }
 
 extension BrowserState {
-    func downloadStarted(filename: String) {
+    func downloadStarted() {
         let origin = lastClick.flatMap { ContinuousClock.now - $0.time < .seconds(10) ? $0.point : nil }
-        downloadFlights.append(DownloadFlight(filename: filename, origin: origin))
+        downloadFlights.append(DownloadFlight(origin: origin))
     }
 }
 
@@ -31,11 +29,9 @@ struct DownloadFlightLayer: View {
             ZStack(alignment: .topLeading) {
                 ClickRecorder { browser.lastClick = ($0, .now) }
                 ForEach(browser.downloadFlights) { flight in
-                    FlyingDownload(filename: flight.filename,
-                                   from: flight.origin ?? CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2),
-                                   to: destination(in: proxy.size), reduceMotion: reduceMotion) {
+                    ThrownBall(from: flight.origin ?? CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2),
+                               basket: basket(in: proxy.size), reduceMotion: reduceMotion) {
                         browser.downloadArrivals += 1
-                    } finished: {
                         browser.downloadFlights.removeAll { $0.id == flight.id }
                     }
                 }
@@ -47,7 +43,7 @@ struct DownloadFlightLayer: View {
     }
 
     /// The Library button, or where it would be when the sidebar is hidden or collapsed to the rail.
-    private func destination(in size: CGSize) -> CGPoint {
+    private func basket(in size: CGSize) -> CGPoint {
         if let frame = browser.libraryButtonFrame,
            CGRect(origin: .zero, size: size).contains(CGPoint(x: frame.midX, y: frame.midY)) {
             return CGPoint(x: frame.midX, y: frame.midY)
@@ -56,71 +52,132 @@ struct DownloadFlightLayer: View {
     }
 }
 
-/// The file's icon: it pops in under the pointer, then arcs up and over into the button, shrinking as it goes.
-private struct FlyingDownload: View {
-    let filename: String
+/// Real projectile motion: constant speed across, constant gravity down, so it rises, hangs at the top and falls
+/// faster and faster into the basket.
+private struct Throw {
+    static let gravity = 4000.0
+    /// How far below the basket's middle the ball ends: under its rim, so it drops in rather than touching it.
+    static let depth = 8.0
+
     let from: CGPoint
     let to: CGPoint
+    let rise: Double
+    let across: Double
+    let duration: Double
+
+    init(from: CGPoint, basket: CGPoint) {
+        let to = CGPoint(x: basket.x, y: basket.y + Self.depth)
+        let lift = min(max(hypot(to.x - from.x, to.y - from.y) * 0.22, 40), 140)
+        let top = min(from.y, to.y)
+        let apex = max(top - lift, min(top, 16))
+        let up = (2 * (from.y - apex) / Self.gravity).squareRoot()
+        let down = (2 * (to.y - apex) / Self.gravity).squareRoot()
+        self.from = from
+        self.to = to
+        duration = max(up + down, 0.2)
+        rise = Self.gravity * up
+        across = (to.x - from.x) / duration
+    }
+
+    func position(at t: Double) -> CGPoint {
+        CGPoint(x: from.x + across * t, y: from.y - rise * t + Self.gravity * t * t / 2)
+    }
+
+    func velocity(at t: Double) -> CGVector { CGVector(dx: across, dy: Self.gravity * t - rise) }
+}
+
+/// The ball: it leaves the pointer as it grows to full size, shrinks a little with distance, stretches slightly
+/// along its path at speed, and disappears below the basket's rim.
+private struct ThrownBall: View {
+    let from: CGPoint
+    let basket: CGPoint
     let reduceMotion: Bool
-    let landed: () -> Void
-    let finished: () -> Void
-    @State private var progress = 0.0
-    @State private var pickup = 0.6
-    @State private var opacity = 0.0
+    let caught: () -> Void
+    @State private var time = 0.0
 
     var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: (filename as NSString).pathExtension) ?? .data))
-            .resizable()
-            .frame(width: 48, height: 48)
-            .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
-            .scaleEffect(pickup)
-            .opacity(opacity)
-            .modifier(Toss(progress: progress, from: from, control: control, to: to))
-            .task { await fly() }
-    }
-
-    /// Above the higher end, so the path rises before it falls: a throw, not a slide.
-    private var control: CGPoint {
-        let lift = min(max(hypot(to.x - from.x, to.y - from.y) * 0.3, 60), 200)
-        return CGPoint(x: (from.x + to.x) / 2, y: max(min(from.y, to.y) - lift, 24))
-    }
-
-    private func fly() async {
-        guard !reduceMotion else { landed(); finished(); return }
-        withAnimation(.spring(duration: 0.3, bounce: 0.35)) { pickup = 1 }
-        withAnimation(.easeOut(duration: 0.1)) { opacity = 1 }
-        try? await Task.sleep(for: .milliseconds(120))
-        let distance = hypot(to.x - from.x, to.y - from.y)
-        let duration = 0.55 + min(distance, 1200) / 1200 * 0.25
-        withAnimation(.spring(duration: duration, bounce: 0)) { progress = 1 }
-        // The spring's tail would leave it hovering on the button: it is in by three quarters of the way.
-        try? await Task.sleep(for: .seconds(duration * 0.75))
-        landed()
-        await withCheckedContinuation { done in
-            withAnimation(.easeOut(duration: 0.12)) { opacity = 0 } completion: { done.resume() }
-        }
-        finished()
+        let toss = Throw(from: from, basket: basket)
+        Ball()
+            .modifier(Flight(time: time, toss: toss))
+            .mask(alignment: .top) {
+                // The rim: everything under it is inside the basket. A throw from below the rim isn't cut.
+                Rectangle().frame(height: from.y < basket.y - 10 ? basket.y : .infinity)
+            }
+            .task {
+                guard !reduceMotion else { return caught() }
+                withAnimation(.linear(duration: toss.duration)) { time = toss.duration } completion: { caught() }
+            }
     }
 }
 
-/// Moves its content along a quadratic Bézier from `from` through `control`'s pull to `to`, shrinking it to a third.
-private struct Toss: ViewModifier, Animatable {
-    var progress: Double
-    let from: CGPoint
-    let control: CGPoint
-    let to: CGPoint
+private struct Flight: ViewModifier, Animatable {
+    var time: Double
+    let toss: Throw
 
     var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
+        get { time }
+        set { time = newValue }
     }
 
     func body(content: Content) -> some View {
-        let p = progress, q = 1 - progress
+        let launch = 1 - pow(1 - min(time / 0.14, 1), 3)
+        let size = (0.4 + 0.6 * launch) * (1 - 0.4 * time / toss.duration)
+        let velocity = toss.velocity(at: time)
+        let stretch = 1 + min(hypot(velocity.dx, velocity.dy) / 4000, 1) * 0.12
+        let heading = Angle(radians: atan2(velocity.dy, velocity.dx))
         content
-            .scaleEffect(1 - 0.65 * p)
-            .position(x: q * q * from.x + 2 * q * p * control.x + p * p * to.x,
-                      y: q * q * from.y + 2 * q * p * control.y + p * p * to.y)
+            .rotationEffect(-heading)
+            .scaleEffect(x: stretch * size, y: size / stretch)
+            .rotationEffect(heading)
+            .position(toss.position(at: time))
+    }
+}
+
+/// A glossy ball in the accent color, lit from the top left.
+private struct Ball: View {
+    var body: some View {
+        Circle()
+            .fill(RadialGradient(stops: [.init(color: .white.opacity(0.9), location: 0),
+                                         .init(color: .accentColor, location: 0.45),
+                                         .init(color: .accentColor.mix(with: .black, by: 0.3), location: 1)],
+                                 center: UnitPoint(x: 0.32, y: 0.28), startRadius: 0, endRadius: 14))
+            .frame(width: 20, height: 20)
+            .shadow(color: .black.opacity(0.25), radius: 4, y: 3)
+    }
+}
+
+/// The basket taking the ball: pushed down and squashed by the impact, then springing back with a bounce. With
+/// Reduce Motion it only dims for a moment.
+struct BasketCatch: ViewModifier {
+    let trigger: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Pose {
+        var drop = 0.0
+        var squash = 1.0
+        var opacity = 1.0
+    }
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: Pose(), trigger: trigger) { view, pose in
+            view
+                .scaleEffect(x: 2 - pose.squash, y: pose.squash, anchor: .bottom)
+                .offset(y: pose.drop)
+                .opacity(pose.opacity)
+        } keyframes: { _ in
+            KeyframeTrack(\.drop) {
+                CubicKeyframe(reduceMotion ? 0 : 3.5, duration: 0.07)
+                SpringKeyframe(0, duration: 0.6, spring: .init(duration: 0.55, bounce: 0.5))
+            }
+            KeyframeTrack(\.squash) {
+                CubicKeyframe(reduceMotion ? 1 : 0.78, duration: 0.07)
+                SpringKeyframe(1, duration: 0.55, spring: .init(duration: 0.5, bounce: 0.55))
+            }
+            KeyframeTrack(\.opacity) {
+                CubicKeyframe(reduceMotion ? 0.35 : 1, duration: 0.12)
+                CubicKeyframe(1, duration: 0.3)
+            }
+        }
     }
 }
 

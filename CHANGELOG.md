@@ -8,9 +8,9 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Added
 
-- Mac: Starting a download shows where it went. The file's icon pops up where you clicked, arcs into the Library
-  button at the bottom left of the sidebar, and the button bounces as it lands. With Reduce Motion on, only the
-  button reacts.
+- Mac: Starting a download shows where it went. A ball is thrown from where you clicked, arcs through the air and
+  drops into the Library button at the bottom left of the sidebar, which gives under it and bounces back. With
+  Reduce Motion on, the button only dims for a moment.
 
 ## [0.5.19] - 2026-12-14
 
