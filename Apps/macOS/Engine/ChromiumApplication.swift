@@ -226,10 +226,9 @@ private final class ChromiumApplication: NSObject {
             self?.windows.forEach { if $0.browser.downloadProgress != progress { $0.browser.downloadProgress = progress } }
         }
         runtime.downloadStarted = { [weak self] profile, filename in
-            // The window that was clicked; failing that, one showing the profile.
-            guard let windows = self?.windows else { return }
-            let window = windows.first { $0.window.isKeyWindow } ?? windows.first { $0.browser.chromiumProfileIdentity == profile }
-            window?.browser.downloadStarted(filename: filename)
+            // Only a window whose Library lists the download: the clicked one if it shows the profile, else another.
+            let windows = self?.windows.filter { $0.browser.chromiumProfileIdentity == profile } ?? []
+            (windows.first { $0.window.isKeyWindow } ?? windows.first)?.browser.downloadStarted(filename: filename)
         }
         runtime.askAboutPage = { [weak self] page, selection in
             self?.windows.forEach { $0.browser.askAboutPage(page, selection: selection) }
@@ -583,6 +582,7 @@ private final class ChromiumApplication: NSObject {
     /// Lets `window` show the spaces of every profile: the first switch to a space of a profile it hasn't shown
     /// opens that profile's browser in it, then goes on.
     private func adopt(_ window: ChromiumAppWindow) {
+        window.browser.downloadProgress = runtime.downloadProgress
         window.browser.openChromiumProfile = { [weak self, weak window] profileID, then in
             guard let self, let window, !window.finished, !window.profile.identity.isPrivate,
                   !window.hasBrowser(for: profileID) else { return false }

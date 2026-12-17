@@ -763,16 +763,18 @@ final class ChromiumRuntime {
         return model
     }
 
-    private var downloadProgress: DownloadProgress? {
+    /// Every profile's running downloads together, as `downloadsChanged` last reported them.
+    var downloadProgress: DownloadProgress? {
         // Only downloads already thrown to the basket, so the ring never shows before the throw lands.
         let running = downloads.values.flatMap { model in
             model.items.values.filter { $0.state == BOAZ_DOWNLOAD_PROGRESS && model.announced.contains($0.id) }
         }
         guard !running.isEmpty else { return nil }
         guard running.allSatisfy({ $0.total > 0 }) else { return DownloadProgress(fraction: nil) }
-        let received = running.reduce(Int64(0)) { $0 + max($1.received, 0) }
-        let total = running.reduce(Int64(0)) { $0 + max($1.total, $1.received) }
-        return DownloadProgress(fraction: Double(received) / Double(total))
+        // Summed as Double: two servers claiming huge sizes would overflow Int64 and trap.
+        let received = running.reduce(0.0) { $0 + Double(max($1.received, 0)) }
+        let total = running.reduce(0.0) { $0 + Double(max($1.total, $1.received)) }
+        return DownloadProgress(fraction: received / total)
     }
 
     private func downloadModel(_ profile: BoazHostProfile) -> ChromiumDownloads {
