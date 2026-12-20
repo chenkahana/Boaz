@@ -360,12 +360,18 @@ private struct EmptyBrowser: View {
         .background {
             if incognito {
                 SiteEdges.incognito.page.color.ignoresSafeArea()
-            } else if let palette {
-                palette.ink(.background, contrast).ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
             } else {
-                RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.14), .clear],
-                               center: .center, startRadius: 0, endRadius: 420)
-                    .ignoresSafeArea()
+                ZStack {
+                    // Keep the original empty-page underpaint beneath the translucent right rail, even when
+                    // App Theme replaces the main page area. The palette must not extend into the trailing inset.
+                    RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.14), .clear],
+                                   center: .center, startRadius: 0, endRadius: 420)
+                        .ignoresSafeArea()
+                    if let palette {
+                        palette.ink(.background, contrast)
+                            .ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
+                    }
+                }
             }
         }
         .environment(\.colorScheme, incognito ? .dark : palette?.colorScheme ?? scheme)
