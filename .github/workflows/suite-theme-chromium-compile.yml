@@ -14,7 +14,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     env:
-      CANDIDATE: c839a3277b04e325ced53cfcdfacc5dc052e120f
+      CANDIDATE: 372130634fdf4dd97740eff41eb5799a7bf58fcc
       BASE_TAG: chromium-base-0da4dec3f9644c03
       BASE_SHA: 203115893b86676bf9b003201872f4b6eb9c4878d14155bac38f3cfc49f75c5e
       CATALOG_SHA: a0c29f0d180b745860131c9525739399e7f51ea4e640e755f516cf70630d8e63
