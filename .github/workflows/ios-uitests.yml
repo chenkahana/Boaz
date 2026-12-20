@@ -1,66 +1,154 @@
-name: iPhone UI tests
+name: Boaz iPhone default site-tint comparison
 
-# Real touches in the iOS Simulator (Tests/BoazIOSUITests): scrolling, the browser bar and pull to refresh (#235).
-# Manual, or when the tests or this file change.
 on:
   workflow_dispatch:
-  push:
-    branches: ["release/**", "fix/**", "accept/**"]
-    paths:
-      - ".github/workflows/ios-uitests.yml"
-      - "Tests/BoazIOSUITests/**"
 
 permissions:
   contents: read
 
 jobs:
-  ios-uitests:
-    name: iPhone UI tests (simulator)
+  compare:
+    if: github.repository == 'chenkahana/Boaz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/packaging/qa-306-ios-site-tint' && github.run_attempt == 1
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 38
+    defaults:
+      run:
+        shell: bash
+    env:
+      OLD_APP: 372130634fdf4dd97740eff41eb5799a7bf58fcc
+      FIXED_APP: e29ee09648962b364a2f4abdbd09f37080e91a0e
+      TEST_ID: SuiteThemeUITests/testDefaultSiteTintStillShowsSelectedAppThemeOnBrowserControls()
+      TEST_FILE: Tests/BoazIOSUITests/SuiteThemeUITests.swift
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Select the newest Xcode 27
-        run: |
-          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
-          xcodebuild -version
-
-      - name: Install XcodeGen
-        env:
-          VERSION: "2.46.0"
-          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
-          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-
-      - name: Run the tests
-        run: |
-          make project
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if "iPhone" in x["name"] and "Duo" not in x["name"] and "Fold" not in x["name"]]; print(next((x["udid"] for x in c if x["name"]=="iPhone 17"), c[0]["udid"]))')
-          xcrun simctl boot "$UDID" || true
-          xcrun simctl bootstatus "$UDID" -b
-          set -o pipefail
-          xcodebuild test -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug \
-            -destination "id=$UDID" -derivedDataPath build/UITestDerived \
-            -resultBundlePath "$RUNNER_TEMP/ios-uitests.xcresult" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO 2>&1 | tail -80
-
-      - name: Export the screenshots
-        if: always()
-        run: |
-          mkdir -p "$RUNNER_TEMP/shots"
-          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/ios-uitests.xcresult" --output-path "$RUNNER_TEMP/shots" || true
-          ls "$RUNNER_TEMP/shots" | head -30
-
-      - name: Upload the evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: ios-uitests
-          path: |
-            ${{ runner.temp }}/shots
-          retention-days: 14
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Pin old app, candidate and identical test
+        id: sources
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD^)" == "$FIXED_APP" && "$(git rev-parse "$FIXED_APP^")" == "$OLD_APP" ]]
+          [[ "$(git rev-parse "$OLD_APP^{tree}")" == 31e9d68a510ae5a016d2fca19e9a4fc17952b3ec ]]
+          [[ "$(git rev-parse "$FIXED_APP^{tree}")" == 9db6d48a64d9cfac486933142dc64c21d1e4e2cb ]]
+          [[ "$(git diff --name-only "$FIXED_APP" HEAD)" == .github/workflows/ios-uitests.yml ]]
+          [[ "$(git diff --name-only "$OLD_APP" "$FIXED_APP")" == $'Apps/iOS/Views/LibrarySheet.swift\nApps/iOS/Views/TabBrowser.swift\nApps/iOS/Views/ToolRail.swift\nTests/BoazIOSUITests/SuiteThemeUITests.swift' ]]
+          q=$(mktemp -d "$RUNNER_TEMP/boaz-site-tint-qa.XXXXXXXX")
+          git worktree add --detach "$q/old" "$OLD_APP"
+          git worktree add --detach "$q/fixed" "$FIXED_APP"
+          git show "$FIXED_APP:$TEST_FILE" > "$q/old/$TEST_FILE"
+          [[ "$(git -C "$q/old" diff --name-only)" == "$TEST_FILE" ]]
+          [[ -z "$(git -C "$q/fixed" status --porcelain)" ]]
+          cmp "$q/old/$TEST_FILE" "$q/fixed/$TEST_FILE"
+          printf 'SITE_TINT_QA=%s\n' "$q" >> "$GITHUB_ENV"
+          printf 'baseline_app=%s\nfixed_app=%s\nidentical_probe_blob=%s\n' "$OLD_APP" "$FIXED_APP" "$(git rev-parse "$FIXED_APP:$TEST_FILE")"
+
+      - name: Set up one standard iPhone 17 simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [[ -n "$xcode" ]]
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          curl -fsSL --max-time 90 -o "$SITE_TINT_QA/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          printf '%s  %s\n' 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806 "$SITE_TINT_QA/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$SITE_TINT_QA/xcodegen.zip" -d "$SITE_TINT_QA"
+          echo "$SITE_TINT_QA/xcodegen/bin" >> "$GITHUB_PATH"
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"]=="iPhone 17"]; print(next((x["udid"] for x in c if x.get("state")=="Booted"),c[0]["udid"] if c else ""))')
+          [[ "$udid" =~ ^[0-9A-Fa-f-]{36}$ ]]
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl ui "$udid" appearance light
+          echo "SITE_TINT_UDID=$udid" >> "$GITHUB_ENV"
+          cat > "$SITE_TINT_QA/run-one.sh" <<'SCRIPT'
+          set -euo pipefail
+          variant=$1
+          [[ "$variant" == old || "$variant" == fixed ]]
+          q=$SITE_TINT_QA
+          cd "$q/$variant"
+          if [[ "$variant" == fixed ]]; then
+            # Reset app data but use the same phone/runtime and system appearance.
+            if xcrun simctl get_app_container "$SITE_TINT_UDID" com.chenkahana.boaz app; then
+              xcrun simctl terminate "$SITE_TINT_UDID" com.chenkahana.boaz || true
+              xcrun simctl uninstall "$SITE_TINT_UDID" com.chenkahana.boaz
+            fi
+          fi
+          make project
+          rc=0
+          xcodebuild test -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug \
+            -destination "id=$SITE_TINT_UDID" -derivedDataPath "$q/Derived-$variant" \
+            -resultBundlePath "$q/$variant.xcresult" -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 180 \
+            '-only-testing:BoazIOSUITests/SuiteThemeUITests/testDefaultSiteTintStillShowsSelectedAppThemeOnBrowserControls' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$q/$variant.log" 2>&1 || rc=$?
+          printf '%s\n' "$rc" > "$q/$variant.rc"
+          tail -50 "$q/$variant.log"
+          if [[ -d "$q/$variant.xcresult" ]]; then
+            xcrun xcresulttool export attachments --path "$q/$variant.xcresult" --test-id "$TEST_ID" --output-path "$q/$variant-shots"
+            xcrun xcresulttool get test-results test-details --path "$q/$variant.xcresult" --test-id "$TEST_ID" > "$q/$variant-result.json"
+          fi
+          SCRIPT
+
+      - name: Run frozen installed-source baseline (keep expected red)
+        run: bash "$SITE_TINT_QA/run-one.sh" old
+
+      - name: Run fixed app even if baseline is red
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' }}
+        run: bash "$SITE_TINT_QA/run-one.sh" fixed
+
+      - name: Validate synthetic screenshots and exact red/green comparison
+        if: ${{ !cancelled() && steps.sources.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 - "$SITE_TINT_QA" "$RUNNER_TEMP/site-tint-evidence" <<'PY'
+          import json, pathlib, shutil, sys
+          q, out = map(pathlib.Path, sys.argv[1:])
+          out.mkdir(exist_ok=True)
+          names = {
+              'Site tint 01 System, loaded page and real toolbar': '01-system.png',
+              'Site tint 02 Darcula applied, same loaded page and real toolbar': '02-darcula.png',
+          }
+          receipts = {}
+          for variant in ('old', 'fixed'):
+              root = q/f'{variant}-shots'
+              if (root/'manifest.json').is_file():
+                  m = json.loads((root/'manifest.json').read_text())
+                  for group in m:
+                      for a in group['attachments']:
+                          name = next((n for n in names if a['suggestedHumanReadableName'].startswith(n+'_')), None)
+                          if name:
+                              source = root/a['exportedFileName']
+                              if source.parent == root and source.is_file() and source.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):
+                                  shutil.copyfile(source, out/f'{variant}-{names[name]}')
+              details = q/f'{variant}-result.json'
+              code = q/f'{variant}.rc'
+              if details.exists() and code.exists():
+                  d = json.loads(details.read_text())
+                  receipts[variant] = (int(code.read_text()), d)
+          assert len(receipts) == 2, 'Both exact named results are required; infrastructure failure is not the expected red'
+          for variant, (rc, d) in receipts.items():
+              ident = d['testIdentifier'].removesuffix('()')
+              expected = 'SuiteThemeUITests/testDefaultSiteTintStillShowsSelectedAppThemeOnBrowserControls'
+              assert ident == expected or ident == 'BoazIOSUITests/'+expected, 'Unexpected test result'
+              print(f'{variant.upper()}_XCTEST_STATUS={d["testResult"]}, XCODEBUILD_EXIT={rc}')
+          old_rc, old = receipts['old']
+          fixed_rc, fixed = receipts['fixed']
+          assert old_rc != 0 and old['testResult'] == 'Failed', 'A baseline that passed is not a reproduction'
+          assert 'Applied Darcula did not paint the actual New Tab control' in json.dumps(old), 'Baseline red failed at an unexpected checkpoint'
+          assert fixed_rc == 0 and fixed['testResult'] == 'Passed', 'The exact corrected browser did not pass'
+          assert len(list(out.glob('*.png'))) == 4, 'Expected actual native before/after screenshots from both apps'
+          print('EXPECTED_BASELINE_NO_OP_REPRODUCED_FIXED_THEME_PIXELS_PASS')
+          PY
+
+      - name: Preserve only synthetic before/after screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: boaz-site-tint-old-fixed-synthetic
+          path: ${{ runner.temp }}/site-tint-evidence/*.png
+          retention-days: 3
+          if-no-files-found: warn
