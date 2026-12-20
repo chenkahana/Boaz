@@ -66,9 +66,48 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! /opt/homebrew/bin/python3.12 Tools/chromium/build-application.py --build --jobs 2; then
-            find "$ROOT/app/runs" -name xcodebuild.log -exec tail -n 100 {} \; || true
-            exit 1
+          if /opt/homebrew/bin/python3.12 Tools/chromium/build-application.py --build --jobs 2 > "$RUNNER_TEMP/boaz-build-wrapper.log" 2>&1; then
+            :
+          else
+            build_exit=$?
+            /opt/homebrew/bin/python3.12 - "$build_exit" <<'PY'
+          import os, re, sys
+          from pathlib import Path
+
+          root = Path(os.environ['ROOT'])
+          # Print allowlisted summaries only; never publish the guard/compiler logs themselves.
+          def text(path):
+              try:
+                  with path.open('rb') as handle:
+                      handle.seek(max(0, path.stat().st_size - 262144))
+                      return handle.read().decode('utf-8', errors='replace')
+              except OSError:
+                  return ''
+
+          guard = sorted((root.parent / 'logs').glob('*.log'))
+          compiler = sorted((root / 'app/runs').glob('*/xcodebuild*.log'))
+          source = text(guard[-1]) if guard else ''
+          output = text(compiler[-1]) if compiler else ''
+          phase = 'xcodebuild' if compiler else 'guarded-setup'
+          classifier = (
+              ('volume-lock-or-path', r'verified volume guard|guard lock is not held|stage is active|redirected|symlink|library is in use'),
+              ('missing-executable-or-file', r'FileNotFoundError|No such file or directory|command not found'),
+              ('permission', r'PermissionError|Permission denied|Operation not permitted'),
+              ('disk-capacity', r'No space left|disk full|bytes free'),
+              ('xcodegen-project', r'Generating project|Parsing spec|xcodegen.{0,145}returned non-zero|Spec validation error|Invalid project spec'),
+              ('sdk-or-toolchain', r'unable to find a destination|SDK .*cannot be located|unable to find utility|toolchain not found'),
+              ('swift-compile', r'\berror:.*(?:cannot|has no member|ambiguous|no exact matches|unable to type-check)'),
+              ('dependency-resolution', r'could not resolve package dependencies|Failed to clone|Downloading binary artifact'),
+          )
+          wrapper = text(Path(os.environ['RUNNER_TEMP']) / 'boaz-build-wrapper.log')
+          combined = source + '\n' + output + '\n' + wrapper
+          reason = next((name for name, pattern in classifier if re.search(pattern, combined, re.I)), 'unclassified')
+          allowed = {'RuntimeError', 'PermissionError', 'FileNotFoundError', 'OSError', 'CalledProcessError', 'ValueError'}
+          errors = re.findall(r'^([A-Za-z]+Error):', source, re.M)
+          readable_error = next((error for error in reversed(errors) if error in allowed), 'unavailable')
+          print(f'Chromium compile diagnostic: phase={phase}; category={reason}; exception={readable_error}; exit={int(sys.argv[1])}')
+          PY
+            exit "$build_exit"
           fi
           /opt/homebrew/bin/python3.12 - <<'PY'
           import hashlib, json, os
