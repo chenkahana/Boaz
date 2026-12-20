@@ -463,7 +463,8 @@ private struct GlassPanel<S: Shape>: ViewModifier {
 
     private func card(_ content: Content) -> some View {
         let style = SpaceStyle(space, scheme: .light, solid: reduceTransparency)
-        let dark = incognito ? scheme == .dark : style.dark
+        let palette = incognito ? nil : suitePaletteForPlainSpace(space)
+        let dark = incognito ? scheme == .dark : palette.map { $0.scheme == .dark } ?? style.dark
         return content
             .background {
                 ZStack {
@@ -477,6 +478,9 @@ private struct GlassPanel<S: Shape>: ViewModifier {
                         if !reduceTransparency {
                             shape.stroke(SidebarGlass.incognitoColor.color.opacity(dark ? 0.4 : 0.3), lineWidth: 28).blur(radius: 22)
                         }
+                    } else if let palette {
+                        palette.ink(.main, contrast)
+                        shape.stroke(palette.ink(.outline, contrast), lineWidth: contrast == .increased ? 2 : 1)
                     } else {
                         // The space exactly as Customize Space shows it: its colors, texture and light streak, only
                         // as see-through as its theme asks. The card stands off the window by its rim and shadow.
@@ -952,10 +956,12 @@ struct SidebarRail: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let acted: () -> Void
 
     var body: some View {
-        let appearance = SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
+        let palette = suitePaletteForPlainSpace(browser.currentSpace)
+        let appearance = palette?.colorScheme ?? SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
         let style = SpaceStyle(browser.currentSpace, scheme: appearance, solid: reduceTransparency)
         let pinned = browser.currentSpace.map { model.pinnedItems(in: $0) } ?? []
         VStack(spacing: 6) {
@@ -1003,8 +1009,9 @@ struct SidebarRail: View {
         .frame(width: Self.width - 2 * glassPanelInset)
         .frame(maxHeight: .infinity, alignment: .top)
         .environment(\.colorScheme, appearance)
-        .environment(\.glassBeadsOnDark, style.lightInk)
-        .foregroundStyle(style.foreground, style.secondaryOnFills)
+        .environment(\.glassBeadsOnDark, palette.map { $0.scheme == .dark } ?? style.lightInk)
+        .foregroundStyle(palette?.ink(.text, contrast) ?? style.foreground,
+                         palette?.ink(.muted, contrast) ?? style.secondaryOnFills)
 
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar, collapsed")

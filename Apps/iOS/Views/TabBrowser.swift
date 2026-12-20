@@ -442,6 +442,7 @@ private struct BrowserBar: View {
     @Environment(\.siteEdges) private var edges
     @Environment(\.paneIndex) private var pane
     @Environment(\.collapsesBar) private var collapsesBar
+    @Environment(\.colorSchemeContrast) private var contrast
     /// The collapsed strip's height scales with the title's Dynamic Type style, so the title keeps its room at large sizes.
     @ScaledMetric(relativeTo: .caption2) private var stripHeight: CGFloat = 16
     let tab: SidebarItem
@@ -468,6 +469,7 @@ private struct BrowserBar: View {
                 RailButton(symbol: "ellipsis", label: "Page Settings", isSelected: showsPageSettings,
                            action: togglePageSettings)
             }
+            .suiteRailPalette(suitePalette)
             .animation(reduceMotion ? .easeOut(duration: 0.2) : .bouncy(duration: 0.35), value: tabCount)
             .popoverTip(SwipeTabsTip(), arrowEdge: .trailing)
         } else {
@@ -489,8 +491,15 @@ private struct BrowserBar: View {
     /// The phone's own toolbar: the tab fan at the leading end, New Tab as a glass pill in the middle, the page menu
     /// in a glass circle at the trailing end, across the bottom on a frosted strip in the page's bottom color.
     /// Collapsed, the strip shrinks to the page's title; it keeps its room, so the page under it never moves.
+    private var suitePalette: SuitePalette? {
+        // A tinted site or private tab owns its existing chrome; only the neutral Boaz toolbar is themed.
+        guard edges == nil, !model.isPrivate(tab) else { return nil }
+        return SuiteThemeStore.shared.activePalette
+    }
+
     private var bottomBar: some View {
-        HStack(spacing: 0) {
+        let palette = suitePalette
+        return HStack(spacing: 0) {
             tabsButton.frame(maxWidth: .infinity, alignment: .leading)
             Button(action: toggleSearch) {
                 HStack(spacing: 8) {
@@ -505,14 +514,14 @@ private struct BrowserBar: View {
                     .contentShape(.capsule)
             }
             .buttonStyle(PressableStyle())
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .modifier(SuitePhoneDock(palette: palette, shape: Capsule()))
             .accessibilityLabel("New Tab")
             .accessibilityShowsLargeContentViewer { Label("New Tab", systemImage: "plus") }
             .accessibilityAddTraits(searching ? .isSelected : [])
             RailButton(symbol: "ellipsis", label: "Page Settings", isSelected: showsPageSettings,
                        size: collapsesBar ? 44 : RailMetrics.barControl,
                        action: togglePageSettings)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .modifier(SuitePhoneDock(palette: palette, shape: Circle()))
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.horizontal, 16)
@@ -528,6 +537,8 @@ private struct BrowserBar: View {
             Group {
                 if collapsesBar, let site = edges?.bottom {
                     Rectangle().fill(site.color)
+                } else if let palette {
+                    Rectangle().fill(palette.ink(.main, contrast))
                 } else {
                     Rectangle().fill(.bar)
                 }
@@ -539,6 +550,7 @@ private struct BrowserBar: View {
         .overlay(alignment: .bottom) {
             Button(action: expand) {
                 Text(collapsedTitle).font(.caption2.weight(.medium)).lineLimit(1)
+                    .foregroundStyle(palette?.ink(.text, contrast) ?? .primary)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, minHeight: stripHeight, maxHeight: stripHeight)
                     .contentShape(.rect)

@@ -134,7 +134,8 @@ struct SidebarView: View {
 
     var body: some View {
         // The space's own appearance (`SpaceStyle.colorScheme(of:)`), whatever the system's.
-        let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
+        let appPalette = browser.isIncognito ? nil : suitePaletteForPlainSpace(browser.currentSpace)
+        let appearance = browser.isIncognito ? scheme : appPalette?.colorScheme ?? SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
         let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance,
                                solid: reduceTransparency)
         VStack(alignment: .leading, spacing: 8) {
@@ -183,12 +184,13 @@ struct SidebarView: View {
         .environment(\.colorScheme, appearance)
         .environment(\.pageColorScheme, scheme)
         // Incognito's text is always white on its violet, whatever space it falls back to.
-        .environment(\.glassBeadsOnDark, browser.isIncognito || style.lightInk)
+        .environment(\.glassBeadsOnDark, browser.isIncognito || (appPalette.map { $0.scheme == .dark } ?? style.lightInk))
         .environment(\.sidebarTextSize, textSize)
         // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
         // takes the system's label color.
-        .foregroundStyle(browser.isIncognito ? .white : contrast == .increased ? style.highContrastForeground : style.foreground,
-                         browser.isIncognito ? Color(white: 0.78) : style.secondaryOnFills)
+        .foregroundStyle(browser.isIncognito ? .white : appPalette?.ink(.text, contrast) ??
+                         (contrast == .increased ? style.highContrastForeground : style.foreground),
+                         browser.isIncognito ? Color(white: 0.78) : appPalette?.ink(.muted, contrast) ?? style.secondaryOnFills)
         .glassPanel(glassPanelShape, space: browser.currentSpace, incognito: browser.isIncognito)
         .background {
             HorizontalSwipeReader { dx in
@@ -313,6 +315,7 @@ private struct HistoryButton: View {
 private struct AddressPill: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.sidebarTextSize) private var textSize
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var hovering = false
     @State private var showsProgress = false
 
@@ -324,14 +327,19 @@ private struct AddressPill: View {
 
     var body: some View {
         let url = browser.activeURL
-        Button { browser.commandMode = browser.activeTab == nil ? .newTab : .currentTab } label: {
+        let palette = browser.isIncognito ? nil : SuiteThemeStore.shared.activePalette
+        return Button { browser.commandMode = browser.activeTab == nil ? .newTab : .currentTab } label: {
             HStack(spacing: 6) {
                 if browser.activeIsSecure {
                     Image(systemName: "lock.fill").font(.system(size: ChromeType(base: textSize).scaled(10))).foregroundStyle(.secondary)
+                } else if url == nil, let palette {
+                    Image(systemName: "magnifyingglass").font(.system(size: ChromeType(base: textSize).scaled(11)))
+                        .foregroundStyle(palette.ink(.accent, contrast))
+                        .accessibilityHidden(true)
                 }
                 Text(url?.host()?.replacingOccurrences(of: "www.", with: "") ?? "Search or enter address")
                     .font(SidebarStyle.rowFont(size: textSize))
-                    .foregroundStyle(url == nil ? .secondary : .primary)
+                    .foregroundStyle(palette?.ink(url == nil ? .muted : .accent, contrast) ?? (url == nil ? .secondary : .primary))
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if hovering, url != nil {
@@ -348,9 +356,12 @@ private struct AddressPill: View {
                 }
             }
             .padding(.horizontal, 12).frame(height: SidebarStyle.rowHeight)
-            .background { GlassBead(shape: Capsule(), raised: false).brightness(hovering ? 0.03 : 0) }
+            .background {
+                if palette == nil { GlassBead(shape: Capsule(), raised: false).brightness(hovering ? 0.03 : 0) }
+            }
+            .modifier(SuiteChromeSurface(palette: palette, shape: Capsule()))
             .overlay(alignment: .bottom) {
-                if showsProgress { PillProgress().padding(.horizontal, 10).transition(.opacity) }
+                if showsProgress { PillProgress(palette: palette).padding(.horizontal, 10).transition(.opacity) }
             }
             .clipShape(Capsule())
             .contentShape(Rectangle())
@@ -373,16 +384,19 @@ private struct AddressPill: View {
 /// the line stays still.
 private struct PillProgress: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let palette: SuitePalette?
 
     var body: some View {
-        GeometryReader { proxy in
+        let fill = palette.map { AnyShapeStyle($0.ink(.accent, contrast)) } ?? AnyShapeStyle(Theme.glow)
+        return GeometryReader { proxy in
             let width = proxy.size.width
             if reduceMotion {
-                Capsule().fill(Theme.glow).opacity(0.6)
+                Capsule().fill(fill).opacity(palette == nil ? 0.6 : 1)
             } else {
                 TimelineView(.animation) { context in
                     let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-                    Capsule().fill(Theme.glow)
+                    Capsule().fill(fill)
                         .frame(width: width * 0.35)
                         .offset(x: width * 1.35 * phase - width * 0.35)
                 }

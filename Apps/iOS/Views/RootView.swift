@@ -330,18 +330,21 @@ private struct EmptyBrowser: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
     @Environment(\.paneIndex) private var pane
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let style = SpaceStyle(nil, scheme: scheme)
         let incognito = model.isIncognito
+        let palette = incognito ? nil : SuiteThemeStore.shared.activePalette
         VStack(spacing: 18) {
             Image(systemName: incognito ? "eyeglasses" : "square.on.square")
                 .font(.system(size: 44, weight: .light))
-                .foregroundStyle(style.tint.gradient)
+                .foregroundStyle((palette?.ink(.accent, contrast) ?? style.tint).gradient)
             Text(incognito ? "Incognito" : "No Tab Open").font(.system(.title2, design: .rounded, weight: .bold))
+                .foregroundStyle(palette?.ink(.text, contrast) ?? .primary)
             Text(incognito ? "Pages you open here leave no history on this iPhone, and close when you leave Incognito."
                  : "Search or enter an address to open one.")
-                .font(.callout).foregroundStyle(Theme.textSecondary).multilineTextAlignment(.center)
+                .font(.callout).foregroundStyle(palette?.ink(.muted, contrast) ?? Theme.textSecondary).multilineTextAlignment(.center)
             Button("New Tab", systemImage: "plus") {
                 model.focusPane(pane)
                 model.beginSearch(.newTab)
@@ -357,12 +360,14 @@ private struct EmptyBrowser: View {
         .background {
             if incognito {
                 SiteEdges.incognito.page.color.ignoresSafeArea()
+            } else if let palette {
+                palette.ink(.background, contrast).ignoresSafeArea()
             } else {
                 RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.14), .clear],
                                center: .center, startRadius: 0, endRadius: 420)
                     .ignoresSafeArea()
             }
         }
-        .environment(\.colorScheme, incognito ? .dark : scheme)
+        .environment(\.colorScheme, incognito ? .dark : palette?.colorScheme ?? scheme)
     }
 }
