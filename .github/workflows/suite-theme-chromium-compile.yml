@@ -14,7 +14,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45
     env:
-      CANDIDATE: 67bbddb27b70b8ad83ebf3f1f4a92337c387508e
+      CANDIDATE: c839a3277b04e325ced53cfcdfacc5dc052e120f
       BASE_TAG: chromium-base-0da4dec3f9644c03
       BASE_SHA: 203115893b86676bf9b003201872f4b6eb9c4878d14155bac38f3cfc49f75c5e
       CATALOG_SHA: a0c29f0d180b745860131c9525739399e7f51ea4e640e755f516cf70630d8e63
@@ -36,9 +36,12 @@ jobs:
           xcodebuild -version
           curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
           printf '%s  %s\n' 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806 "$RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          test -x "$RUNNER_TEMP/xcodegen/bin/xcodegen"
+          rm -f /opt/homebrew/bin/xcodegen
           printf '#!/bin/sh\nexec "%s/xcodegen/bin/xcodegen" "$@"\n' "$RUNNER_TEMP" > /opt/homebrew/bin/xcodegen
           chmod +x /opt/homebrew/bin/xcodegen
+          /opt/homebrew/bin/xcodegen --version | grep -F '2.46.0'
           [ -x /opt/homebrew/bin/python3.12 ] || brew install python@3.12
 
       - name: Verify and unpack the pinned published Chromium base in the ephemeral runner
