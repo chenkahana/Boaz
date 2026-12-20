@@ -1,102 +1,644 @@
-name: iPhone TestFlight
+name: Boaz #306 iPhone themes preview Internal Only 1.5.4 (disabled)
 
-# Archives the iPhone app on a hosted Mac and uploads the build to TestFlight (Chen, 2026-12-06: a Boaz TestFlight
-# lane for testing on his iPhone; this replaces the no-TestFlight rule of 2026-11-30). It never submits for App
-# Review. Run it by hand, choosing the branch in "Use workflow from".
 on:
   workflow_dispatch:
-  push:
-    branches: ["ci/boaz-testflight"]
-    paths:
-      - ".github/workflows/ios-testflight.yml"
+    inputs:
+      internal_transfer:
+        description: Transfer only the locally verified archive to internal TestFlight
+        required: true
+        default: false
+        type: boolean
+      verified_build_number:
+        description: ASC-owner-verified unused build number required for transfer
+        default: ''
+        type: string
+      app_profile_id:
+        description: Existing app profile ID verified by ASC owner
+        required: true
+        type: string
+      widgets_profile_id:
+        description: Existing widgets profile ID verified by ASC owner
+        required: true
+        type: string
+      autofill_profile_id:
+        description: Existing iPhone AutoFill extension profile ID verified by ASC owner
+        required: true
+        type: string
+      share_profile_id:
+        description: Existing share profile ID verified by ASC owner
+        required: true
+        type: string
+      distribution_sha1:
+        description: Existing Apple Distribution certificate SHA-1 verified by ASC owner
+        required: true
+        type: string
+      expected_commit:
+        description: Exact reviewed workflow-code commit
+        required: true
+        type: string
+      build_number:
+        description: 'Exact proposed build number (12 digits, UTC format)'
+        required: true
+        type: string
 
 permissions:
   contents: read
+  pull-requests: read
+  actions: read
 
 jobs:
-  upload:
-    name: Archive and upload to TestFlight
+  guarded-internal:
+    if: github.repository == 'chenkahana/Boaz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/packaging/internal-testflight-preview-306-154' && github.run_attempt == 1
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 45
+    env:
+      EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+      BUILD_NUMBER: ${{ inputs.build_number }}
+      TRANSFER_REQUESTED: ${{ inputs.internal_transfer }}
+      VERIFIED_BUILD_NUMBER: ${{ inputs.verified_build_number }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Select the newest Xcode 27
+      - name: Pin wrapper identity and create disposable scratch
+        shell: bash
         run: |
-          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
-          xcodebuild -version
+          set -euo pipefail
+          [[ -z "${GH_EVIDENCE_TOKEN:-}" && -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ && "$BUILD_NUMBER" =~ ^[0-9]{12}$ ]]
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_COMMIT" && "$GITHUB_SHA" == "$EXPECTED_COMMIT" ]]
+          [[ "$TRANSFER_REQUESTED" == false || ( "$TRANSFER_REQUESTED" == true && "$BUILD_NUMBER" == "$VERIFIED_BUILD_NUMBER" ) ]]
+          base=372130634fdf4dd97740eff41eb5799a7bf58fcc
+          expected_tree=31e9d68a510ae5a016d2fca19e9a4fc17952b3ec
+          [[ "$(git rev-parse HEAD^1)" == "$base" && "$(git rev-list --count "$base"..HEAD)" == 1 ]]
+          [[ "$(git diff --name-only "$base" HEAD)" == .github/workflows/ios-testflight.yml ]]
+          git diff --quiet && git diff --cached --quiet
+          work=$(mktemp -d "$RUNNER_TEMP/boaz-internal-preview306-154.XXXXXXXX")
+          chmod 700 "$work"
+          printf 'PREFLIGHT_DIR=%s\n' "$work" >> "$GITHUB_ENV"
 
-      - name: Install XcodeGen
+      - name: Read exact GitHub source and CI receipts
         env:
-          VERSION: "2.46.0"
-          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+          GH_EVIDENCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
-          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          set -euo pipefail
+          set +x
+          set +a
+          unset -v _boaz_github_bearer
+          _boaz_github_bearer=${GH_EVIDENCE_TOKEN:-}
+          unset -v GH_EVIDENCE_TOKEN
+          trap 'unset -v _boaz_github_bearer' EXIT
+          [[ -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          umask 077
+          w="$PREFLIGHT_DIR"
+          [[ "$w" == "$RUNNER_TEMP"/boaz-internal-preview306-154.* && -d "$w" && ! -L "$w" ]]
+          read_receipt() {
+            local id=$1 path target status rc=0 body
+            target="$id.json"
+            case "$id" in
+              pr) path=pulls/306;;
+              pr-head) path=commits/372130634fdf4dd97740eff41eb5799a7bf58fcc;;
+              ci-run) path=actions/runs/50623251296;;
+              ci-job) path=actions/jobs/156205619216;;
+              native-run) path=actions/runs/50626586559;;
+              native-job) path=actions/jobs/156215778548;;
+              *) printf '%s\n' '::error::BOAZ_GH_READ_FAIL read=unknown class=invalid-read'; return 1;;
+            esac
+            # GitHub installation tokens are opaque and variable-length. Reject only absence
+            # and control bytes, so stdin supplies exactly one HTTP header line.
+            if [[ -z $_boaz_github_bearer ]]; then
+              printf '::error::BOAZ_GH_READ_FAIL read=%s class=missing-token\n' "$id"; return 1
+            fi
+            local LC_ALL=C
+            if [[ "$_boaz_github_bearer" =~ [[:cntrl:]] ]]; then
+              printf '::error::BOAZ_GH_READ_FAIL read=%s class=invalid-token-header\n' "$id"; return 1
+            fi
+            [[ ! -e "$w/$target" && ! -L "$w/$target" ]] || { printf '::error::BOAZ_GH_READ_FAIL read=%s class=existing-output\n' "$id"; return 1; }
+            body=$(/usr/bin/mktemp "$w/$id.XXXXXXXX")
+            # Only curl receives the authorization header, over stdin; no process arguments, rc files or redirects.
+            status=$(printf 'Authorization: Bearer %s\n' "$_boaz_github_bearer" | \
+              /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/curl -q --header @- --proto '=https' --tlsv1.2 \
+                --silent --max-time 20 --max-filesize 4194304 --output "$body" --write-out '%{http_code}' \
+                -H 'Accept: application/vnd.github+json' -H 'Cache-Control: no-cache' \
+                "https://api.github.com/repos/chenkahana/Boaz/$path" 2>/dev/null) || rc=$?
+            if (( rc != 0 )); then
+              printf '::error::BOAZ_GH_READ_FAIL read=%s class=transport curl=%d\n' "$id" "$rc"; /bin/rm -f "$body"; return 1
+            fi
+            if [[ "$status" != 200 ]]; then
+              [[ "$status" =~ ^[1-5][0-9]{2}$ ]] || status=unknown
+              printf '::error::BOAZ_GH_READ_FAIL read=%s class=http status=%s\n' "$id" "$status"; /bin/rm -f "$body"; return 1
+            fi
+            if ! /usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/python3 -I -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])),dict)' "$body" 2>/dev/null; then
+              printf '::error::BOAZ_GH_READ_FAIL read=%s class=invalid-json\n' "$id"; /bin/rm -f "$body"; return 1
+            fi
+            /bin/mv -- "$body" "$w/$target"
+            printf 'BOAZ_GH_READ_PASS read=%s\n' "$id"
+          }
+          for item in pr pr-head ci-run ci-job native-run native-job; do
+            read_receipt "$item"
+          done
+          unset -v _boaz_github_bearer
 
-      - name: Generate the project
-        run: make project
-
-      - name: Write the App Store Connect API key
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      - name: Verify exact receipts and fetch preview source with no GitHub token
+        shell: bash
         run: |
-          mkdir -p build/private_keys "$HOME/private_keys"
-          printf '%s' "$ASC_KEY_P8" > "build/private_keys/AuthKey_${ASC_KEY_ID}.p8"
-          # Automatic signing during archive looks in ~/private_keys, not only at the -authenticationKeyPath flag.
-          cp "build/private_keys/AuthKey_${ASC_KEY_ID}.p8" "$HOME/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          set -euo pipefail
+          umask 077
+          [[ -z "${GH_EVIDENCE_TOKEN:-}" && -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          work="$PREFLIGHT_DIR"
+          base=372130634fdf4dd97740eff41eb5799a7bf58fcc
+          expected_tree=31e9d68a510ae5a016d2fca19e9a4fc17952b3ec
+          pr_head=372130634fdf4dd97740eff41eb5799a7bf58fcc
+          /usr/bin/python3 -I - "$work" "$base" "$pr_head" "$expected_tree" <<'PY'
+          import json, pathlib, sys
+          work, base, head, tree = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+          repo = 'chenkahana/Boaz'
+          def read(name):
+              return json.loads((work/f'{name}.json').read_bytes())
+          pr = read('pr')
+          assert pr['number']==306 and pr['state']=='open' and pr['head']['repo']['full_name']==repo and pr['base']['repo']['full_name']==repo
+          assert pr['head']['ref']=='review/suite-themes' and pr['head']['sha']==head==base
+          current=read('pr-head'); assert current['sha']==head and current['commit']['tree']['sha']==tree
+          def receipt(prefix, run_id, job_id, event, workflow, path, name, needed):
+              run=read(prefix+'-run'); job=read(prefix+'-job')
+              assert run['id']==run_id and run['run_attempt']==1 and run['head_sha']==head and run['event']==event
+              assert run['repository']['full_name']==run['head_repository']['full_name']==repo
+              assert run['name']==workflow and run['path']==path and run['status']=='completed'
+              # The macOS regression failed in a separate job of CI; require the actual iOS compile job, not a wildcard CI result.
+              assert run['conclusion']==('failure' if prefix=='ci' else 'success')
+              assert job['id']==job_id and job['run_id']==run_id and job['run_attempt']==1
+              assert job['head_sha']==head and job['workflow_name']==workflow and job['name']==name
+              assert job['status']=='completed' and job['conclusion']=='success' and 'xcode-27' in job['labels']
+              for step in needed:
+                  assert [(s['status'],s['conclusion']) for s in job['steps'] if s['name']==step]==[('completed','success')]
+          receipt('ci', 50623251296, 156205619216, 'pull_request', 'CI','.github/workflows/ci.yml','Build BoazKit, iPhone and Mac apps',('Verify the generated suite theme catalog pin','Test BoazKit','Build iPhone app and extensions'))
+          receipt('native', 50626586559, 156215778548, 'workflow_dispatch', 'iPhone UI tests','.github/workflows/ios-uitests.yml','iPhone UI tests (simulator)',('Run the tests','Export the screenshots'))
+          PY
+          echo EXACT_OPEN_PR_CI_AND_NATIVE_RECEIPT_PASS
+          # Check out only the exact tested open PR source; do not build the workflow ref.
+          git -c init.templateDir= init -q "$work/source"
+          cd "$work/source"
+          remote=https://github.com/chenkahana/Boaz.git
+          git -c core.hooksPath=/dev/null fetch --quiet --no-tags "$remote" "$base"
+          [[ "$(git rev-parse FETCH_HEAD)" == "$base" ]]
+          git -c core.hooksPath=/dev/null checkout -q --detach "$base"
+          [[ "$(git rev-parse HEAD)" == "$base" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$expected_tree" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          printf '%s\n' "$expected_tree" > "$work/verified-source.tree"
+          grep -Fx '    MARKETING_VERSION: "1.5.3"' project.yml
+          echo EXACT_TESTED_TREE_PASS_PREVIEW_MARKETING_OVERRIDE_1_5_4
+          python3 - "$work/internal-local.plist" <<'PY'
+          import plistlib, sys
+          with open('Tools/ios/ExportOptions-TestFlight.plist', 'rb') as handle:
+              opts = plistlib.load(handle)
+          assert opts['method'] == 'app-store-connect'
+          opts['destination'] = 'export'
+          opts['manageAppVersionAndBuildNumber'] = False
+          opts['testFlightInternalTestingOnly'] = True
+          with open(sys.argv[1], 'wb') as handle:
+              plistlib.dump(opts, handle)
+          PY
+          plutil -lint -s "$work/internal-local.plist"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :destination' "$work/internal-local.plist")" == export ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :testFlightInternalTestingOnly' "$work/internal-local.plist")" == true ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :manageAppVersionAndBuildNumber' "$work/internal-local.plist")" == false ]]
+          echo INTERNAL_LOCAL_MODE_PASS
 
-
-      - name: Install the persistent signing certificate
-        env:
-          BUILD_CERT_P12_BASE64: ${{ secrets.BUILD_CERT_P12_BASE64 }}
-          BUILD_CERT_P12_PASSWORD: ${{ secrets.BUILD_CERT_P12_PASSWORD }}
+      - name: Verify and unpack pinned release tooling before signing setup
+        shell: bash
         run: |
-          # One persistent certificate pair (Apple Distribution + Apple Development, created
-          # 2026-12-10 from a single key, valid through 2027-12-10) imported from repo secrets.
-          # Without this, -allowProvisioningUpdates minted a new certificate on EVERY run, which
-          # filled the account's certificate cap (18 stale API-created certs revoked 2026-12-10)
-          # and blocked the Jimmy lane with "maximum number of certificates". The p12 is encoded
-          # with openssl -legacy (SHA1/3DES): macOS `security import` rejects OpenSSL 3
-          # AES/PBKDF2 p12 files with "MAC verification failed".
-          test -n "$BUILD_CERT_P12_BASE64" || { echo "::error::Missing secret BUILD_CERT_P12_BASE64"; exit 1; }
-          KEYCHAIN=build-signing.keychain-db
-          KEYCHAIN_PASSWORD=$(openssl rand -base64 24)
-          # Secrets may carry a trailing newline; strip it or the p12 password won't match.
-          P12_PASSWORD=$(printf '%s' "$BUILD_CERT_P12_PASSWORD" | tr -d '\r\n')
-          printf '%s' "$BUILD_CERT_P12_BASE64" | tr -d '\r\n' | base64 -d > "$RUNNER_TEMP/build-certs.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/build-certs.p12" -k "$KEYCHAIN" -P "$P12_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
-          security find-identity -v "$KEYCHAIN"
+          set -euo pipefail
+          [[ -z "${GH_EVIDENCE_TOKEN:-}" && -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          umask 077
+          w="$PREFLIGHT_DIR"
+          /usr/bin/curl --proto '=https' --tlsv1.2 -fsSL --max-time 120 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip -o "$w/xcodegen.zip"
+          printf '%s  %s\n' 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806 "$w/xcodegen.zip" | /usr/bin/shasum -a 256 -c >/dev/null
+          /usr/bin/unzip -q "$w/xcodegen.zip" -d "$w/tools"
+          test -x "$w/tools/xcodegen/bin/xcodegen"
+          "$w/tools/xcodegen/bin/xcodegen" --version | /usr/bin/grep -F 2.46.0 >/dev/null
+          echo PINNED_XCODEGEN_PASS
 
-      - name: Archive and upload to TestFlight
+      - name: Install only verified profiles and the existing signing identity
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          ASC_APP_PROFILE: ${{ inputs.app_profile_id }}
+          ASC_WIDGETS_PROFILE: ${{ inputs.widgets_profile_id }}
+          ASC_AUTOFILL_PROFILE: ${{ inputs.autofill_profile_id }}
+          ASC_SHARE_PROFILE: ${{ inputs.share_profile_id }}
+          EXPECTED_SIGNING_CERT: ${{ inputs.distribution_sha1 }}
+          BUILD_CERT_P12_BASE64: ${{ secrets.BUILD_CERT_P12_BASE64 }}
+          BUILD_CERT_P12_PASSWORD: ${{ secrets.BUILD_CERT_P12_PASSWORD }}
+        shell: bash
         run: |
-          KEY="$PWD/build/private_keys/AuthKey_${ASC_KEY_ID}.p8"
-          # A UTC timestamp, always above the last App Store build (10) and every earlier upload.
-          BUILD_NUMBER=$(date -u +%Y%m%d%H%M)
-          echo "Uploading build $BUILD_NUMBER from $GITHUB_SHA"
-          xcodebuild archive -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath build/archives/Boaz-iOS.xcarchive \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            CURRENT_PROJECT_VERSION="$BUILD_NUMBER"
-          xcodebuild -exportArchive -archivePath build/archives/Boaz-iOS.xcarchive \
-            -exportOptionsPlist Tools/ios/ExportOptions-TestFlight.plist -exportPath build/ipa \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-          echo "Uploaded Boaz iPhone build $BUILD_NUMBER" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          [[ -z "${GH_EVIDENCE_TOKEN:-}" && -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          umask 077
+          [[ "$ASC_APP_PROFILE/$ASC_WIDGETS_PROFILE/$ASC_SHARE_PROFILE/$ASC_AUTOFILL_PROFILE" == RAPVAZ3TYN/2492LU465B/PDZF8VFV3B/PCLMT23373 ]]
+          w="$PREFLIGHT_DIR"
+          cd "$w/source"
+          keychain="$w/signing.keychain-db"
+          keypass=$(openssl rand -base64 24)
+          fail() { printf '::error::%s\n' "$1"; exit 1; }
+          list_tmp=$(/usr/bin/mktemp "$w/original-keychains.XXXXXXXX")
+          if ! /usr/bin/security list-keychains -d user > "$list_tmp" 2> "$w/signing.log"; then
+            /bin/rm -f -- "$list_tmp"
+            fail 'Keychain search list capture failed'
+          fi
+          [[ ! -e "$w/original-keychains.txt" && ! -L "$w/original-keychains.txt" ]]
+          /bin/mv -- "$list_tmp" "$w/original-keychains.txt"
+          [[ -n "$BUILD_CERT_P12_BASE64" && -n "$BUILD_CERT_P12_PASSWORD" ]] || fail 'Existing signing material unavailable'
+          printf '%s' "$BUILD_CERT_P12_BASE64" | tr -d '\r\n' | base64 -d > "$w/build.p12"
+          p12pass=$(printf '%s' "$BUILD_CERT_P12_PASSWORD" | tr -d '\r\n')
+          security create-keychain -p "$keypass" "$keychain" > "$w/signing.log" 2>&1 || fail 'Ephemeral signing keychain setup failed'
+          security unlock-keychain -p "$keypass" "$keychain" >> "$w/signing.log" 2>&1 || fail 'Ephemeral signing keychain unlock failed'
+          security import "$w/build.p12" -k "$keychain" -P "$p12pass" -T /usr/bin/codesign -T /usr/bin/security >> "$w/signing.log" 2>&1 || fail 'Existing certificate import failed'
+          rm -f "$w/build.p12"
+          python3 - "$w" "$keychain" <<'PY' >> "$w/signing.log" 2>&1 || fail 'Keychain registration failed'
+          import pathlib, shlex, subprocess, sys
+          saved = shlex.split((pathlib.Path(sys.argv[1])/'original-keychains.txt').read_text())
+          subprocess.run(['security','list-keychains','-d','user','-s',sys.argv[2],*saved],check=True)
+          PY
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keypass" "$keychain" >> "$w/signing.log" 2>&1 || fail 'Signing key authorization failed'
+          security find-identity -v -p codesigning "$keychain" > "$w/identities.log" 2>&1 || fail 'Existing signing identities unavailable'
+          python3 - "$w" <<'PY' > "$w/profile.log" 2>&1 || fail 'Read-only profile validation or local manual signing setup failed'
+          import base64, datetime, hashlib, json, os, pathlib, plistlib, re, subprocess, sys, time, urllib.request
+          w = pathlib.Path(sys.argv[1])
+          team = 'DPF8459C2J'
+          entries = {
+              'Boaz-iOS': ('com.chenkahana.boaz', 'ASC_APP_PROFILE'),
+              'Widgets': ('com.chenkahana.boaz.widgets', 'ASC_WIDGETS_PROFILE'),
+              'ShareExtension': ('com.chenkahana.boaz.share', 'ASC_SHARE_PROFILE'),
+              'AutoFill': ('com.chenkahana.boaz.autofill', 'ASC_AUTOFILL_PROFILE'),
+          }
+          identities = re.findall(r'([A-F0-9]{40}) "Apple Distribution:[^"\n]+"', (w/'identities.log').read_text())
+          assert len(identities) == 1
+          identity = identities[0]
+          assert re.fullmatch(r"[A-F0-9]{40}", os.environ.get("EXPECTED_SIGNING_CERT", ""))
+          assert identity == os.environ["EXPECTED_SIGNING_CERT"]
+          def encode(value):
+              return base64.urlsafe_b64encode(value).decode().rstrip('=')
+          now = int(time.time())
+          claim = {'iss': os.environ['ASC_ISSUER_ID'], 'iat': now, 'exp': now+300, 'aud': 'appstoreconnect-v1',
+                   'scope': ['GET /v1/profiles/'+os.environ[var] for _,var in entries.values()]}
+          head = {'alg': 'ES256', 'kid': os.environ['ASC_KEY_ID'], 'typ': 'JWT'}
+          data = '.'.join(encode(json.dumps(x,separators=(',',':')).encode()) for x in (head,claim)).encode()
+          key = w/'read-only-jwt-key.p8'
+          key.write_text(os.environ['ASC_API_KEY_P8'])
+          try:
+              der = subprocess.run(['openssl','dgst','-sha256','-sign',str(key)],input=data,check=True,capture_output=True).stdout
+          finally:
+              key.unlink(missing_ok=True)
+          assert len(der) > 8 and der[0]==0x30 and der[1]==len(der)-2
+          vals=[]; pos=2
+          for _ in range(2):
+              assert der[pos]==2
+              span=der[pos+1]; pos+=2
+              vals.append(int.from_bytes(der[pos:pos+span],'big').to_bytes(32,'big')); pos+=span
+          assert pos==len(der)
+          token=data.decode()+'.'+encode(b''.join(vals))
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          directory=pathlib.Path.home()/'Library/Developer/Xcode/UserData/Provisioning Profiles'
+          directory.mkdir(parents=True,exist_ok=True)
+          uuids={}
+          for target,(bundle,var) in entries.items():
+              pid=os.environ[var]; assert re.fullmatch(r'[A-Za-z0-9-]{8,64}',pid)
+              request=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/profiles/'+pid,
+                                             headers={'Authorization':'Bearer '+token},method='GET')
+              with opener.open(request,timeout=20) as response: result=json.load(response)['data']
+              attrs=result['attributes']
+              assert result['id']==pid and attrs['profileType']=='IOS_APP_STORE' and attrs['profileState']=='ACTIVE'
+              wrapper=w/(target+'.mobileprovision'); wrapper.write_bytes(base64.b64decode(attrs['profileContent'],validate=True))
+              proof=plistlib.loads(subprocess.run(['security','cms','-D','-i',str(wrapper)],check=True,capture_output=True).stdout)
+              u=proof['UUID']; assert re.fullmatch(r'[A-Fa-f0-9-]{36}',u)
+              assert attrs['uuid'].lower()==u.lower()
+              assert team in proof['TeamIdentifier']
+              assert proof['Entitlements']['application-identifier']==team+'.'+bundle
+              assert proof['ExpirationDate'] > datetime.datetime.utcnow()+datetime.timedelta(days=1)
+              assert not proof.get('ProvisionedDevices') and not proof.get('ProvisionsAllDevices')
+              assert proof['Entitlements'].get('get-task-allow') is False
+              assert identity in {hashlib.sha1(c).hexdigest().upper() for c in proof['DeveloperCertificates']}
+              destination=directory/(u+'.mobileprovision')
+              assert not destination.exists(), 'Do not overwrite runner signing state'
+              (w/'installed.txt').open('a').write(str(destination)+'\n')
+              destination.write_bytes(wrapper.read_bytes())
+              uuids[bundle]=u
+          for filename, bundles in (('project.yml', set(uuids)-{'com.chenkahana.boaz.autofill'}), ('autofill.yml', {'com.chenkahana.boaz.autofill'})):
+              original=pathlib.Path(filename)
+              source=original.read_text()
+              for bundle in sorted(bundles):
+                  line='        PRODUCT_BUNDLE_IDENTIFIER: '+bundle+'\n'
+                  assert source.count(line)==1
+                  source=source.replace(line,line+'        CODE_SIGN_STYLE: Manual\n        CODE_SIGN_IDENTITY: '+identity+'\n        PROVISIONING_PROFILE_SPECIFIER: '+uuids[bundle]+'\n')
+              original.write_text(source)
+          opts=w/'internal-local.plist'
+          parsed=plistlib.loads(opts.read_bytes())
+          parsed.update(signingStyle='manual',signingCertificate=identity,provisioningProfiles=uuids)
+          opts.write_bytes(plistlib.dumps(parsed))
+          PY
+          echo EXISTING_MANUAL_PROFILES_PASS
+          rm -f -- "$w/identities.log" "$w/profile.log" "$w/signing.log" "$w/"*.mobileprovision
+          unset ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_P8 BUILD_CERT_P12_BASE64 BUILD_CERT_P12_PASSWORD keypass p12pass
 
-      - name: Remove the key
+      - name: Archive then locally export and verify with no Apple credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -z "${GH_EVIDENCE_TOKEN:-}" && -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          umask 077
+          w="$PREFLIGHT_DIR"
+          fail() { printf '::error::%s\n' "$1"; exit 1; }
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_P8 BUILD_CERT_P12_BASE64 BUILD_CERT_P12_PASSWORD; do
+            [[ -z "$(printenv "$name" 2>/dev/null || true)" ]] || fail 'Apple credential unexpectedly present in build shell'
+          done
+          echo BUILD_CREDENTIALS_ABSENT_PASS
+          cd "$w/source"
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$(cat "$w/verified-source.tree")" ]]
+          [[ "$(git diff --name-only HEAD)" == $'autofill.yml\nproject.yml' ]]
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [[ -n "$xcode" ]] || fail 'Xcode 27 unavailable'
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          xcodebuild -help > "$w/xcode-help" 2>&1 || true
+          grep -q testFlightInternalTestingOnly "$w/xcode-help" || fail 'Internal-only export key unsupported'
+          grep -q manageAppVersionAndBuildNumber "$w/xcode-help" || fail 'Version-override disable key unsupported'
+          /usr/bin/xcodebuild -version
+          echo XCODE_INTERNAL_KEY_PASS
+          "$w/tools/xcodegen/bin/xcodegen" generate --quiet > "$w/project.log" 2>&1 || fail 'Pinned project generation failed'
+          unset SPI_BUILDER SQLITE_ENABLE_PREUPDATE_HOOK
+          ! grep -Eq 'PBXBuildRule' Boaz.xcodeproj/project.pbxproj
+          # The exact, pinned project has one known source SHA recording script, referenced by iOS and macOS.
+          # No signing credential may ever reach it through the process environment or workspace.
+          [[ "$(grep -c 'shellScript = ' Boaz.xcodeproj/project.pbxproj)" == 2 ]]
+          [[ "$(grep 'shellScript = ' Boaz.xcodeproj/project.pbxproj | grep -c BoazCommit)" == 2 ]]
+          ! grep -Erq 'ExecutionAction|scriptText' Boaz.xcodeproj/xcshareddata/xcschemes
+          lockdir=Boaz.xcodeproj/project.xcworkspace/xcshareddata/swiftpm
+          mkdir -p "$lockdir"
+          cp Packages/BoazKit/Package.resolved "$lockdir/Package.resolved"
+          pinned=( -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile -clonedSourcePackagesDirPath "$w/packages" -project Boaz.xcodeproj -configuration Release "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" "MARKETING_VERSION=1.5.4" )
+          common=( "${pinned[@]}" -scheme Boaz-iOS -destination generic/platform=iOS )
+          for spec in Boaz-iOS:iphoneos Widgets:iphoneos ShareExtension:iphoneos AutoFill:iphoneos; do
+            target=${spec%%:*}; sdk=${spec#*:}
+            /usr/bin/xcodebuild "${pinned[@]}" -target "$target" -sdk "$sdk" -showBuildSettings -json > "$w/$target-settings.json" 2> "$w/$target-settings.log" \
+              || fail "BOAZ_SIGNING_SETTINGS_QUERY_FAILED target=$target"
+          done
+          /usr/bin/python3 -I - "$w" "$BUILD_NUMBER" <<'PY'
+          import json, plistlib, sys
+          from pathlib import Path
+          work = Path(sys.argv[1]); build = sys.argv[2]
+          opts = plistlib.loads((work/'internal-local.plist').read_bytes())
+          wanted = {'Boaz-iOS':('com.chenkahana.boaz','iphoneos'),
+                    'AutoFill':('com.chenkahana.boaz.autofill','iphoneos'),
+                    'Widgets':('com.chenkahana.boaz.widgets','iphoneos'),
+                    'ShareExtension':('com.chenkahana.boaz.share','iphoneos')}
+          def require(ok, target, check):
+              if not ok:
+                  raise SystemExit(f'BOAZ_SIGNING_SETTINGS_CHECK_FAILED target={target} check={check}')
+          for target, (bundle, platform) in wanted.items():
+              try:
+                  rows = json.loads((work/f'{target}-settings.json').read_bytes())
+                  selected = [row['buildSettings'] for row in rows if row.get('target') == target]
+              except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                  require(False, target, 'settings-json')
+              require(len(selected)==1, target, 'target-row')
+              b=selected[0]
+              require(b.get('CONFIGURATION')=='Release' and b.get('PLATFORM_NAME')==platform, target, 'release-platform')
+              require(b.get('PRODUCT_BUNDLE_IDENTIFIER')==bundle, target, 'bundle')
+              require(b.get('DEVELOPMENT_TEAM')==opts['teamID'], target, 'team')
+              require(b.get('CODE_SIGN_STYLE')=='Manual', target, 'manual-signing')
+              require(b.get('CODE_SIGN_IDENTITY')==opts['signingCertificate'], target, 'certificate')
+              require(b.get('PROVISIONING_PROFILE_SPECIFIER','').lower()==opts['provisioningProfiles'][bundle].lower(), target, 'profile')
+              require(b.get('MARKETING_VERSION')=='1.5.4', target, 'marketing-version')
+              require(str(b.get('CURRENT_PROJECT_VERSION'))==build, target, 'build-number')
+              print(f'BOAZ_SIGNING_SETTINGS_PASS target={target}')
+          PY
+          cmp -s Packages/BoazKit/Package.resolved "$lockdir/Package.resolved" || fail 'Xcode lockfile changed'
+          package="$w/packages/checkouts/GRDB.swift"
+          [[ "$(git -C "$package" rev-parse HEAD)" == ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d ]] || fail 'GRDB revision mismatch'
+          [[ -z "$(git -C "$package" status --porcelain)" ]] || fail 'GRDB checkout modified'
+          [[ -z "$(git -C "$w/source" status --porcelain | grep -v -E '^ M (project|autofill)\.yml$' || true)" ]] || fail 'Unexpected source write'
+          cat > "$w/verify-apps.py" <<'PY'
+          import datetime, hashlib, pathlib, plistlib, subprocess, sys, tempfile
+          root, opts_file, phase, build = sys.argv[1:]
+          root = pathlib.Path(root)
+          opts = plistlib.loads(pathlib.Path(opts_file).read_bytes())
+          profiles = opts['provisioningProfiles']
+          sign_hash = opts['signingCertificate']
+          team = 'DPF8459C2J'
+          wanted = {'com.chenkahana.boaz','com.chenkahana.boaz.widgets','com.chenkahana.boaz.share','com.chenkahana.boaz.autofill'}
+          assert set(profiles) == wanted and opts['teamID']==team and opts['signingStyle']=='manual'
+          assert opts['method']=='app-store-connect' and opts['testFlightInternalTestingOnly'] is True
+          assert opts['manageAppVersionAndBuildNumber'] is False
+          assert root.is_dir() and root.suffix=='.app'
+          seen=set()
+          for app in (root, *sorted(root.rglob('*.app')), *sorted(root.rglob('*.appex'))):
+              with (app/'Info.plist').open('rb') as handle: info=plistlib.load(handle)
+              bundle=info['CFBundleIdentifier']
+              assert bundle in wanted and bundle not in seen
+              seen.add(bundle)
+              if app==root: assert info['BoazCommit']=='3721306'
+              assert info['CFBundleShortVersionString']=='1.5.4' and info['CFBundleVersion']==build
+              subprocess.run(['codesign','--verify','--deep','--strict',str(app)],check=True,capture_output=True)
+              ent=plistlib.loads(subprocess.run(['codesign','-d','--entitlements','-','--xml',str(app)],check=True,capture_output=True).stdout)
+              assert ent['application-identifier']==team+'.'+bundle and ent['com.apple.developer.team-identifier']==team
+              assert not ent.get('get-task-allow')
+              if bundle in ('com.chenkahana.boaz','com.chenkahana.boaz.autofill'):
+                  assert ent.get('com.apple.developer.authentication-services.autofill-credential-provider') is True
+              profile=plistlib.loads(subprocess.run(['security','cms','-D','-i',str(app/'embedded.mobileprovision')],check=True,capture_output=True).stdout)
+              assert profile['UUID'].lower()==profiles[bundle].lower() and team in profile['TeamIdentifier']
+              assert profile['ExpirationDate']>datetime.datetime.utcnow()
+              assert profile['Entitlements']['application-identifier']==team+'.'+bundle and profile['Entitlements'].get('get-task-allow') is False
+              assert not profile.get('ProvisionedDevices') and not profile.get('ProvisionsAllDevices')
+              assert sign_hash in {hashlib.sha1(c).hexdigest().upper() for c in profile['DeveloperCertificates']}
+              with tempfile.TemporaryDirectory() as tmp:
+                  prefix=pathlib.Path(tmp)/'cert'
+                  subprocess.run(['codesign','-d','--extract-certificates='+str(prefix),str(app)],check=True,capture_output=True)
+                  assert hashlib.sha1(pathlib.Path(str(prefix)+'0').read_bytes()).hexdigest().upper()==sign_hash
+          assert seen==wanted
+          PY
+          verify() {
+            local app="$1" phase="$2"
+            python3 "$w/verify-apps.py" "$app" "$w/internal-local.plist" "$phase" "$BUILD_NUMBER" > "$w/$phase-verify.log" 2>&1 || fail "$phase bundle identity, version, profile, certificate or signature verification failed"
+            printf '%s_APP_PROFILE_CERT_VERSION_SIGNATURE_PASS\n' "$phase"
+          }
+          # Deliberately no provisioning updates, App Store Connect credentials, upload or artifact publication.
+          xcodebuild "${common[@]}" -archivePath "$w/Boaz.xcarchive" archive > "$w/archive.log" 2>&1 || fail 'Local archive failed; existing profiles must already be available'
+          shopt -s nullglob
+          apps=("$w/Boaz.xcarchive/Products/Applications/"*.app); [[ "${#apps[@]}" == 1 ]]
+          verify "${apps[0]}" ARCHIVE
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :destination' "$w/internal-local.plist")" == export ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :testFlightInternalTestingOnly' "$w/internal-local.plist")" == true ]]
+          xcodebuild -exportArchive -archivePath "$w/Boaz.xcarchive" -exportOptionsPlist "$w/internal-local.plist" -exportPath "$w/export" > "$w/export.log" 2>&1 || fail 'Internal-only local export failed; existing distribution profile must already be available'
+          shopt -s nullglob
+          files=("$w/export/"*.ipa)
+          [[ "${#files[@]}" == 1 ]] || fail 'Expected exactly one local IPA'
+          unzip -q "${files[0]}" -d "$w/unpacked" > "$w/unpack.log" 2>&1 || fail 'Local IPA extraction failed'
+          apps=("$w/unpacked/Payload/"*.app); [[ "${#apps[@]}" == 1 ]]
+          verify "${apps[0]}" EXPORT
+          [[ -f "$w/internal-local.plist" && ! -L "$w/internal-local.plist" ]]
+          /usr/bin/shasum -a 256 "$w/internal-local.plist" | /usr/bin/cut -d' ' -f1 > "$w/verified-export-options.sha256"
+          chmod 400 "$w/internal-local.plist" "$w/verified-export-options.sha256"
+          echo LOCAL_PREFLIGHT_PASS
+          # Bind the final step to this exact already-verified archive. Receipt is local-only.
+          /usr/bin/python3 -I - "$w/Boaz.xcarchive" > "$w/verified-archive.sha256" <<'PY'
+          import hashlib, os, pathlib, stat, sys
+          root = pathlib.Path(sys.argv[1])
+          h = hashlib.sha256()
+          for path in sorted(root.rglob('*')):
+              h.update(os.fsencode(path.relative_to(root))+b'\0')
+              h.update(str(stat.S_IMODE(path.lstat().st_mode)).encode()+b'\0')
+              if path.is_symlink(): h.update(os.fsencode(os.readlink(path)))
+              elif path.is_file():
+                  with path.open('rb') as handle:
+                      for block in iter(lambda: handle.read(131072),b''): h.update(block)
+              h.update(b'\0')
+          print(h.hexdigest())
+          PY
+
+      - name: Transfer approved build to internal TestFlight only
+        if: success() && inputs.internal_transfer == true && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/packaging/internal-testflight-preview-306-154' && github.repository == 'chenkahana/Boaz'
+        env:
+          BOAZ_EXPECTED_TRANSFER_CERT: ${{ inputs.distribution_sha1 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -z "${GH_EVIDENCE_TOKEN:-}" && -z "${GH_TOKEN:-}" && -z "${GITHUB_TOKEN:-}" ]]
+          umask 077
+          w="$PREFLIGHT_DIR"
+          fail() { printf '::error::%s\n' "$1"; exit 1; }
+          [[ "$TRANSFER_REQUESTED" == true && "$BUILD_NUMBER" =~ ^[0-9]{12}$ && "$BUILD_NUMBER" == "$VERIFIED_BUILD_NUMBER" ]]
+          [[ "$GITHUB_SHA" == "$EXPECTED_COMMIT" && "$(/usr/bin/git -C "$GITHUB_WORKSPACE" rev-parse HEAD)" == "$EXPECTED_COMMIT" ]]
+          [[ "$(/usr/bin/git -C "$GITHUB_WORKSPACE" diff --name-only 372130634fdf4dd97740eff41eb5799a7bf58fcc HEAD)" == .github/workflows/ios-testflight.yml ]]
+          [[ "$(cat "$w/verified-source.tree")" == 31e9d68a510ae5a016d2fca19e9a4fc17952b3ec ]] || fail 'Exact source receipt absent or changed'
+          [[ -s "$w/verified-archive.sha256" ]] || fail 'No local verification receipt'
+          [[ "$w" == "$RUNNER_TEMP"/boaz-internal-preview306-154.* && -d "$w" && ! -L "$w" ]]
+          export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+          unset PYTHONPATH PYTHONHOME BASH_ENV ENV
+          cd "$RUNNER_TEMP"
+          /usr/bin/python3 -I - "$w/Boaz.xcarchive" > "$w/pretransfer-archive.sha256" <<'PY'
+          import hashlib, os, pathlib, stat, sys
+          root = pathlib.Path(sys.argv[1])
+          h = hashlib.sha256()
+          for path in sorted(root.rglob('*')):
+              h.update(os.fsencode(path.relative_to(root))+b'\0')
+              h.update(str(stat.S_IMODE(path.lstat().st_mode)).encode()+b'\0')
+              if path.is_symlink(): h.update(os.fsencode(os.readlink(path)))
+              elif path.is_file():
+                  with path.open('rb') as handle:
+                      for block in iter(lambda: handle.read(131072),b''): h.update(block)
+              h.update(b'\0')
+          print(h.hexdigest())
+          PY
+          cmp -s "$w/verified-archive.sha256" "$w/pretransfer-archive.sha256" || fail 'Verified archive changed'
+          /usr/bin/python3 -I - "$w" <<'PY' || exit 1
+          import hashlib, os, pathlib, plistlib, re, stat, sys
+          work=pathlib.Path(sys.argv[1])
+          def immutable_bounded(name, limit):
+              fd=os.open(work/name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+              with os.fdopen(fd,'rb') as file:
+                  st=os.fstat(file.fileno())
+                  assert stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o400
+                  data=file.read(limit+1); assert 0<len(data)<=limit
+                  return data
+          expected=immutable_bounded('verified-export-options.sha256',65)
+          data=immutable_bounded('internal-local.plist',65536)
+          assert re.fullmatch(rb'[0-9a-f]{64}\n',expected) and hashlib.sha256(data).hexdigest().encode()+b'\n'==expected
+          opts=plistlib.loads(data)
+          assert opts['teamID']=='DPF8459C2J' and opts['signingCertificate']==os.environ['BOAZ_EXPECTED_TRANSFER_CERT']
+          assert opts['method']=='app-store-connect' and opts['destination']=='export'
+          assert opts['testFlightInternalTestingOnly'] is True and opts['signingStyle']=='manual'
+          assert set(opts['provisioningProfiles'])=={'com.chenkahana.boaz','com.chenkahana.boaz.widgets','com.chenkahana.boaz.share','com.chenkahana.boaz.autofill'}
+          assert opts['manageAppVersionAndBuildNumber'] is False
+          opts['destination']='upload'
+          (work/'internal-transfer.plist').write_bytes(plistlib.dumps(opts))
+          PY
+          /usr/bin/plutil -lint -s "$w/internal-transfer.plist"
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :manageAppVersionAndBuildNumber' "$w/internal-transfer.plist")" == false ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :destination' "$w/internal-transfer.plist")" == upload ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :testFlightInternalTestingOnly' "$w/internal-transfer.plist")" == true ]]
+          [[ "$(/usr/libexec/PlistBuddy -c 'Print :signingStyle' "$w/internal-transfer.plist")" == manual ]]
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [[ -n "$xcode" ]] || fail 'Xcode 27 unavailable'
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          [[ "$ASC_KEY_ID" =~ ^[A-Za-z0-9]+$ && -n "$ASC_API_KEY_P8" && -n "$ASC_ISSUER_ID" ]]
+          key="$w/AuthKey_${ASC_KEY_ID}.p8"
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$ASC_API_KEY_P8" > "$key"
+          unset ASC_API_KEY_P8
+          echo SAME_ARCHIVE_INTERNAL_ONLY_TRANSFER_START
+          # Re-export the exact verified archive; local IPA is not a byte-identity receipt for Apple's export.
+          # No -allowProvisioningUpdates, automatic signing, alternate plist, or fallback uploader.
+          transfer_rc=0
+          /usr/bin/xcodebuild -exportArchive -archivePath "$w/Boaz.xcarchive" \
+            -exportOptionsPlist "$w/internal-transfer.plist" -exportPath "$w/transfer" \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            > "$w/transfer.log" 2>&1 || transfer_rc=$?
+          if ((transfer_rc != 0)); then
+            # Do not print raw export diagnostics, paths, account IDs or credentials.
+            /usr/bin/python3 -I - "$w/transfer.log" "$transfer_rc" <<'PY'
+          import pathlib, re, sys
+          log = pathlib.Path(sys.argv[1]).read_bytes()
+          itms = {m.decode('ascii') for m in re.findall(rb'(?<![A-Za-z0-9_-])ITMS-[0-9]{5}(?![0-9])', log)}
+          domains = (rb'IDEFoundationErrorDomain', rb'IDEDistributionErrorDomain', rb'DVTAppStoreConnectServiceErrorDomain', rb'NSURLErrorDomain', rb'ITunesSoftwareServiceErrorDomain', rb'IDEProvisioningErrorDomain', rb'NSCocoaErrorDomain')
+          provider_codes = {
+              fixed.decode('ascii') for fixed in (
+                  b'STATE_ERROR.VALIDATION_ERROR.90186',
+                  b'STATE_ERROR.VALIDATION_ERROR.90062',
+                  b'STATE_ERROR.VALIDATION_ERROR.90058',
+                  b'STATE_ERROR.VALIDATION_ERROR.90161',
+              ) if fixed in log
+          }
+          codes = set(provider_codes)
+          for name in domains:
+              for m in re.finditer(rb'\b(?:Error )?Domain=' + name + rb' Code=(-?[0-9]{1,6})(?![0-9])', log):
+                  codes.add(name.decode('ascii') + ':' + m.group(1).decode('ascii'))
+          print('INTERNAL_TRANSFER_FAILURE exit=' + str(int(sys.argv[2])) + ' codes=' + (','.join(sorted(itms | codes)[:20]) or 'none'))
+          PY
+            fail 'Internal-only transfer command failed; check provider state before any retry'
+          fi
+          echo INTERNAL_ONLY_TRANSFER_COMMAND_PASS
+
+      - name: Remove local signing and export data
         if: always()
-        run: rm -f build/private_keys/AuthKey_*.p8 "$HOME"/private_keys/AuthKey_*.p8
+        shell: bash
+        run: |
+          set -euo pipefail
+          outcome=0
+          [[ -n "${PREFLIGHT_DIR:-}" ]] || exit 0
+          [[ "$PREFLIGHT_DIR" == "$RUNNER_TEMP"/boaz-internal-preview306-154.* && -d "$PREFLIGHT_DIR" && ! -L "$PREFLIGHT_DIR" && -O "$PREFLIGHT_DIR" ]] || { echo '::error::Unsafe cleanup scratch'; exit 1; }
+          [[ "$PREFLIGHT_DIR" == "$(cd -- "$PREFLIGHT_DIR" && pwd -P)" ]] || { echo '::error::Unexpected cleanup scratch real path'; exit 1; }
+          if [[ -d "$PREFLIGHT_DIR" ]]; then
+            if [[ -f "$PREFLIGHT_DIR/original-keychains.txt" && ! -L "$PREFLIGHT_DIR/original-keychains.txt" ]]; then
+              python3 - "$PREFLIGHT_DIR" <<'PY' >/dev/null 2>&1 || outcome=1
+          import pathlib, shlex, subprocess, sys
+          saved = shlex.split((pathlib.Path(sys.argv[1])/'original-keychains.txt').read_text())
+          assert all(pathlib.Path(x).is_absolute() for x in saved) and len(saved)==len(set(saved))
+          subprocess.run(['/usr/bin/security','list-keychains','-d','user','-s',*saved],check=True)
+          assert shlex.split(subprocess.check_output(['/usr/bin/security','list-keychains','-d','user'],text=True))==saved
+          PY
+            fi
+            if [[ -f "$PREFLIGHT_DIR/installed.txt" ]]; then
+              while IFS= read -r profile; do
+                [[ "$profile" == "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision ]] && rm -f -- "$profile"
+              done < "$PREFLIGHT_DIR/installed.txt"
+            fi
+            if [[ -e "$PREFLIGHT_DIR/signing.keychain-db" || -L "$PREFLIGHT_DIR/signing.keychain-db" ]]; then
+              if [[ "$outcome" == 0 && -f "$PREFLIGHT_DIR/signing.keychain-db" && ! -L "$PREFLIGHT_DIR/signing.keychain-db" && -f "$PREFLIGHT_DIR/original-keychains.txt" && ! -L "$PREFLIGHT_DIR/original-keychains.txt" ]]; then
+                /usr/bin/security delete-keychain "$PREFLIGHT_DIR/signing.keychain-db" >/dev/null 2>&1 || outcome=1
+              else
+                outcome=1
+              fi
+            fi
+            rm -rf -- "$PREFLIGHT_DIR"
+          fi
+          [[ "$outcome" == 0 ]] || { echo '::error::Original keychain search list could not be restored'; exit 1; }
