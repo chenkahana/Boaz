@@ -213,7 +213,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Appearance")
                 } footer: {
-                    Text("The toolbar and the strip around the page take on the color of the site you're on.")
+                    Text("Site colors tint the area around the page. App Theme colors Boaz’s controls, not the site itself.")
                 }
                 Section {
                     NavigationLink { PasswordsSettings(signedOutOfICloud: model.sync?.status == .signedOut) } label: { Label("Passwords", systemImage: "key") }

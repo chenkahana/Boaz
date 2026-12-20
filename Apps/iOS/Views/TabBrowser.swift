@@ -492,8 +492,9 @@ private struct BrowserBar: View {
     /// in a glass circle at the trailing end, across the bottom on a frosted strip in the page's bottom color.
     /// Collapsed, the strip shrinks to the page's title; it keeps its room, so the page under it never moves.
     private var suitePalette: SuitePalette? {
-        // A tinted site or private tab owns its existing chrome; only the neutral Boaz toolbar is themed.
-        guard edges == nil, !model.isPrivate(tab) else { return nil }
+        // The site owns its edge colors and private tabs keep their own cues. A named theme still paints the
+        // app-owned controls over a regular site's tint, so a loaded page never hides the theme selection.
+        guard !model.isPrivate(tab) else { return nil }
         return SuiteThemeStore.shared.activePalette
     }
 
@@ -537,7 +538,7 @@ private struct BrowserBar: View {
             Group {
                 if collapsesBar, let site = edges?.bottom {
                     Rectangle().fill(site.color)
-                } else if let palette {
+                } else if edges == nil, let palette {
                     Rectangle().fill(palette.ink(.main, contrast))
                 } else {
                     Rectangle().fill(.bar)
@@ -550,7 +551,8 @@ private struct BrowserBar: View {
         .overlay(alignment: .bottom) {
             Button(action: expand) {
                 Text(collapsedTitle).font(.caption2.weight(.medium)).lineLimit(1)
-                    .foregroundStyle(palette?.ink(.text, contrast) ?? .primary)
+                    // The collapsed title sits on the page-tinted strip, not on a theme-owned capsule.
+                    .foregroundStyle((edges == nil ? palette?.ink(.text, contrast) : nil) ?? .primary)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, minHeight: stripHeight, maxHeight: stripHeight)
                     .contentShape(.rect)

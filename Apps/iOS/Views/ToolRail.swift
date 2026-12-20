@@ -105,8 +105,9 @@ struct RailColumn<Top: View, Bottom: View>: View {
     private func dock(_ content: some View, on site: SiteColor?) -> some View {
         VStack(spacing: 4) { content }
             .padding(5)
-            .modifier(SuitePhoneDock(palette: site == nil ? suite : nil, shape: Capsule(), siteTint: site?.color ?? tint))
-            .chromeScheme(site)
+            .modifier(SuitePhoneDock(palette: suite, shape: Capsule(), siteTint: site?.color ?? tint))
+            // The column backdrop still belongs to the site; themed docks have their own validated ink pair.
+            .chromeScheme(suite == nil ? site : nil)
     }
 }
 

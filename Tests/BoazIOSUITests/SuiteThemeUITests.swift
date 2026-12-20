@@ -1,6 +1,113 @@
+import UIKit
 import XCTest
 
 final class SuiteThemeUITests: XCTestCase {
+    func testDefaultSiteTintStillShowsSelectedAppThemeOnBrowserControls() throws {
+        continueAfterFailure = false
+        let server = LocalPage(html: """
+            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="theme-color" content="#DE7940">
+            <title>Site Tint Fixture</title>
+            <style>html,body{background:#CBE8D8;color:#122319;font:20px system-ui}</style>
+            <h1>Site Tint Fixture</h1><p id="scheme"></p>
+            <script>
+            const q = matchMedia('(prefers-color-scheme: dark)');
+            const render = () => document.getElementById('scheme').textContent = q.matches ? 'Site is dark' : 'Site is light';
+            q.addEventListener('change', render); render();
+            </script>
+            """)
+        try server.start()
+        let app = XCUIApplication()
+        defer { app.terminate(); server.stop() }
+        app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestThemeRun", UUID().uuidString,
+                               "-BoazUITestOpen", "http://127.0.0.1:\(server.port)/site-tint",
+                               "-tintWithSiteColors", "YES"]
+        app.launch()
+
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(page.staticTexts["Site Tint Fixture"].waitForExistence(timeout: 30))
+        let light = page.staticTexts["Site is light"]
+        let dark = page.staticTexts["Site is dark"]
+        XCTAssertTrue(light.exists || dark.exists)
+        let siteAppearance = dark.exists ? dark : light
+        let toolbar = app.buttons["New Tab"].firstMatch
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        let controlFrame = toolbar.frame
+        // The middle of the left half of the capsule is fill, not the centered plus glyph or its border.
+        let controlPoint = CGPoint(x: controlFrame.minX + controlFrame.width * 0.24, y: controlFrame.midY)
+        let pagePoint = CGPoint(x: page.frame.midX, y: page.frame.midY)
+        let siteBandPoint = CGPoint(x: app.frame.minX + app.frame.width * 0.30, y: app.frame.minY + 44)
+        let siteOrange = RGB(r: 222, g: 121, b: 64)
+        let siteGreen = RGB(r: 203, g: 232, b: 216)
+        let darculaSurface = RGB(r: 42, g: 42, b: 43)
+        // Wait for the live sampled site color rather than testing the neutral frame before the site tint arrives.
+        let before = captureUntilColor(siteOrange, tolerance: 20, at: siteBandPoint, in: app, timeout: 12)
+        attach("Site tint 01 System, loaded page and real toolbar", before)
+        let beforeBand = try XCTUnwrap(pixel(before, at: siteBandPoint, in: app.frame))
+        XCTAssertLessThan(beforeBand.distance(to: siteOrange), 20,
+                          "The orange site-tint band never rendered; this would not test the default tint path")
+        let beforeControl = try XCTUnwrap(pixel(before, at: controlPoint, in: app.frame))
+        let beforePage = try XCTUnwrap(pixel(before, at: pagePoint, in: app.frame))
+        XCTAssertLessThan(beforePage.distance(to: siteGreen), 12)
+        let requestCount = server.requests(for: "/site-tint")
+
+        openPicker(app, committedName: "System")
+        tap("suiteTheme.choice.preset/nightshade", app)
+        tap("suiteTheme.apply", app)
+        XCTAssertEqual(element("suiteTheme.open", app).value as? String, "Darcula (IntelliJ)")
+        tap("boaz.settings.close", app)
+        XCTAssertTrue(toolbar.waitForExistence(timeout: 8))
+        XCTAssertTrue(siteAppearance.exists, "App theme changed the website's own appearance")
+        let after = captureUntilColor(darculaSurface, tolerance: 12, at: controlPoint, in: app, timeout: 6)
+        attach("Site tint 02 Darcula applied, same loaded page and real toolbar", after)
+        let afterControl = try XCTUnwrap(pixel(after, at: controlPoint, in: app.frame))
+        let afterPage = try XCTUnwrap(pixel(after, at: pagePoint, in: app.frame))
+        let afterSiteBand = try XCTUnwrap(pixel(after, at: siteBandPoint, in: app.frame))
+        XCTAssertEqual(server.requests(for: "/site-tint"), requestCount, "Switching app theme reloaded the site")
+        XCTAssertLessThan(afterPage.distance(to: beforePage), 3, "The page's own pixels changed")
+        XCTAssertLessThan(afterSiteBand.distance(to: siteOrange), 20, "The actual site-tint band changed")
+        XCTAssertLessThan(afterControl.distance(to: darculaSurface), 12,
+                          "Applied Darcula did not paint the actual New Tab control: \(beforeControl) → \(afterControl)")
+        XCTAssertGreaterThan(afterControl.distance(to: beforeControl), 30, "The themed browser control did not visibly change")
+    }
+
+    private struct RGB {
+        let r: Int
+        let g: Int
+        let b: Int
+        func distance(to other: Self) -> Int { max(abs(r - other.r), abs(g - other.g), abs(b - other.b)) }
+    }
+
+    private func captureUntilColor(_ color: RGB, tolerance: Int, at point: CGPoint,
+                                   in app: XCUIApplication, timeout: TimeInterval) -> XCUIScreenshot {
+        let deadline = Date().addingTimeInterval(timeout)
+        var screenshot = app.screenshot()
+        while (pixel(screenshot, at: point, in: app.frame)?.distance(to: color) ?? 255) >= tolerance,
+              Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.25))
+            screenshot = app.screenshot()
+        }
+        return screenshot
+    }
+
+    private func pixel(_ screenshot: XCUIScreenshot, at point: CGPoint, in frame: CGRect) -> RGB? {
+        guard frame.contains(point), let image = screenshot.image.cgImage,
+              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let x = Int((point.x - frame.minX) * CGFloat(image.width) / frame.width)
+        let y = Int((point.y - frame.minY) * CGFloat(image.height) / frame.height)
+        guard let crop = image.cropping(to: CGRect(x: x - 2, y: y - 2, width: 5, height: 5)) else { return nil }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let ok = rgba.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: colorSpace,
+                                          bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.interpolationQuality = .medium
+            context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return true
+        }
+        return ok ? RGB(r: Int(rgba[0]), g: Int(rgba[1]), b: Int(rgba[2])) : nil
+    }
     func testPreviewCancelCustomRelaunchAndWebPageIsolation() throws {
         continueAfterFailure = false
         let server = LocalPage(html: """
@@ -136,7 +243,11 @@ final class SuiteThemeUITests: XCTestCase {
     }
 
     private func attach(_ name: String, _ app: XCUIApplication) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attach(name, app.screenshot())
+    }
+
+    private func attach(_ name: String, _ screenshot: XCUIScreenshot) {
+        let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
