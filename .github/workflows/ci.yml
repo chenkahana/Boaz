@@ -260,7 +260,7 @@ jobs:
           set -euo pipefail
           test "$HOST" = github-hosted
           test "$(uname -sm)" = 'Darwin arm64'
-          test "$(git rev-parse HEAD^^)" = "$EXACT_CANDIDATE"
+          test "$(git rev-parse HEAD^^^)" = "$EXACT_CANDIDATE"
           test "$(git diff --name-only "$EXACT_CANDIDATE" HEAD)" = $'.github/workflows/ci.yml\nTests/BoazUITests/ChromiumChromeSmokeTests.swift'
           test ! -e "$HOME/Library/Application Support/Boaz Chromium Development"
       - name: Select the newest Xcode 27
@@ -341,7 +341,12 @@ jobs:
           test -x "$SMOKE_APP/Contents/MacOS/$executable"
           touch "$proof/startup.stdout" "$proof/startup.stderr"
           trap 'kill "$server" || true; cat "$proof/loopback.log" "$proof/startup.stdout" "$proof/startup.stderr"' EXIT
-          open -F -n --stdout "$proof/startup.stdout" --stderr "$proof/startup.stderr" "$SMOKE_APP" --args \
+          # In test mode the app does not create a starter library. The main window waits for a space.
+          fixture="$PWD/Tests/BoazUITests/Fixtures/one-space.json"
+          test -s "$fixture"
+          open -F -n --env "BOAZ_UITEST_FIXTURES=$fixture" \
+            --env "BOAZ_LAUNCH_TRACE=$proof/launch-trace.txt" \
+            --stdout "$proof/startup.stdout" --stderr "$proof/startup.stderr" "$SMOKE_APP" --args \
             --use-mock-keychain -BoazUITest YES -ApplePersistenceIgnoreState YES
           for _ in {1..20}; do
             if pgrep -f "^$SMOKE_APP/Contents/MacOS/$executable( |$)" > "$proof/pid.txt"; then break; fi
