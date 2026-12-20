@@ -7,6 +7,7 @@ import SwiftUI
 func verifyAddressFocus(in directory: URL) throws {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
+    app.finishLaunching()
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 220),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
@@ -25,8 +26,14 @@ func verifyAddressFocus(in directory: URL) throws {
     content.addSubview(next)
     window.center()
     window.makeKeyAndOrderFront(nil)
-    app.activate(ignoringOtherApps: true)
+    app.activate()
     func settle() { RunLoop.current.run(until: Date().addingTimeInterval(0.45)) }
+    let activationDeadline = Date().addingTimeInterval(10)
+    while !app.isActive || !window.isKeyWindow {
+        precondition(Date() < activationDeadline, "Fixture did not become the active app and key window")
+        window.makeKeyAndOrderFront(nil)
+        settle()
+    }
     settle()
     precondition(field.window === window, "Production address field did not mount")
     precondition(field.focusRingType == .exterior, "The native focus ring was disabled")
@@ -37,6 +44,7 @@ func verifyAddressFocus(in directory: URL) throws {
 
     func capture(_ name: String) throws -> URL {
         settle()
+        precondition(app.isActive && window.isKeyWindow, "Fixture lost foreground before \(name)")
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         let file = directory.appendingPathComponent(name + ".png")
@@ -89,6 +97,7 @@ func verifyAddressFocus(in directory: URL) throws {
         print("\(name): \(changed) channel values changed around the editor, outside its text frame")
     }
     window.close()
+    try "PASS\n".write(to: directory.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
     print("Production Chromium address field gets and relinquishes keyboard focus in light and dark AppKit windows.")
 }
 
