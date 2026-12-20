@@ -9,11 +9,10 @@ final class ChromiumChromeSmokeTests: XCTestCase {
         XCTAssertTrue(candidate.hasSuffix("/assembly/Chromium.app"), "Never drive an installed browser")
         XCTAssertEqual(root, "http://127.0.0.1:8921")
         let running = XCUIApplication(url: URL(fileURLWithPath: candidate))
-        running.launchArguments = ["--use-mock-keychain", "-BoazUITest", "YES", "-ApplePersistenceIgnoreState", "YES",
-                                   "--user-data-dir=\(NSHomeDirectory())/Library/Application Support/Boaz Chromium Development"]
-        running.launchEnvironment = ["BOAZ_UITEST_STORE_DIR": UUID().uuidString]
-        running.launch()
-        defer { running.terminate() }
+        // Attach to the fixture already started by LaunchServices, exactly as the release smoke tests do.
+        // Do not ask the XCTest runner to guess or override Chromium's canonical data directory.
+        running.activate()
+        XCTAssertEqual(running.state, .runningForeground, "Packaged Chromium not foreground after launch")
         let main = running.windows.firstMatch
         XCTAssertTrue(main.waitForExistence(timeout: 45), "Packaged Chromium did not produce a browser window")
         capture(running, "01-main-window-before-command")

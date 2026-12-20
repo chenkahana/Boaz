@@ -260,7 +260,7 @@ jobs:
           set -euo pipefail
           test "$HOST" = github-hosted
           test "$(uname -sm)" = 'Darwin arm64'
-          test "$(git rev-parse HEAD^)" = "$EXACT_CANDIDATE"
+          test "$(git rev-parse HEAD^^)" = "$EXACT_CANDIDATE"
           test "$(git diff --name-only "$EXACT_CANDIDATE" HEAD)" = $'.github/workflows/ci.yml\nTests/BoazUITests/ChromiumChromeSmokeTests.swift'
           test ! -e "$HOME/Library/Application Support/Boaz Chromium Development"
       - name: Select the newest Xcode 27
@@ -337,6 +337,23 @@ jobs:
           server=$!
           trap 'kill "$server" || true; cat "$proof/loopback.log"' EXIT
           curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8921/ -o "$proof/loopback-index.html"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$SMOKE_APP/Contents/Info.plist")
+          test -x "$SMOKE_APP/Contents/MacOS/$executable"
+          touch "$proof/startup.stdout" "$proof/startup.stderr"
+          trap 'kill "$server" || true; cat "$proof/loopback.log" "$proof/startup.stdout" "$proof/startup.stderr"' EXIT
+          open -F -n --stdout "$proof/startup.stdout" --stderr "$proof/startup.stderr" "$SMOKE_APP" --args \
+            --use-mock-keychain -BoazUITest YES -ApplePersistenceIgnoreState YES
+          for _ in {1..20}; do
+            if pgrep -f "^$SMOKE_APP/Contents/MacOS/$executable( |$)" > "$proof/pid.txt"; then break; fi
+            sleep 1
+          done
+          if ! test -s "$proof/pid.txt"; then
+            /usr/bin/log show --last 90s --style compact \
+              --predicate 'process == "Boaz" OR (process == "launchservicesd" AND eventMessage CONTAINS "com.chenkahana.boaz.chromium.dev")' \
+              > "$proof/startup-system.log" || true
+            echo 'LaunchServices did not leave a live Boaz process; keyboard test was not run.'
+            exit 1
+          fi
           make project
           TEST_RUNNER_CI=true TEST_RUNNER_BOAZ_ACCEPTANCE_APP="$SMOKE_APP" \
             TEST_RUNNER_BOAZ_ACCEPTANCE_URLS=http://127.0.0.1:8921 \
