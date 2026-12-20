@@ -539,8 +539,15 @@ private struct EmptyContent: View {
         .background {
             // A wash of the space's colour so an empty window still feels like that space.
             if !browser.isIncognito {
-                RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.16), .clear],
-                               center: .center, startRadius: 0, endRadius: 520)
+                // Smoothstep opacity, sampled at quarter stops, avoids an abrupt edge on wide windows.
+                let opacity = scheme == .dark ? 0.22 : 0.16
+                RadialGradient(stops: [
+                    .init(color: style.tint.opacity(opacity), location: 0),
+                    .init(color: style.tint.opacity(opacity * 0.84375), location: 0.25),
+                    .init(color: style.tint.opacity(opacity * 0.5), location: 0.5),
+                    .init(color: style.tint.opacity(opacity * 0.15625), location: 0.75),
+                    .init(color: style.tint.opacity(0), location: 1)
+                ], center: .center, startRadius: 0, endRadius: 520)
             }
         }
         .motion(.emphasized, value: browser.currentSpace?.id)

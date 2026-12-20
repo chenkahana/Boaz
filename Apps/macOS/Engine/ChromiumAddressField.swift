@@ -2,6 +2,16 @@
 import AppKit
 import SwiftUI
 
+/// A borderless field needs an explicit mask for the system's outside keyboard focus ring.
+/// AppKit draws it for the active field editor, using the user's keyboard focus indicator color.
+final class ChromiumAddressTextField: NSTextField {
+    override var focusRingMaskBounds: NSRect { bounds.insetBy(dx: 0, dy: -2) }
+
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 5, yRadius: 5).fill()
+    }
+}
+
 /// Hosts the field retained by BrowserState and observed by NativeLocationBar.
 struct ChromiumAddressField: NSViewRepresentable {
     let field: NSTextField
@@ -32,7 +42,10 @@ struct ChromiumAddressField: NSViewRepresentable {
         override func layout() {
             super.layout()
             let height = min(field.intrinsicContentSize.height, bounds.height)
-            field.frame = NSRect(x: 0, y: ((bounds.height - height) / 2).rounded(), width: bounds.width, height: height)
+            // Leave room for the exterior ring without changing the row or moving adjacent controls.
+            let inset = min(4, bounds.width / 2)
+            field.frame = NSRect(x: inset, y: ((bounds.height - height) / 2).rounded(),
+                                 width: bounds.width - 2 * inset, height: height)
         }
     }
 
@@ -42,7 +55,7 @@ struct ChromiumAddressField: NSViewRepresentable {
         field.autoresizingMask = []
         field.isBordered = false
         field.isBezeled = false
-        field.focusRingType = .none
+        field.focusRingType = .exterior
         field.drawsBackground = false
         field.isEditable = true
         field.isSelectable = true

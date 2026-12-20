@@ -11,7 +11,7 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
     @MainActor
     final class Host {
         let profile: ChromiumProfile
-        let addressField = NSTextField()
+        let addressField = ChromiumAddressTextField()
         fileprivate var handle: BoazHostWindow = 0
         fileprivate var extensions: ChromiumExtensionActionsModel?
         /// Its extension's side panel, shown while it is in front.

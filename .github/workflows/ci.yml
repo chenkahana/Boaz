@@ -28,6 +28,29 @@ jobs:
             -o "$RUNNER_TEMP/BoazQuitWindowTests"
           "$RUNNER_TEMP/BoazQuitWindowTests"
 
+  chromium-address-focus:
+    name: Chromium address field keyboard focus
+    runs-on: xcode-27
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Exercise the production field in a synthetic AppKit window
+        run: |
+          mkdir -p "$RUNNER_TEMP/address-focus"
+          xcrun swiftc -D BOAZ_CHROMIUM Apps/macOS/Engine/ChromiumAddressField.swift \
+            Tests/ChromiumAddressFocusTests/main.swift -o "$RUNNER_TEMP/address-focus-test"
+          "$RUNNER_TEMP/address-focus-test" "$RUNNER_TEMP/address-focus"
+      - name: Keep the synthetic window screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chromium-address-focus
+          path: ${{ runner.temp }}/address-focus
+          retention-days: 3
+          if-no-files-found: ignore
+
   build:
     name: Build BoazKit, iPhone and Mac apps
     # The iOS 27.1 SDK ships with Xcode 27, which GitHub offers on this runner image.

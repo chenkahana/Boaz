@@ -10,7 +10,7 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
     private let runtime: ChromiumRuntime
     private let model: MacModel
     private let contentContainer = NSView()
-    private let addressField = NSTextField()
+    private let addressField = ChromiumAddressTextField()
     private(set) var handle: BoazHostWindow = 0
     @Published private var page: EnginePage?
     var chromiumPageHandle: BoazHostPage? {
@@ -229,6 +229,7 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
                     Button(action: owner.promote) {
                         Label("Open in Boaz", systemImage: "arrow.up.forward.app")
                             .font(.callout.weight(.medium))
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                             .background(.white.opacity(0.35), in: .capsule)
                     }
@@ -256,7 +257,7 @@ final class ChromiumQuickWindow: NSObject, ObservableObject, NSWindowDelegate {
                     }
                 }
                 .clipShape(.rect(cornerRadius: Radius.row, style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
+                .shadow(color: Theme.indigo(12).opacity(0.16), radius: 4, y: 1)
                 .padding([.horizontal, .bottom], 6)
             }
             .background(LinearGradient(colors: [Theme.peach.opacity(0.55), Theme.electric.opacity(0.35)],
