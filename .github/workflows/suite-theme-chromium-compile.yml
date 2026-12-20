@@ -1,0 +1,91 @@
+name: Suite theme Chromium compile only
+
+on:
+  push:
+    branches: [review/boaz-suite-chromium-compile]
+    paths: [.github/workflows/suite-theme-chromium-compile.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'chenkahana/Boaz'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      CANDIDATE: 67bbddb27b70b8ad83ebf3f1f4a92337c387508e
+      BASE_TAG: chromium-base-0da4dec3f9644c03
+      BASE_SHA: 203115893b86676bf9b003201872f4b6eb9c4878d14155bac38f3cfc49f75c5e
+      CATALOG_SHA: a0c29f0d180b745860131c9525739399e7f51ea4e640e755f516cf70630d8e63
+      ROOT: /Volumes/BoazBuild/cef/direct
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+
+      - name: Install the same pinned tools as the release builder, without signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          xcode=$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+          curl -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip -o "$RUNNER_TEMP/xcodegen.zip"
+          printf '%s  %s\n' 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806 "$RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          printf '#!/bin/sh\nexec "%s/xcodegen/bin/xcodegen" "$@"\n' "$RUNNER_TEMP" > /opt/homebrew/bin/xcodegen
+          chmod +x /opt/homebrew/bin/xcodegen
+          [ -x /opt/homebrew/bin/python3.12 ] || brew install python@3.12
+
+      - name: Verify and unpack the pinned published Chromium base in the ephemeral runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(/opt/homebrew/bin/python3.12 Tools/chromium/chromium-base.py key)" = "$BASE_TAG"
+          mkdir "$RUNNER_TEMP/base"
+          cd "$RUNNER_TEMP/base"
+          for name in chromium-base.tar.gz.sha256 chromium-base.tar.gz; do
+            curl -fsSL --retry 2 -o "$name" "https://github.com/chenkahana/Boaz/releases/download/$BASE_TAG/$name"
+          done
+          printf '%s  chromium-base.tar.gz\n' "$BASE_SHA" | cmp - chromium-base.tar.gz.sha256
+          shasum -a 256 -c chromium-base.tar.gz.sha256
+          test ! -e /Volumes/BoazBuild
+          sudo mkdir -p "$ROOT"
+          sudo chown -R "$(id -un)" /Volumes/BoazBuild
+          /opt/homebrew/bin/python3.12 - "$ROOT" <<'PY'
+          import sys, tarfile
+          with tarfile.open('chromium-base.tar.gz') as archive:
+              archive.extractall(sys.argv[1], filter='data')
+          PY
+
+      - name: Compile direct Chromium SwiftUI code and verify the staged resource
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! /opt/homebrew/bin/python3.12 Tools/chromium/build-application.py --build --jobs 2; then
+            find "$ROOT/app/runs" -name xcodebuild.log -exec tail -n 100 {} \; || true
+            exit 1
+          fi
+          /opt/homebrew/bin/python3.12 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          root = Path(os.environ['ROOT'])
+          receipts = list(root.glob('app/runs/*/artifacts/build.json'))
+          assert len(receipts) == 1, receipts
+          ui_receipt = json.loads(receipts[0].read_text())
+          native = json.loads((root / 'native-built.json').read_text())
+          assert ui_receipt['commit'] == os.environ['CANDIDATE'][:7], ui_receipt['commit']
+          assert ui_receipt['abi_header_sha256'] == native['host']['files']['boaz_host.h']
+          staged = receipts[0].parent / 'BoazResources.bundle/Contents/Resources/suite-theme-catalog.json'
+          source = Path('Apps/Shared/Theme/Suite/suite-theme-catalog.json')
+          assert staged.read_bytes() == source.read_bytes(), 'Chromium bundle resource drifted'
+          with staged.open('rb') as stream:
+              assert hashlib.file_digest(stream, 'sha256').hexdigest() == os.environ['CATALOG_SHA']
+          print('Compiled direct Chromium SwiftUI target, Release configuration; base ABI and bundled catalog match.')
+          print('Compile and resource evidence only: no signing, launch, DMG, binary upload, or screenshots.')
+          PY
