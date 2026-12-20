@@ -97,12 +97,24 @@ final class SuiteThemeUITests: XCTestCase {
         XCTAssertTrue(settings.isHittable)
         settings.tap()
         tap("suiteTheme.open", app)
+        XCTAssertTrue(element("suiteTheme.choice.system", app).waitForExistence(timeout: 8),
+                      "App Theme did not open its picker")
     }
 
     private func tap(_ id: String, _ app: XCUIApplication) {
         let item = element(id, app)
-        for _ in 0..<7 where !item.isHittable { app.swipeUp() }
-        XCTAssertTrue(item.isHittable, "Cannot reach \(id)")
+        // isHittable alone can pass for a Form row with only its top edge visible. Avoid the home indicator,
+        // and scroll the entire control onscreen before relying on a synthesized center tap.
+        let viewport = CGRect(x: app.frame.minX, y: app.frame.minY + 44,
+                              width: app.frame.width, height: app.frame.height - 76)
+        func fullyVisible() -> Bool {
+            item.exists && item.isHittable && !item.frame.isEmpty && viewport.contains(item.frame)
+        }
+        for _ in 0..<8 where !fullyVisible() {
+            if item.exists && item.frame.midY < viewport.minY { app.swipeDown() }
+            else { app.swipeUp() }
+        }
+        XCTAssertTrue(fullyVisible(), "Cannot scroll \(id) into the tappable viewport: \(item.frame)")
         item.tap()
     }
 

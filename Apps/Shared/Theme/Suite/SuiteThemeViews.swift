@@ -58,6 +58,9 @@ struct SuiteThemeSettingsRow: View {
             } label: {
                 Label("App Theme", systemImage: "paintpalette")
             }
+            // The label and value sit at opposite ends. The blank space between them is part of the row too.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityValue(currentName)
