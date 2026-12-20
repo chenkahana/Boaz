@@ -53,10 +53,25 @@ jobs:
           plutil -lint "$app/Contents/Info.plist"
           xcrun swiftc -D BOAZ_CHROMIUM Apps/macOS/Engine/ChromiumAddressField.swift \
             Tests/ChromiumAddressFocusTests/main.swift -o "$app/Contents/MacOS/BoazFocusFixture"
-          # LaunchServices must activate the bundle; a direct CLI launch yielded gray, inactive selections.
+          # LaunchServices activates the fixture. Capture from the runner shell, not the fixture's
+          # newly launched identity, and limit Capture to its explicitly requested synthetic window.
           touch "$output/stdout.log" "$output/stderr.log"
-          open -F -n -W --stdout "$output/stdout.log" --stderr "$output/stderr.log" "$app" --args "$output"
-          cat "$output/stdout.log" "$output/stderr.log"
+          trap 'cat "$output/stdout.log" "$output/stderr.log"' EXIT
+          open -F -n --stdout "$output/stdout.log" --stderr "$output/stderr.log" "$app" --args "$output"
+          for name in light-unfocused light-focused dark-unfocused dark-focused; do
+            for _ in {1..25}; do
+              test ! -s "$output/$name.request" || break
+              sleep 1
+            done
+            window_id=$(cat "$output/$name.request")
+            [[ "$window_id" =~ ^[1-9][0-9]*$ ]]
+            /usr/sbin/screencapture -x -o -l "$window_id" "$output/$name.tmp.png"
+            mv "$output/$name.tmp.png" "$output/$name.png"
+          done
+          for _ in {1..15}; do
+            test ! -s "$output/result.txt" || break
+            sleep 1
+          done
           grep -qx PASS "$output/result.txt"
       - name: Keep the synthetic window screenshots
         if: always()

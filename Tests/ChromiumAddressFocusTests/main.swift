@@ -45,15 +45,15 @@ func verifyAddressFocus(in directory: URL) throws {
     func capture(_ name: String) throws -> URL {
         settle()
         precondition(app.isActive && window.isKeyWindow, "Fixture lost foreground before \(name)")
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         let file = directory.appendingPathComponent(name + ".png")
-        let path = file.path
-        task.arguments = ["-x", "-o", "-l", String(window.windowNumber), path]
-        try task.run()
-        task.waitUntilExit()
-        precondition(task.terminationStatus == 0 && FileManager.default.fileExists(atPath: path),
-                     "Window screenshot failed: \(name)")
+        let request = directory.appendingPathComponent(name + ".request")
+        try "\(window.windowNumber)\n".write(to: request, atomically: true, encoding: .utf8)
+        let deadline = Date().addingTimeInterval(20)
+        while !FileManager.default.fileExists(atPath: file.path) {
+            precondition(Date() < deadline, "Runner shell did not capture \(name)")
+            settle()
+        }
+        precondition(app.isActive && window.isKeyWindow, "Fixture lost foreground while capturing \(name)")
         return file
     }
 
