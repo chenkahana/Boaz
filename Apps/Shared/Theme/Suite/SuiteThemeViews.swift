@@ -76,6 +76,7 @@ private struct SuiteThemePicker: View {
     @State private var selection: String
     @State private var editor: EditorTarget?
     @State private var toDelete: SuiteCustomTheme?
+    @State private var writeFailure = false
 
     init(store: SuiteThemeStore) {
         self.store = store
@@ -139,7 +140,10 @@ private struct SuiteThemePicker: View {
                     Button("Cancel") { dismiss() }.accessibilityIdentifier("suiteTheme.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") { if store.select(selection, owner: session) { dismiss() } }
+                    Button("Apply") {
+                        if store.select(selection, owner: session) { dismiss() }
+                        else if store.writeFailed { writeFailure = true }
+                    }
                         .disabled(selection == store.selection)
                         .accessibilityIdentifier("suiteTheme.apply")
                 }
@@ -156,14 +160,21 @@ private struct SuiteThemePicker: View {
         }
         .alert("Delete this custom theme?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } })) {
             Button("Delete", role: .destructive) {
-                guard let theme = toDelete, store.remove(theme.id, owner: session) else { return }
-                if selection == theme.selection { selection = store.selection }
+                guard let theme = toDelete else { return }
                 toDelete = nil
-                restorePreview()
+                if store.remove(theme.id, owner: session) {
+                    if selection == theme.selection { selection = store.selection }
+                    restorePreview()
+                } else {
+                    writeFailure = store.writeFailed
+                }
             }
             Button("Cancel", role: .cancel) { toDelete = nil }
         } message: {
             Text("If the theme is active, Boaz switches back to System.")
+        }
+        .alert("App Theme not changed", isPresented: $writeFailure) { Button("OK", role: .cancel) {} } message: {
+            Text("Boaz couldn’t save the change on this device. Your saved theme is unchanged.")
         }
     }
 
@@ -308,7 +319,11 @@ private struct SuiteThemeEditor: View {
             else { store.endPreview(owner: session) }
         }
         .alert("Theme not saved", isPresented: $failure) { Button("OK", role: .cancel) {} } message: {
-            Text("Use a unique name for this custom theme and try again.")
+            if store.writeFailed {
+                Text("Boaz couldn’t save the change on this device. Your saved theme is unchanged.")
+            } else {
+                Text("Use a unique name for this custom theme and try again.")
+            }
         }
     }
 

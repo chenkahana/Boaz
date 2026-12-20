@@ -66,16 +66,19 @@ final class SuiteThemeUITests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.webViews.firstMatch.staticTexts["Suite Theme Fixture"].waitForExistence(timeout: 30))
-        openPicker(app)
-        XCTAssertTrue(custom.waitForExistence(timeout: 8))
-        XCTAssertTrue(custom.isSelected)
+        openPicker(app, committedName: "My Boaz")
+        reveal(custom, in: app)
+        XCTAssertTrue(custom.isSelected, "The persisted custom row exists but is not selected")
+        attach("05 Boaz iPhone custom theme after relaunch", app)
         tap("suiteTheme.customOptions", app)
         app.buttons["Edit"].firstMatch.tap()
         XCTAssertTrue(name.waitForExistence(timeout: 8))
         name.tap()
         replaceText(in: name, with: "Renamed Boaz")
         tap("suiteTheme.save", app)
-        XCTAssertTrue(custom.waitForExistence(timeout: 8))
+        reveal(custom, in: app)
+        XCTAssertTrue(custom.label.contains("Renamed Boaz"), "Editing should retain the same custom theme row and update its name")
+        attach("06 Boaz iPhone renamed custom theme", app)
         tap("suiteTheme.customOptions", app)
         app.buttons["Delete"].firstMatch.tap()
         app.alerts.buttons["Delete"].firstMatch.tap()
@@ -87,7 +90,7 @@ final class SuiteThemeUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
-    private func openPicker(_ app: XCUIApplication) {
+    private func openPicker(_ app: XCUIApplication, committedName: String? = nil) {
         let pageSettings = app.buttons["Page Settings"].firstMatch
         XCTAssertTrue(pageSettings.waitForExistence(timeout: 12))
         pageSettings.tap()
@@ -96,13 +99,23 @@ final class SuiteThemeUITests: XCTestCase {
         for _ in 0..<7 where !settings.isHittable { panel.swipeUp() }
         XCTAssertTrue(settings.isHittable)
         settings.tap()
-        tap("suiteTheme.open", app)
+        let entry = element("suiteTheme.open", app)
+        reveal(entry, in: app)
+        if let committedName {
+            XCTAssertEqual(entry.value as? String, committedName, "The committed theme did not survive process relaunch")
+        }
+        entry.tap()
         XCTAssertTrue(element("suiteTheme.choice.system", app).waitForExistence(timeout: 8),
                       "App Theme did not open its picker")
     }
 
     private func tap(_ id: String, _ app: XCUIApplication) {
         let item = element(id, app)
+        reveal(item, in: app)
+        item.tap()
+    }
+
+    private func reveal(_ item: XCUIElement, in app: XCUIApplication) {
         // isHittable alone can pass for a Form row with only its top edge visible. Avoid the home indicator,
         // and scroll the entire control onscreen before relying on a synthesized center tap.
         let viewport = CGRect(x: app.frame.minX, y: app.frame.minY + 44,
@@ -114,8 +127,7 @@ final class SuiteThemeUITests: XCTestCase {
             if item.exists && item.frame.midY < viewport.minY { app.swipeDown() }
             else { app.swipeUp() }
         }
-        XCTAssertTrue(fullyVisible(), "Cannot scroll \(id) into the tappable viewport: \(item.frame)")
-        item.tap()
+        XCTAssertTrue(fullyVisible(), "Cannot scroll control into the tappable viewport: \(item.debugDescription)")
     }
 
     private func replaceText(in field: XCUIElement, with value: String) {

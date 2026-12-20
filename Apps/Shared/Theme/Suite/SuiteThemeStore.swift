@@ -3,8 +3,10 @@ import Observation
 
 @MainActor @Observable
 final class SuiteThemeStore {
-    static let key = "boaz.suiteAppearance.v1"
-    static let shared = SuiteThemeStore(defaults: localDefaults, catalog: {
+    private static let legacyKey = "boaz.suiteAppearance.v1"
+    static let shared = SuiteThemeStore(storageURL: localDocument,
+                                        fallbackData: isFixture ? nil : UserDefaults.standard.data(forKey: legacyKey),
+                                        catalog: {
         #if BOAZ_CHROMIUM
         let bundle = BoazRuntimeResources.bundle
         #else
@@ -15,24 +17,36 @@ final class SuiteThemeStore {
         return SuiteThemeCatalog.read(data)
     }())
 
-    // An isolated UserDefaults domain for native synthetic runs, never for a normal or distribution launch.
-    private static var localDefaults: UserDefaults {
-        let standard = UserDefaults.standard
+    // An isolated app-container file for each native synthetic run, with a stable ID across fixture relaunches.
+    private static var fixtureID: UUID? {
         #if !SUITE_THEME_CORE_TESTS && (os(macOS) || (DEBUG && targetEnvironment(simulator)))
         #if os(macOS)
-        let fixtureMode = UITestMode.isActive
+        let enabled = UITestMode.isActive
         #else
-        let fixtureMode = standard.bool(forKey: "BoazUITest")
+        let enabled = UserDefaults.standard.bool(forKey: "BoazUITest")
         #endif
-        if fixtureMode, let raw = standard.string(forKey: "BoazUITestThemeRun"), let run = UUID(uuidString: raw),
-           let fixture = UserDefaults(suiteName: "com.chenkahana.boaz.theme-fixture.\(run.uuidString)") { return fixture }
+        if enabled, let raw = UserDefaults.standard.string(forKey: "BoazUITestThemeRun") { return UUID(uuidString: raw) }
         #endif
-        return standard
+        return nil
+    }
+
+    private static var isFixture: Bool { fixtureID != nil }
+
+    private static var localDocument: URL? {
+        let manager = FileManager.default
+        if let fixtureID {
+            return manager.temporaryDirectory.appendingPathComponent("BoazThemeUITest-\(fixtureID.uuidString).json")
+        }
+        return manager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Boaz", isDirectory: true)
+            .appendingPathComponent("SuiteAppearance", isDirectory: true)
+            .appendingPathComponent("theme-v1.json")
     }
 
     let catalog: SuiteThemeCatalog?
-    private let defaults: UserDefaults
+    private let storageURL: URL?
     private(set) var preferences: SuiteThemePreferences
+    private(set) var writeFailed = false
     private var preview: Preview?
 
     // A nil palette with an owner means "preview System", not "stop previewing".
@@ -41,10 +55,15 @@ final class SuiteThemeStore {
         let palette: SuitePalette?
     }
 
-    init(defaults: UserDefaults = .standard, catalog: SuiteThemeCatalog?) {
-        self.defaults = defaults
+    init(storageURL: URL?, fallbackData: Data? = nil, catalog: SuiteThemeCatalog?) {
+        self.storageURL = storageURL
         self.catalog = catalog
-        preferences = .read(defaults.data(forKey: Self.key))
+        if let storageURL, FileManager.default.fileExists(atPath: storageURL.path) {
+            preferences = .read(try? Data(contentsOf: storageURL))
+        } else {
+            // Preserve installs of the earlier review build without an eager write or deletion of its defaults key.
+            preferences = .read(fallbackData)
+        }
     }
 
     var selection: String { preferences.usableSelection(in: catalog) }
@@ -66,6 +85,7 @@ final class SuiteThemeStore {
 
     @discardableResult
     func select(_ selection: String, owner: UUID) -> Bool {
+        writeFailed = false
         guard selection == "system" || palette(for: selection) != nil else { return false }
         var next = preferences
         next.selection = selection
@@ -76,6 +96,7 @@ final class SuiteThemeStore {
 
     @discardableResult
     func save(_ theme: SuiteCustomTheme, owner: UUID) -> Bool {
+        writeFailed = false
         guard theme.valid else { return false }
         var next = preferences
         guard !next.custom.contains(where: { $0.id != theme.id && $0.name.localizedCaseInsensitiveCompare(theme.name) == .orderedSame })
@@ -88,6 +109,7 @@ final class SuiteThemeStore {
 
     @discardableResult
     func remove(_ id: UUID, owner: UUID) -> Bool {
+        writeFailed = false
         var next = preferences
         next.remove(id)
         guard commit(next) else { return false }
@@ -96,9 +118,17 @@ final class SuiteThemeStore {
     }
 
     private func commit(_ next: SuiteThemePreferences) -> Bool {
-        guard let data = try? JSONEncoder().encode(next) else { return false }
-        defaults.set(data, forKey: Self.key)
-        preferences = next
-        return true
+        guard let storageURL else { writeFailed = true; return false }
+        do {
+            let data = try JSONEncoder().encode(next)
+            try FileManager.default.createDirectory(at: storageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // Publish selection and custom profiles together, before telling a view that Save & Apply succeeded.
+            try data.write(to: storageURL, options: .atomic)
+            preferences = next
+            return true
+        } catch {
+            writeFailed = true
+            return false
+        }
     }
 }
