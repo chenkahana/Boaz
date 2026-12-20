@@ -8,6 +8,7 @@ struct DownloadsView: View {
     @State private var previewing: DownloadedFile?
 
     var body: some View {
+        let palette = SuiteThemeStore.shared.activePalette
         NavigationStack {
             List {
                 ForEach(files) { file in
@@ -47,11 +48,13 @@ struct DownloadsView: View {
                                            description: Text("Files you download appear here."))
                 }
             }
+            .phoneShellListBackdrop(palette)
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
             .sheet(item: $previewing) { file in QuickLookView(url: file.url) }
         }
+        .phoneShellInks(palette)
         .onAppear(perform: reload)
     }
 

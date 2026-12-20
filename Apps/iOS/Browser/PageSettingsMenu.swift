@@ -9,6 +9,7 @@ struct PageSettingsPanel: View {
     @Environment(\.chromeTint) private var tint
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.phoneShellPalette) private var palette
     let tab: SidebarItem
     let page: WebPage
     /// The address the page failed to load, which Reload retries as Try Again does.
@@ -77,6 +78,7 @@ struct PageSettingsPanel: View {
         // A named container: the label mustn't replace each row's own.
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Page Settings")
+        .accessibilityIdentifier("boaz.pageSettingsPanel")
     }
 
     // MARK: Header
@@ -187,7 +189,11 @@ struct PageSettingsPanel: View {
 
     private func group(@ViewBuilder _ rows: () -> some View) -> some View {
         VStack(spacing: 0) { rows() }
-            .background(.background.opacity(contrast == .increased ? 0.9 : 0.55), in: .rect(cornerRadius: 18))
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 18)
+                if let palette { shape.fill(palette.ink(.surface, contrast)) }
+                else { shape.fill(.background.opacity(contrast == .increased ? 0.9 : 0.55)) }
+            }
     }
 
     /// A caption over a group, as "Website Settings" has.
@@ -240,6 +246,7 @@ private struct NavTile: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.phoneShellPalette) private var palette
     let symbol: String
     let title: String
 
@@ -253,7 +260,11 @@ private struct NavTile: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 56)
-        .background(.background.opacity(contrast == .increased ? 0.9 : 0.55), in: .rect(cornerRadius: 16))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 16)
+            if let palette { shape.fill(palette.ink(.surface, contrast)) }
+            else { shape.fill(.background.opacity(contrast == .increased ? 0.9 : 0.55)) }
+        }
         .contentShape(.rect(cornerRadius: 16))
         .opacity(isEnabled ? 1 : 0.4)
         .accessibilityElement(children: .ignore)

@@ -16,13 +16,15 @@ import SwiftUI
 ///   (a `ScrollView`) fills it.
 struct BottomPanel<Content: View>: View {
     let site: SiteColor?
+    let palette: SuitePalette?
     let maxHeight: CGFloat
     let onDismiss: () -> Void
     let content: Content
 
-    init(site: SiteColor? = nil, maxHeight: CGFloat = 1, onDismiss: @escaping () -> Void,
+    init(site: SiteColor? = nil, palette: SuitePalette? = nil, maxHeight: CGFloat = 1, onDismiss: @escaping () -> Void,
          @ViewBuilder content: () -> Content) {
         self.site = site
+        self.palette = palette
         self.maxHeight = maxHeight
         self.onDismiss = onDismiss
         self.content = content()
@@ -43,9 +45,7 @@ struct BottomPanel<Content: View>: View {
                     .ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
                     .transition(.opacity)
                 MaxHeight(proxy.size.height * maxHeight - 16) { content.frame(maxWidth: .infinity) }
-                    .glassEffect(.regular.tint(site?.color.opacity(0.35)),
-                                 in: .rect(cornerRadius: BottomPanelStyle.cornerRadius))
-                    .chromeScheme(site)
+                    .modifier(PhoneBottomPanelSurface(site: site, palette: palette))
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape, onDismiss)
@@ -78,6 +78,25 @@ struct BottomPanel<Content: View>: View {
                     if dismisses { onDismiss() }
                 }
             }
+    }
+}
+
+/// Surface and inks are scoped to the app's panel, not the dimmed WebKit page or adjacent right rail.
+private struct PhoneBottomPanelSurface: ViewModifier {
+    let site: SiteColor?
+    let palette: SuitePalette?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: BottomPanelStyle.cornerRadius)
+        if let palette {
+            content
+                .modifier(SuiteChromeSurface(palette: palette, shape: shape, role: .main))
+                .phoneShellInks(palette)
+        } else {
+            content
+                .glassEffect(.regular.tint(site?.color.opacity(0.35)), in: shape)
+                .chromeScheme(site)
+        }
     }
 }
 

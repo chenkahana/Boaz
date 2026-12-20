@@ -6,7 +6,6 @@ struct HomeBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.paneIndex) private var pane
     @Environment(\.collapsesBar) private var collapsesBar
-    @Environment(\.colorSchemeContrast) private var contrast
     let axis: Axis
 
     var body: some View {
@@ -15,19 +14,18 @@ struct HomeBar: View {
             RailColumn {
                 Button(action: search) {
                     RailGlyph(symbol: searchSymbol)
-                        .foregroundStyle(palette?.ink(.onAccent, contrast) ?? .white)
-                        .background((palette?.ink(.accentFill, contrast) ?? Theme.brand).gradient, in: .circle)
+                        .foregroundStyle(.white)
+                        .background(Theme.brand.gradient, in: .circle)
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel("Search")
             } bottom: {
                 HomeMenu(inDock: true)
             }
-            .suiteRailPalette(palette)
         } else {
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    HomeMenu()
+                    HomeMenu(palette: palette)
                     Button(action: search) {
                         HStack {
                             Image(systemName: model.isIncognito ? "eyeglasses" : "magnifyingglass")
@@ -59,12 +57,17 @@ struct HomeBar: View {
 struct HomeMenu: View {
     @Environment(AppModel.self) private var model
     var inDock = false
+    var palette: SuitePalette?
 
     var body: some View {
         Menu {
             HomeMenuItems()
         } label: {
-            if inDock { RailGlyph(symbol: "line.3.horizontal") } else { RailIcon(symbol: "line.3.horizontal", size: 50) }
+            if inDock { RailGlyph(symbol: "line.3.horizontal") }
+            else if let palette {
+                RailGlyph(symbol: "line.3.horizontal", size: 50)
+                    .modifier(SuitePhoneDock(palette: palette, shape: Circle()))
+            } else { RailIcon(symbol: "line.3.horizontal", size: 50) }
         }
         .buttonStyle(PressableStyle())
         .accessibilityLabel("Menu")

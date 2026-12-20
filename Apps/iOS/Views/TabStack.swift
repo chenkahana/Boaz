@@ -85,6 +85,7 @@ struct TabCarousel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.collapsesBar) private var collapsesBar
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     /// The focused tab's index; fractional while swiping.
     @State private var position: Double = 0
     @State private var focusedID: String?
@@ -108,6 +109,7 @@ struct TabCarousel: View {
     var body: some View {
         let tabs = phoneTabs
         let style = SpaceStyle(nil, scheme: scheme)
+        let palette = model.isIncognito ? nil : SuiteThemeStore.shared.activePalette
         GeometryReader { proxy in
             let metrics = DeckMetrics(size: proxy.size)
             ZStack(alignment: .top) {
@@ -125,6 +127,18 @@ struct TabCarousel: View {
                 header(count: tabs.count)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .foregroundStyle(palette?.ink(.text, contrast) ?? style.foreground,
+                             palette?.ink(.muted, contrast) ?? style.secondary)
+            .tint(palette?.ink(.accent, contrast))
+            .environment(\.colorScheme, palette?.colorScheme ?? scheme)
+            .background {
+                if let palette {
+                    // Paint the carousel's page area only; the Duo right rail keeps its original underlying fill.
+                    palette.ink(.background, contrast)
+                        .ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
+                        .opacity(presentation)
+                }
+            }
             .contentShape(.rect)
             .gesture(swipe(tabs, metrics: metrics))
             .simultaneousGesture(SpatialTapGesture().onEnded { value in
@@ -134,7 +148,7 @@ struct TabCarousel: View {
             })
         }
         .toolRail(edgeEffect: !collapsesBar) { axis in
-            CarouselRail(axis: axis, hasMac: hasMac,
+            CarouselRail(axis: axis, palette: palette, hasMac: hasMac,
                          onMacTabs: { sheet = .macTabs },
                          onNewTab: newTab,
                          onSettings: { sheet = .settings })
@@ -171,6 +185,7 @@ struct TabCarousel: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, dismiss)
+        .accessibilityIdentifier("boaz.tabCarousel")
         .accessibilityAction(named: "Next Tab") { step(by: 1, count: tabs.count) }
         .accessibilityAction(named: "Previous Tab") { step(by: -1, count: tabs.count) }
     }
@@ -573,6 +588,7 @@ private struct DeckCard: View {
 private struct CarouselRail: View {
     @Environment(\.collapsesBar) private var collapsesBar
     let axis: Axis
+    let palette: SuitePalette?
     let hasMac: Bool
     let onMacTabs: () -> Void
     let onNewTab: () -> Void
@@ -590,7 +606,7 @@ private struct CarouselRail: View {
             }
         } else {
             HStack(spacing: 10) {
-                BarDock {
+                BarDock(palette: palette) {
                     RailButton(symbol: "desktopcomputer", label: "Tabs on Your Mac", size: RailMetrics.barControl,
                                action: onMacTabs)
                         .disabled(!hasMac)
@@ -598,7 +614,7 @@ private struct CarouselRail: View {
                     RailButton(symbol: "plus", label: "New Tab", size: RailMetrics.barControl, action: onNewTab)
                 }
                 Spacer(minLength: 0)
-                BarDock {
+                BarDock(palette: palette) {
                     RailButton(symbol: "gearshape", label: "Settings", size: RailMetrics.barControl, action: onSettings)
                 }
             }

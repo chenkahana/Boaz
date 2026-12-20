@@ -15,6 +15,7 @@ struct LibrarySheet: View {
     @State private var confirmClear = false
 
     var body: some View {
+        let palette = SuiteThemeStore.shared.activePalette
         NavigationStack {
             List {
                 if tab == 0 {
@@ -61,6 +62,7 @@ struct LibrarySheet: View {
                                            description: Text(tab == 0 ? "Closed and inactive tabs appear here." : "Pages you visit appear here."))
                 }
             }
+            .phoneShellListBackdrop(palette)
             .searchable(text: $query)
             .navigationTitle("Library")
             .navigationBarTitleDisplayMode(.inline)
@@ -95,6 +97,7 @@ struct LibrarySheet: View {
                 }
             }
         }
+        .phoneShellInks(palette)
         .onAppear(perform: reloadArchive)
         .task(id: query) { await search() }
     }
@@ -176,6 +179,7 @@ struct SettingsSheet: View {
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
 
     var body: some View {
+        let palette = SuiteThemeStore.shared.activePalette
         NavigationStack {
             Form {
                 #if DEFAULT_BROWSER
@@ -227,6 +231,7 @@ struct SettingsSheet: View {
                     dismiss()
                 }
             }
+            .phoneShellListBackdrop(palette)
             .navigationTitle("Settings")
             // An inline title stays small; at accessibility sizes the large one grows with the rows.
             .navigationBarTitleDisplayMode(dynamicTypeSize.isAccessibilitySize ? .large : .inline)
@@ -236,6 +241,7 @@ struct SettingsSheet: View {
                 }
             }
         }
+        .phoneShellInks(palette)
     }
 }
 

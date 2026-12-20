@@ -2,6 +2,109 @@ import UIKit
 import XCTest
 
 final class SuiteThemeUITests: XCTestCase {
+    func testAppThemePaintsSettingsCarouselAndMoreWithoutChangingPage() throws {
+        continueAfterFailure = false
+        let server = LocalPage(html: """
+            <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta name="theme-color" content="#DE7940">
+            <title>Boaz Chrome Fixture</title>
+            <style>html,body{background:#CBE8D8;color:#122319;font:20px system-ui}</style>
+            <h1>Boaz Chrome Fixture</h1><p id="scheme"></p>
+            <script>
+            const query = matchMedia('(prefers-color-scheme: dark)');
+            const show = () => document.getElementById('scheme').textContent = query.matches ? 'Site is dark' : 'Site is light';
+            query.addEventListener('change', show); show();
+            </script>
+            """)
+        try server.start()
+        let app = XCUIApplication()
+        defer { app.terminate(); server.stop() }
+        app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestThemeRun", UUID().uuidString,
+                               "-BoazUITestOpen", "http://127.0.0.1:\(server.port)/app-chrome",
+                               "-tintWithSiteColors", "YES"]
+        app.launch()
+
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(page.staticTexts["Boaz Chrome Fixture"].waitForExistence(timeout: 30))
+        let darkSite = page.staticTexts["Site is dark"]
+        let lightSite = page.staticTexts["Site is light"]
+        XCTAssertTrue(darkSite.exists || lightSite.exists)
+        let siteAppearance = darkSite.exists ? darkSite : lightSite
+        let pagePoint = CGPoint(x: page.frame.midX, y: page.frame.midY)
+        let siteBefore = try XCTUnwrap(pixel(app.screenshot(), at: pagePoint, in: app.frame))
+        let requests = server.requests(for: "/app-chrome")
+        let more = app.buttons["Page Settings"].firstMatch
+        let tabs = app.buttons["Tabs"].firstMatch
+        let panel = element("boaz.pageSettingsPanel", app)
+        let carousel = element("boaz.tabCarousel", app)
+        let darculaBackground = RGB(r: 33, g: 33, b: 34)
+        let darculaPanel = RGB(r: 30, g: 30, b: 31)
+        let settingsPoint = CGPoint(x: app.frame.minX + 6, y: app.frame.midY)
+        let carouselPoint = CGPoint(x: app.frame.minX + 8, y: app.frame.minY + app.frame.height * 0.38)
+
+        openPicker(app, committedName: "System")
+        tap("suiteTheme.cancel", app)
+        XCTAssertTrue(element("boaz.settings.close", app).waitForExistence(timeout: 8))
+        let settingsSystem = app.screenshot()
+        attach("Chrome 01 System Settings", settingsSystem)
+        let settingsBefore = try XCTUnwrap(pixel(settingsSystem, at: settingsPoint, in: app.frame))
+        tap("boaz.settings.close", app)
+
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+        XCTAssertTrue(panel.waitForExistence(timeout: 8))
+        let morePoint = CGPoint(x: panel.frame.minX + 7, y: panel.frame.minY + panel.frame.height * 0.47)
+        let moreSystem = app.screenshot()
+        attach("Chrome 02 System More", moreSystem)
+        let moreBefore = try XCTUnwrap(pixel(moreSystem, at: morePoint, in: app.frame))
+        more.tap()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 8))
+
+        XCTAssertTrue(tabs.waitForExistence(timeout: 8))
+        tabs.tap()
+        XCTAssertTrue(carousel.waitForExistence(timeout: 8))
+        let carouselSystem = app.screenshot()
+        attach("Chrome 03 System Tab Carousel", carouselSystem)
+        let carouselBefore = try XCTUnwrap(pixel(carouselSystem, at: carouselPoint, in: app.frame))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(carousel.waitForNonExistence(timeout: 8))
+
+        openPicker(app, committedName: "System")
+        tap("suiteTheme.choice.preset/nightshade", app)
+        tap("suiteTheme.apply", app)
+        XCTAssertEqual(element("suiteTheme.open", app).value as? String, "Darcula (IntelliJ)")
+        try assertPaint(darculaBackground, differsFrom: settingsBefore, at: settingsPoint,
+                        in: app, attachment: "Chrome 04 Darcula Settings")
+        tap("boaz.settings.close", app)
+        XCTAssertTrue(siteAppearance.exists, "Theme changed the site's own preferred color scheme")
+        let siteAfter = try XCTUnwrap(pixel(app.screenshot(), at: pagePoint, in: app.frame))
+        XCTAssertLessThan(siteAfter.distance(to: siteBefore), 3, "Theme changed website pixels")
+        XCTAssertEqual(server.requests(for: "/app-chrome"), requests, "Applying the theme reloaded the page")
+
+        more.tap()
+        XCTAssertTrue(panel.waitForExistence(timeout: 8))
+        try assertPaint(darculaPanel, differsFrom: moreBefore, at: morePoint,
+                        in: app, attachment: "Chrome 05 Darcula More")
+        XCTAssertTrue(app.buttons["Reload"].firstMatch.exists, "The themed More panel lost its native navigation controls")
+        more.tap()
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 8))
+
+        tabs.tap()
+        XCTAssertTrue(carousel.waitForExistence(timeout: 8))
+        try assertPaint(darculaBackground, differsFrom: carouselBefore, at: carouselPoint,
+                        in: app, attachment: "Chrome 06 Darcula Tab Carousel")
+        XCTAssertTrue(app.buttons["Done"].firstMatch.exists, "The themed carousel lost Done")
+    }
+
+    private func assertPaint(_ expected: RGB, differsFrom baseline: RGB, at point: CGPoint,
+                             in app: XCUIApplication, attachment: String) throws {
+        let shot = captureUntilColor(expected, tolerance: 12, at: point, in: app, timeout: 8)
+        attach(attachment, shot)
+        let sample = try XCTUnwrap(pixel(shot, at: point, in: app.frame))
+        XCTAssertLessThan(sample.distance(to: expected), 12, "\(attachment) did not draw the pinned palette: \(sample)")
+        XCTAssertGreaterThan(sample.distance(to: baseline), 30, "\(attachment) did not visibly change from System")
+    }
+
     func testDefaultSiteTintStillShowsSelectedAppThemeOnBrowserControls() throws {
         continueAfterFailure = false
         let server = LocalPage(html: """

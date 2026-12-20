@@ -361,7 +361,7 @@ private struct EmptyBrowser: View {
             if incognito {
                 SiteEdges.incognito.page.color.ignoresSafeArea()
             } else if let palette {
-                palette.ink(.background, contrast).ignoresSafeArea()
+                palette.ink(.background, contrast).ignoresSafeArea(.container, edges: [.top, .bottom, .leading])
             } else {
                 RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.14), .clear],
                                center: .center, startRadius: 0, endRadius: 420)

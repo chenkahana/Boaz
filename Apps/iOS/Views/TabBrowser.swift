@@ -123,7 +123,8 @@ struct TabBrowser: View {
                 if model.showsPageSettings, model.activeTabID == tab.id {
                     // A half-open pane is short, and accessibility text sizes need the room: there the menu may
                     // take all of it, and scrolls.
-                    BottomPanel(site: edges?.bottom, maxHeight: model.isSplit || typeSize.isAccessibilitySize ? 1 : 0.56,
+                    BottomPanel(site: edges?.bottom, palette: model.isPrivate(tab) ? nil : SuiteThemeStore.shared.activePalette,
+                                maxHeight: model.isSplit || typeSize.isAccessibilitySize ? 1 : 0.56,
                                 onDismiss: closePageSettings) {
                         PageSettingsPanel(tab: tab, page: page, failedURL: loadFailure?.url,
                                           readableLength: readableLength,
@@ -469,7 +470,6 @@ private struct BrowserBar: View {
                 RailButton(symbol: "ellipsis", label: "Page Settings", isSelected: showsPageSettings,
                            action: togglePageSettings)
             }
-            .suiteRailPalette(suitePalette)
             .animation(reduceMotion ? .easeOut(duration: 0.2) : .bouncy(duration: 0.35), value: tabCount)
             .popoverTip(SwipeTabsTip(), arrowEdge: .trailing)
         } else {

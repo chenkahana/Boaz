@@ -24,7 +24,8 @@ struct SearchPanel: View {
     var body: some View {
         // Matched once per keystroke, however many times the rows are laid out.
         let tabs = tabSuggestions
-        BottomPanel(site: site, maxHeight: 0.85, onDismiss: dismiss) {
+        BottomPanel(site: site, palette: model.isIncognito ? nil : SuiteThemeStore.shared.activePalette,
+                    maxHeight: 0.85, onDismiss: dismiss) {
             VStack(spacing: 4) {
                 field
                 if model.ask.isAsking {
