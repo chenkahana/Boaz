@@ -93,7 +93,8 @@ struct PageMemoryHebrewDownloadRow: View {
         LabeledContent("Hebrew Search") {
             switch setup.status {
             case .notInstalled:
-                Button("Download (73 MB)", action: start).disabled(!enabled)
+                action("Download (73 MB)", accessibilityName: "Download Hebrew Search (73 MB)",
+                       identifier: "pageMemory.hebrewDownload")
             case .settingUp:
                 Text("Setting up…").foregroundStyle(.secondary)
             case .indexing:
@@ -101,9 +102,25 @@ struct PageMemoryHebrewDownloadRow: View {
             case .ready:
                 Text("Ready Offline").foregroundStyle(.secondary)
             case .failed:
-                Button("Retry on Wi-Fi", action: start).disabled(!enabled)
+                action("Retry on Wi-Fi", accessibilityName: "Retry Hebrew Search download on Wi-Fi",
+                       identifier: "pageMemory.hebrewRetry")
             }
         }
-        .accessibilityIdentifier("pageMemory.hebrewSearch")
+    }
+
+    @ViewBuilder
+    private func action(_ title: LocalizedStringKey, accessibilityName: LocalizedStringKey,
+                        identifier: String) -> some View {
+        let button = Button(title, action: start)
+            .disabled(!enabled)
+            .accessibilityLabel(Text(accessibilityName))
+            .accessibilityIdentifier(identifier)
+        #if os(iOS)
+        // Form's automatic button style can promote a nested action to the row. Keep the action a separate button,
+        // and put its identity on the button itself, not on the LabeledContent container.
+        button.buttonStyle(.borderless)
+        #else
+        button
+        #endif
     }
 }
