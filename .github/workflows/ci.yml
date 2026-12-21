@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   quit-window:
+    if: github.ref != 'refs/heads/qa/boaz-design-fixed-webkit-chromium'
     name: AppKit quit window regression
     runs-on: xcode-27
     timeout-minutes: 6
@@ -29,6 +30,7 @@ jobs:
           "$RUNNER_TEMP/BoazQuitWindowTests"
 
   chromium-address-focus:
+    if: github.ref != 'refs/heads/qa/boaz-design-fixed-webkit-chromium'
     name: Chromium address field keyboard focus
     runs-on: xcode-27
     timeout-minutes: 8
@@ -83,6 +85,7 @@ jobs:
           if-no-files-found: ignore
 
   build:
+    if: github.ref != 'refs/heads/qa/boaz-design-fixed-webkit-chromium'
     name: Build BoazKit, iPhone and Mac apps
     # The iOS 27.1 SDK ships with Xcode 27, which GitHub offers on this runner image.
     runs-on: xcode-27
@@ -155,6 +158,7 @@ jobs:
           ! grep -n -E 'release-webkit-mac|--webkit' .github/workflows/release.yml
 
   uitest:
+    if: github.ref != 'refs/heads/qa/boaz-design-fixed-webkit-chromium'
     name: Mac UI tests
     runs-on: xcode-27
     timeout-minutes: 60
@@ -230,4 +234,158 @@ jobs:
           name: UITestResults
           path: build/UITestResults.xcresult
           retention-days: ${{ job.status == 'success' && 3 || 7 }}
+          if-no-files-found: ignore
+
+  chromium-boaz-design-fixed-webkit-crosscheck:
+    name: "Boaz Design Language: exact macOS Chromium keyboard and window smoke"
+    if: github.repository == 'chenkahana/Boaz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/boaz-design-fixed-webkit-chromium' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 42
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ROOT: /Volumes/BoazBuild/cef/direct
+      EXACT_CANDIDATE: 9d874173f3c3d6f4259c3b7be5cb84258a378a72
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Pin the exact candidate and require the disposable hosted Mac
+        env:
+          HOST: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOST" = github-hosted
+          test "$(uname -sm)" = 'Darwin arm64'
+          test "$(git rev-parse HEAD^)" = "$EXACT_CANDIDATE"
+          test "$(git diff --name-only "$EXACT_CANDIDATE" HEAD)" = $'.github/workflows/ci.yml\nTests/BoazUITests/ChromiumChromeSmokeTests.swift'
+          test ! -e "$HOME/Library/Application Support/Boaz Chromium Development"
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
+      - name: Install XcodeGen and Python 3.12
+        env:
+          VERSION: "2.46.0"
+          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          rm -f /opt/homebrew/bin/xcodegen
+          printf '#!/bin/sh\nexec "%s/xcodegen/bin/xcodegen" "$@"\n' "$RUNNER_TEMP" > /opt/homebrew/bin/xcodegen
+          chmod +x /opt/homebrew/bin/xcodegen
+          [ -x /opt/homebrew/bin/python3.12 ] || brew install python@3.12
+
+      - name: Download the Chromium base
+        run: |
+          tag=$(/opt/homebrew/bin/python3.12 Tools/chromium/chromium-base.py key)
+          echo "Chromium base $tag"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/base" --pattern 'chromium-base.tar.gz*'
+          (cd "$RUNNER_TEMP/base" && shasum -a 256 -c chromium-base.tar.gz.sha256)
+          sudo mkdir -p "$ROOT"
+          sudo chown -R "$(id -un)" /Volumes/BoazBuild
+          tar -xzf "$RUNNER_TEMP/base/chromium-base.tar.gz" -C "$ROOT"
+          rm -rf "$RUNNER_TEMP/base"
+
+      - name: Build the Mac interface from the exact PR commit
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/boaz-design-fixed-webkit-app-source" "$EXACT_CANDIDATE"
+          cd "$RUNNER_TEMP/boaz-design-fixed-webkit-app-source"
+          test "$(git rev-parse HEAD)" = "$EXACT_CANDIDATE"
+          /opt/homebrew/bin/python3.12 Tools/chromium/build-application.py --build --jobs 2
+          run=$(ls -td "$ROOT"/app/runs/*/ | head -1)
+          echo "UI_RECEIPT=${run}artifacts/build.json" >> "$GITHUB_ENV"
+
+      - name: Stage an isolated development app and sign ad hoc
+        run: |
+          set -euo pipefail
+          app="$ROOT/artifacts/boaz-design-fixed-webkit/assembly/Chromium.app"
+          /opt/homebrew/bin/python3.12 Tools/chromium/stage-application.py \
+            --base-app "$ROOT/chromium/src/out/BoazDevelopment/Chromium.app" --ui-receipt "$UI_RECEIPT" \
+            --output "$app" --native-launch
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Contents/Info.plist")" = com.chenkahana.boaz.chromium.dev
+          test "$(/usr/libexec/PlistBuddy -c 'Print BoazCommit' "$app/Contents/Info.plist")" = "${EXACT_CANDIDATE:0:7}"
+          /usr/bin/codesign --force --deep --sign - --timestamp=none "$app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          echo "SMOKE_APP=$app" >> "$GITHUB_ENV"
+      - name: Navigate a real packaged browser with keyboard input
+        timeout-minutes: 16
+        run: |
+          set -euo pipefail
+          sudo automationmodetool enable-automationmode-without-authentication
+          proof="$RUNNER_TEMP/boaz-design-fixed-webkit-proof"
+          mkdir -p "$proof/loopback"
+          printf '%s\n' '<title>Boaz main fixture</title><h1>Boaz main fixture</h1>' > "$proof/loopback/main.html"
+          printf '%s\n' '<title>Boaz quick fixture</title><h1>Boaz quick fixture</h1>' > "$proof/loopback/quick.html"
+          python3 - "$proof/loopback" > "$proof/loopback.log" 2>&1 <<'PYTHON' &
+          from functools import partial
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+          import sys
+
+          class SmokeHandler(SimpleHTTPRequestHandler):
+              def log_request(self, code='-', size='-'):
+                  print(self.command, self.path, code, self.headers.get('User-Agent', ''), flush=True)
+
+          ThreadingHTTPServer(('127.0.0.1', 8921), partial(SmokeHandler, directory=sys.argv[1])).serve_forever()
+          PYTHON
+          server=$!
+          trap 'kill "$server" || true; cat "$proof/loopback.log"' EXIT
+          curl --retry 8 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8921/ -o "$proof/loopback-index.html"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$SMOKE_APP/Contents/Info.plist")
+          test -x "$SMOKE_APP/Contents/MacOS/$executable"
+          touch "$proof/startup.stdout" "$proof/startup.stderr"
+          trap 'kill "$server" || true; cat "$proof/loopback.log" "$proof/startup.stdout" "$proof/startup.stderr"' EXIT
+          # In test mode the app does not create a starter library. The main window waits for a space.
+          fixture="$PWD/Tests/BoazUITests/Fixtures/one-space.json"
+          test -s "$fixture"
+          open -F -n --env "BOAZ_UITEST_FIXTURES=$fixture" \
+            --env "BOAZ_LAUNCH_TRACE=$proof/launch-trace.txt" \
+            --stdout "$proof/startup.stdout" --stderr "$proof/startup.stderr" "$SMOKE_APP" --args \
+            --use-mock-keychain -BoazUITest YES -ApplePersistenceIgnoreState YES
+          for _ in {1..20}; do
+            if pgrep -f "^$SMOKE_APP/Contents/MacOS/$executable( |$)" > "$proof/pid.txt"; then break; fi
+            sleep 1
+          done
+          if ! test -s "$proof/pid.txt"; then
+            /usr/bin/log show --last 90s --style compact \
+              --predicate 'process == "Boaz" OR (process == "launchservicesd" AND eventMessage CONTAINS "com.chenkahana.boaz.chromium.dev")' \
+              > "$proof/startup-system.log" || true
+            echo 'LaunchServices did not leave a live Boaz process; keyboard test was not run.'
+            exit 1
+          fi
+          make project
+          TEST_RUNNER_CI=true TEST_RUNNER_BOAZ_ACCEPTANCE_APP="$SMOKE_APP" \
+            TEST_RUNNER_BOAZ_ACCEPTANCE_URLS=http://127.0.0.1:8921 \
+            xcrun xcodebuild -project Boaz.xcodeproj -scheme Boaz-macOS -configuration Debug \
+              -destination 'platform=macOS' -derivedDataPath build/DerivedData \
+              -resultBundlePath build/Acceptance-testRealAddressFieldsAndLoopbackNavigation.xcresult \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
+              DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS="$PWD/Apps/macOS/BoazUITest.entitlements" \
+              BOAZ_BUNDLE_ID=com.chenkahana.boaz.uitest \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+              -only-testing:BoazUITests/ChromiumChromeSmokeTests/testRealAddressFieldsAndLoopbackNavigation test
+          grep -E '^GET /main[.]html 200 .*Chrome/' "$proof/loopback.log"
+          grep -E '^GET /quick[.]html 200 .*Chrome/' "$proof/loopback.log"
+      - name: Export window evidence
+        if: always()
+        timeout-minutes: 4
+        run: |
+          mkdir -p "$RUNNER_TEMP/boaz-design-fixed-webkit-proof/attachments"
+          result="build/Acceptance-testRealAddressFieldsAndLoopbackNavigation.xcresult"
+          if test -d "$result"; then
+            xcrun xcresulttool get test-results summary --path "$result" > "$RUNNER_TEMP/boaz-design-fixed-webkit-proof/summary.json"
+            xcrun xcresulttool export attachments --path "$result" --output-path "$RUNNER_TEMP/boaz-design-fixed-webkit-proof/attachments"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: boaz-design-fixed-webkit-chromium-smoke
+          path: ${{ runner.temp }}/boaz-design-fixed-webkit-proof
+          retention-days: 3
           if-no-files-found: ignore
