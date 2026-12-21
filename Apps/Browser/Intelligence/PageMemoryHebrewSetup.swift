@@ -90,6 +90,23 @@ struct PageMemoryHebrewDownloadRow: View {
     private let setup = PageMemoryHebrewSetup.shared
 
     var body: some View {
+        #if os(iOS)
+        switch setup.status {
+        case .notInstalled:
+            phoneAction("Download (73 MB)", accessibilityName: "Download Hebrew Search (73 MB)",
+                        identifier: "pageMemory.hebrewDownload")
+        case .failed:
+            phoneAction("Retry on Wi-Fi", accessibilityName: "Retry Hebrew Search download on Wi-Fi",
+                        identifier: "pageMemory.hebrewRetry")
+        default:
+            statusRow
+        }
+        #else
+        statusRow
+        #endif
+    }
+
+    private var statusRow: some View {
         LabeledContent("Hebrew Search") {
             switch setup.status {
             case .notInstalled:
@@ -108,19 +125,32 @@ struct PageMemoryHebrewDownloadRow: View {
         }
     }
 
-    @ViewBuilder
     private func action(_ title: LocalizedStringKey, accessibilityName: LocalizedStringKey,
                         identifier: String) -> some View {
-        let button = Button(title, action: start)
+        Button(title, action: start)
             .disabled(!enabled)
             .accessibilityLabel(Text(accessibilityName))
             .accessibilityIdentifier(identifier)
-        #if os(iOS)
-        // Form's automatic button style can promote a nested action to the row. Keep the action a separate button,
-        // and put its identity on the button itself, not on the LabeledContent container.
-        button.buttonStyle(.borderless)
-        #else
-        button
-        #endif
     }
+
+    #if os(iOS)
+    private func phoneAction(_ title: LocalizedStringKey, accessibilityName: LocalizedStringKey,
+                             identifier: String) -> some View {
+        // Form can report the row's full frame to accessibility. Make that whole frame actionable.
+        Button(action: start) {
+            HStack {
+                Text("Hebrew Search").foregroundStyle(.primary)
+                Spacer(minLength: 12)
+                Text(title).foregroundStyle(Color.accentColor)
+            }
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityLabel(Text(accessibilityName))
+        .accessibilityIdentifier(identifier)
+    }
+    #endif
 }
