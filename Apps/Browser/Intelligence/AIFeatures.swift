@@ -19,6 +19,10 @@ enum AIFeatures {
     }
 
     static var status: Status {
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "BoazUITest"),
+           UserDefaults.standard.bool(forKey: "BoazHebrewUIProof") { return .appleIntelligenceOff }
+        #endif
         let model = SystemLanguageModel.default
         switch model.availability {
         case .available:

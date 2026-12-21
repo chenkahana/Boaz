@@ -105,5 +105,6 @@ struct PageMemoryHebrewDownloadRow: View {
             }
         }
         .accessibilityIdentifier("pageMemory.hebrewSearch")
+        .id("hebrew-settings-qa-row")
     }
 }

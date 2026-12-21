@@ -314,7 +314,8 @@ private struct GeneralSettings: View {
     @AppStorage(PictureInPicture.whenLeavingKey) private var pictureInPictureWhenLeaving = true
 
     var body: some View {
-        Form {
+        ScrollViewReader { proxy in
+            Form {
             Section {
                 DefaultBrowserRow()
                 Picker("Archive Inactive Tabs After", selection: $archiveAfter) {
@@ -340,6 +341,13 @@ private struct GeneralSettings: View {
         }
         .formStyle(.grouped)
         .onChange(of: archiveAfter) { model.archiveStaleTabs() }
+        .task {
+            if UserDefaults.standard.bool(forKey: "BoazUITest"), UserDefaults.standard.bool(forKey: "BoazHebrewUIProof") {
+                try? await Task.sleep(for: .milliseconds(450))
+                proxy.scrollTo("hebrew-settings-qa-row", anchor: .center)
+            }
+        }
+        }
     }
 }
 
