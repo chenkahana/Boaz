@@ -24,6 +24,10 @@ public struct PageMemoryState: Codable, Identifiable, Hashable, Sendable, Fetcha
     public var wordSignature: Data
     public var language: String?   // NLLanguage raw value the vector was made for
     public var vector: Data?       // embedding of title + summary; nil when no embedding for its language
+    /// Versioned local-only vector in a space shared across languages. Separate from the legacy language vector
+    /// so retrieval can keep working while an optional model is absent or a migration is only partly complete.
+    var semanticVersion: String?
+    var semanticVector: Data?
     public var capturedAt: Date
     public var lastSeenAt: Date
 

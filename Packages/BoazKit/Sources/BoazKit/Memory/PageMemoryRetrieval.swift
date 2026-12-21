@@ -232,6 +232,8 @@ public actor PageMemoryRetrieval {
             guard score >= 0.15 else { return nil }
             var state = state
             state.vector = nil
+            state.semanticVersion = nil
+            state.semanticVector = nil
             return PageStateHit(state: state, score: score)
         }
         return Array(hits.sorted { $0.score != $1.score ? $0.score > $1.score : $0.state.lastSeenAt > $1.state.lastSeenAt }
@@ -509,6 +511,8 @@ public actor PageMemoryRetrieval {
     static func stripVector(_ page: PageMemory) -> PageMemory {
         var page = page
         page.vector = nil
+        page.semanticVersion = nil
+        page.semanticVector = nil
         return page
     }
 }

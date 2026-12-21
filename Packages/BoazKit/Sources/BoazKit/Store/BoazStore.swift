@@ -413,6 +413,16 @@ public final class BoazStore: Sendable {
                 t.column("deviceID", .text).notNull()
             }
         }
+        // Keep the English/legacy index intact until a tested multilingual model is available on this device.
+        // Rows and states remain local-only; neither column is part of PageSummary or the sync triggers.
+        migrator.registerMigration("v16-page-memory-semantic-vectors") { db in
+            for table in ["pageMemory", "pageMemoryState"] {
+                try db.alter(table: table) { t in
+                    t.add(column: "semanticVersion", .text)
+                    t.add(column: "semanticVector", .blob)
+                }
+            }
+        }
         return migrator
     }
 

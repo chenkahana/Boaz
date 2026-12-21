@@ -15,6 +15,10 @@ public struct PageMemory: Codable, Identifiable, Hashable, Sendable, FetchableRe
     public var contentHash: String // SHA-256 hex of text, skip re-embedding when unchanged
     public var language: String?   // NLLanguage raw value the vector was made for
     public var vector: Data?       // Float32 little-endian × dimension; nil when no embedding for language
+    /// Versioned local-only vector in a space shared across languages. Separate from the legacy language vector
+    /// so retrieval can keep working while an optional model is absent or a migration is only partly complete.
+    var semanticVersion: String?
+    var semanticVector: Data?
     /// 2-3 plain sentences, filled in the background after capture; nil until then. Re-made only when `contentHash`
     /// changes. Never synced (same as every other column here).
     public var summary: String?
@@ -198,10 +202,12 @@ extension BoazStore {
         let url = Self.normalizedPageURL(url)
         try await writer.write { db in
             try db.execute(sql: """
-                UPDATE pageMemory SET capturedAt = ?, lastVisitedAt = ?, spaceID = ?, title = ?,
-                    syncedSummaryID = NULL, sourceDeviceID = NULL
+                UPDATE pageMemory SET capturedAt = ?, lastVisitedAt = ?, spaceID = ?,
+                    semanticVersion = CASE WHEN title = ? THEN semanticVersion ELSE NULL END,
+                    semanticVector = CASE WHEN title = ? THEN semanticVector ELSE NULL END,
+                    title = ?, syncedSummaryID = NULL, sourceDeviceID = NULL
                 WHERE profileID = ? AND url = ?
-                """, arguments: [date, date, spaceID, title, profileID, url.absoluteString])
+                """, arguments: [date, date, spaceID, title, title, title, profileID, url.absoluteString])
         }
     }
 
