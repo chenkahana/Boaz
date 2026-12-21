@@ -17,6 +17,7 @@ permissions:
 
 jobs:
   quit-window:
+    if: github.ref != 'refs/heads/qa/boaz-webkit-hit-owner'
     name: AppKit quit window regression
     runs-on: xcode-27
     timeout-minutes: 6
@@ -29,6 +30,7 @@ jobs:
           "$RUNNER_TEMP/BoazQuitWindowTests"
 
   chromium-address-focus:
+    if: github.ref != 'refs/heads/qa/boaz-webkit-hit-owner'
     name: Chromium address field keyboard focus
     runs-on: xcode-27
     timeout-minutes: 8
@@ -83,6 +85,7 @@ jobs:
           if-no-files-found: ignore
 
   build:
+    if: github.ref != 'refs/heads/qa/boaz-webkit-hit-owner'
     name: Build BoazKit, iPhone and Mac apps
     # The iOS 27.1 SDK ships with Xcode 27, which GitHub offers on this runner image.
     runs-on: xcode-27
@@ -155,6 +158,7 @@ jobs:
           ! grep -n -E 'release-webkit-mac|--webkit' .github/workflows/release.yml
 
   uitest:
+    if: github.ref != 'refs/heads/qa/boaz-webkit-hit-owner'
     name: Mac UI tests
     runs-on: xcode-27
     timeout-minutes: 60
@@ -230,4 +234,112 @@ jobs:
           name: UITestResults
           path: build/UITestResults.xcresult
           retention-days: ${{ job.status == 'success' && 3 || 7 }}
+          if-no-files-found: ignore
+
+  webkit-sidebar-hit-owner:
+    name: Boaz historical WebKit sidebar hit-owner probe
+    if: github.repository == 'chenkahana/Boaz' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/boaz-webkit-hit-owner' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 32
+    defaults:
+      run:
+        shell: bash
+    env:
+      BEFORE: 86dbae5a59d21db96c4c7e7a716b8d4dc33a3857
+      AFTER: 91369441a7118acd16fa1a944327eee95e8b1151
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require hosted Mac and the exact historical source pair
+        env:
+          HOSTED: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$HOSTED" = github-hosted
+          test "$(git rev-parse HEAD^)" = 84980931f0b9d0efac962efa280f99474399976c
+          test "$(git rev-parse "$AFTER^")" = "$BEFORE"
+          test "$(git diff --name-only HEAD^ HEAD)" = $'.github/workflows/ci.yml\nTests/BoazUITests/HistoricalSidebarPointerProbe.swift'
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        # A fixed release, checked against its published SHA-256, instead of whatever Homebrew has today.
+        env:
+          VERSION: "2.46.0"
+          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Allow XCUITest to drive the disposable Mac
+        run: sudo automationmodetool enable-automationmode-without-authentication
+      - name: Compare unchanged stock interactions and real pointer diagnostics
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/sidebar-proof"
+          mkdir -p "$proof" "$RUNNER_TEMP/BoazPackageCache"
+          { sw_vers; uname -sm; xcodebuild -version; } > "$proof/host.txt"
+          export PROBE="$PWD/Tests/BoazUITests/HistoricalSidebarPointerProbe.swift"
+          run_suite() (
+            label=$1
+            sha=$2
+            shift 2
+            mkdir -p "$proof/$label"
+            git worktree add --detach "$RUNNER_TEMP/sidebar-$label" "$sha"
+            cd "$RUNNER_TEMP/sidebar-$label"
+            git rev-parse HEAD > "$proof/$label/source.txt"
+            cp "$PROBE" Tests/BoazUITests/HistoricalSidebarPointerProbe.swift
+            test "$(git status --porcelain --untracked-files=all)" = '?? Tests/BoazUITests/HistoricalSidebarPointerProbe.swift'
+            test -z "$(git diff --name-only HEAD -- Apps Packages)"
+            make project
+            set +e
+            xcrun xcodebuild -project Boaz.xcodeproj -scheme Boaz-macOS -configuration Debug \
+              -destination 'platform=macOS' -derivedDataPath "$RUNNER_TEMP/SidebarDerived-$label" \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/BoazPackageCache" \
+              -resultBundlePath "$RUNNER_TEMP/$label.xcresult" \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
+              DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS="$PWD/Apps/macOS/BoazUITest.entitlements" \
+              BOAZ_BUNDLE_ID=com.chenkahana.boaz.uitest \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 300 "$@" test \
+              > "$proof/$label/xcodebuild.log" 2>&1
+            status=$?
+            set -e
+            echo "$status" > "$proof/$label/status.txt"
+            tail -n 35 "$proof/$label/xcodebuild.log"
+            test -d "$RUNNER_TEMP/$label.xcresult"
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/$label.xcresult" > "$proof/$label/summary.json"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$label.xcresult" --output-path "$proof/$label/attachments"
+          )
+          for label in before after; do
+            sha="$BEFORE"
+            if test "$label" = after; then sha="$AFTER"; fi
+            run_suite "$label" "$sha" \
+              -only-testing:BoazUITests/ScreenTests/testMainWindowLight \
+              -only-testing:BoazUITests/LiveFolderUITests/testSignedOutFolderAsksToSignIn \
+              -only-testing:BoazUITests/HistoricalSidebarPointerProbe/testVisibleTodayTabReceivesPositionCheckedClick \
+              -only-testing:BoazUITests/HistoricalSidebarPointerProbe/testVisibleLiveFolderReceivesPositionCheckedRightClick
+          done
+          python3 - "$proof" <<'PYTHON'
+          import json, pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          for label in ('before', 'after'):
+              result = json.loads((p / label / 'summary.json').read_text())
+              assert result['totalTestCount'] == 4, result
+              print(label, result['passedTests'], 'passed;', result['failedTests'], 'failed')
+              for failure in result['testFailures']:
+                  print(failure['testIdentifierString'], failure['failureText'])
+          PYTHON
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: boaz-webkit-historical-hit-owner
+          path: ${{ runner.temp }}/sidebar-proof
+          retention-days: 3
           if-no-files-found: ignore
