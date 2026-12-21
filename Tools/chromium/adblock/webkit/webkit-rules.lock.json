@@ -1,0 +1,30 @@
+{
+  "adblock_revision": "0016bc16a75ca9f87354a537a8b006fdd2b5b5b9",
+  "assets_lock_sha256": "20e1fc8821f8f3963ae0a7adcd5bd08b9e235b17206b47326abe0d65d1e56d18",
+  "converter": {
+    "Cargo.lock": "18a9608d73b8763a27b2fbea4f1e7fe436bd0a3e53e4f08263530ad30ea35824",
+    "Cargo.toml": "ae61f6a21c6dffa2a29d58c91e8dc9225e4238268933b35ebc293070122fcfb0",
+    "src/main.rs": "4b0ab1334bbec79a80062d2635f6f854d8a8d16295c3d2bcee5a18ad46e6d093"
+  },
+  "output": "Apps/Browser/content_blocker.json",
+  "patches_lock_sha256": "4ba9dfc6e029993af9913ff9410f6b66e0f0a51c76b10c1b6f852d4155c4d741",
+  "result": {
+    "converted_before_selector_filter": 133847,
+    "dropped_extended_selectors": 254,
+    "output_bytes": 14302601,
+    "output_sha256": "81a48eb872d380877d7d5d55622e8c9bd5c3a177a2a387ee28efc25457913962",
+    "source_rules": 134357,
+    "source_rules_converted": 133705,
+    "tracker_section_rules_left_to_app": 269,
+    "webkit_rule_limit": 150000,
+    "webkit_rules": 133593,
+    "webkit_rules_by_type": {
+      "block": 107962,
+      "css-display-none": 24185,
+      "ignore-previous-rules": 1446
+    }
+  },
+  "rules_txt_sha256": "5aa6b88e1b68464069ec60d52359174f581ea5ce53ff510bd18fcdba931793d7",
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "schema_version": 1
+}
