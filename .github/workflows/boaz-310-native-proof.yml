@@ -1,0 +1,43 @@
+name: Native Hebrew Page Memory proof
+on:
+  push:
+    branches: [qa/boaz-310-hebrew-coreml-numpy]
+permissions:
+  contents: read
+jobs:
+  prove:
+    if: github.repository == 'chenkahana/Boaz' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Test the populated-store migration and existing Page Memory rankings
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          uname -m
+          xcrun swift test --package-path Packages/BoazKit --filter PageMemory
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Materialize public pinned MiniLM weights for local proof only
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/page-memory-venv"
+          "$RUNNER_TEMP/page-memory-venv/bin/pip" install --disable-pip-version-check -r Tools/page-memory-model/requirements.txt "numpy==2.2.6"
+          "$RUNNER_TEMP/page-memory-venv/bin/python" Tools/page-memory-model/materialize.py --output "$RUNNER_TEMP/page-memory-candidate"
+      - name: Prove actual Core ML graph rankings with upstream token ids
+        run: |
+          set -euo pipefail
+          export BOAZ_PAGEMEMORY_NATIVE_PROOF=1
+          export BOAZ_PAGEMEMORY_PROOF_CANDIDATE="$RUNNER_TEMP/page-memory-candidate"
+          export BOAZ_PAGEMEMORY_PROOF_FIXTURES="$GITHUB_WORKSPACE/Tools/page-memory-model/held-out-fixtures.json"
+          xcrun swift test --package-path Packages/BoazKit --filter pinnedModelRanksBilingualHeldOutExamples | tee "$RUNNER_TEMP/boaz-minilm-proof.log"
+          grep -F 'Page Memory Core ML:' "$RUNNER_TEMP/boaz-minilm-proof.log"
+      - name: Compare the Swift tokenizer with canonical upstream token ids
+        run: |
+          set -euo pipefail
+          xcrun swift run --package-path Tools/page-memory-model/TokenizerProbe TokenizerProbe \
+            "$RUNNER_TEMP/page-memory-candidate" "$GITHUB_WORKSPACE/Tools/page-memory-model/held-out-fixtures.json"
