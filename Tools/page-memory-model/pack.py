@@ -14,6 +14,32 @@ FILES = (
 )
 
 
+MODEL_SPEC = 'PageMemoryMiniLM.mlpackage/Data/com.apple.CoreML/model.mlmodel'
+MODEL_MANIFEST = 'PageMemoryMiniLM.mlpackage/Manifest.json'
+
+
+def canonical(name: str, data: bytes) -> bytes:
+    if name == MODEL_SPEC:
+        from coremltools.proto.Model_pb2 import Model
+        model = Model.FromString(data)
+        meta = model.description.metadata.userDefined
+        # These are build-host metadata, not inference behavior; protobuf map ordering is not canonical either.
+        meta.pop('com.github.apple.coremltools.conversion_date', None)
+        meta['com.github.apple.coremltools.source'] = 'torch==2.7.0'
+        return model.SerializeToString(deterministic=True)
+    if name == MODEL_MANIFEST:
+        manifest = json.loads(data)
+        model_id = '8390ffff-4628-49fb-bae4-3d0df1eab3ea'
+        weights_id = 'ac3bf8fd-6506-4da4-871d-ffea7658aae9'
+        entries = {item['name']: item for item in manifest['itemInfoEntries'].values()}
+        if manifest['fileFormatVersion'] != '1.0.0' or set(entries) != {'weights', 'model.mlmodel'}:
+            raise ValueError('Unsupported Core ML package layout')
+        manifest['rootModelIdentifier'] = model_id
+        manifest['itemInfoEntries'] = {model_id: entries['model.mlmodel'], weights_id: entries['weights']}
+        return (json.dumps(manifest, sort_keys=True, separators=(',', ':')) + '\n').encode()
+    return data
+
+
 def pack(source: Path, license_path: Path, output: Path) -> None:
     with ZipFile(output, 'x', compression=ZIP_DEFLATED, compresslevel=6) as archive:
         for name in (*FILES, 'LICENSE.txt'):
@@ -25,6 +51,7 @@ def pack(source: Path, license_path: Path, output: Path) -> None:
                 # Exact class override that passed the 40-case Swift parity probe; leaves weights/tokenizer.json intact.
                 config['tokenizer_class'] = 'XLMRobertaTokenizer'
                 data = (json.dumps(config, sort_keys=True, separators=(',', ':')) + '\n').encode()
+            data = canonical(name, data)
             info = ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16

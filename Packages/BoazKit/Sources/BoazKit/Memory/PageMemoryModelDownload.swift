@@ -8,11 +8,11 @@ import ZIPFoundation
 /// readback; the request has no page, query, account, token or device id in it.
 public enum PageMemoryModelDownload {
     public static let version = "minilm-q8-v1"
-    public static let archiveBytes = 73_425_837
-    public static let archiveSHA256 = "46cd33b7f803af8982c64b2830c05008221c9bcf191d43b20a3cfe9955bb29ba"
+    public static let archiveBytes = 73_425_861
+    public static let archiveSHA256 = "6c5c5728c2d124e20619d1d1028662196dcda56dc21884d7287c2712e179fe60"
     static let expectedFiles: [String: UInt64] = [
-        "PageMemoryMiniLM.mlpackage/Manifest.json": 617,
-        "PageMemoryMiniLM.mlpackage/Data/com.apple.CoreML/model.mlmodel": 153_010,
+        "PageMemoryMiniLM.mlpackage/Manifest.json": 443,
+        "PageMemoryMiniLM.mlpackage/Data/com.apple.CoreML/model.mlmodel": 152_945,
         "PageMemoryMiniLM.mlpackage/Data/com.apple.CoreML/weights/weight.bin": 117_480_192,
         "tokenizer.json": 9_081_518,
         "tokenizer_config.json": 485,
