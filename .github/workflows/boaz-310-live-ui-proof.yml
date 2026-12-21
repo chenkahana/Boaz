@@ -1,0 +1,70 @@
+name: Boaz live Hebrew model and Settings proof
+on:
+  push:
+    branches: [qa/boaz-310-hebrew-live-ui]
+permissions:
+  contents: read
+jobs:
+  prove:
+    if: github.repository == 'chenkahana/Boaz' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 48
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Run production URLSession download and reopen from disk
+        run: |
+          set -euo pipefail
+          export BOAZ_PAGEMEMORY_LIVE_PROOF=1
+          xcrun swift test --package-path Packages/BoazKit --filter liveAnonymousReleaseAssetTransfersAndReopensLocally | tee "$RUNNER_TEMP/boaz-live-model.log"
+          grep -F 'Boaz live anonymous model installed via the product downloader and reopened locally' "$RUNNER_TEMP/boaz-live-model.log"
+      - name: Install pinned XcodeGen
+        id: xcodegen
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Capture the real Mac Settings row using a synthetic library
+        run: |
+          set -euo pipefail
+          sudo automationmodetool enable-automationmode-without-authentication
+          make project
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-macOS -destination platform=macOS \
+            -derivedDataPath "$RUNNER_TEMP/mac-derived" -resultBundlePath "$RUNNER_TEMP/mac-hebrew.xcresult" \
+            -parallel-testing-enabled NO -default-test-execution-time-allowance 160 -test-timeouts-enabled YES \
+            -only-testing:BoazUITests/HebrewSettingsProof \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS="$PWD/Apps/macOS/BoazUITest.entitlements" \
+            BOAZ_BUNDLE_ID=com.chenkahana.boaz.uitest test
+      - name: Capture the real iPhone Settings row using a synthetic library
+        if: ${{ !cancelled() && steps.xcodegen.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; dev=json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", []); print(next(d["udid"] for d in dev if d["name"]=="iPhone 18 Pro" and d["isAvailable"]))')
+          xcrun simctl bootstatus "$ID" -b
+          make project
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug -destination "id=$ID" \
+            -derivedDataPath "$RUNNER_TEMP/ios-derived" -resultBundlePath "$RUNNER_TEMP/ios-hebrew.xcresult" \
+            -parallel-testing-enabled NO -default-test-execution-time-allowance 160 -test-timeouts-enabled YES \
+            -only-testing:BoazIOSUITests/HebrewSettingsProof CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
+      - name: Export only synthetic Settings screenshots for visual review
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hebrew-shots"
+          for target in mac ios; do
+            path="$RUNNER_TEMP/$target-hebrew.xcresult"
+            [ -d "$path" ] || continue
+            xcrun xcresulttool get test-results summary --path "$path"
+            xcrun xcresulttool export attachments --path "$path" --output-path "$RUNNER_TEMP/hebrew-shots/$target"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: boaz-hebrew-settings-synthetic-proof
+          path: ${{ runner.temp }}/hebrew-shots
+          retention-days: 2
+          if-no-files-found: ignore
