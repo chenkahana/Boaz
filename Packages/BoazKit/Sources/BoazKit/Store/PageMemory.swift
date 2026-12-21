@@ -239,6 +239,21 @@ extension BoazStore {
         }
     }
 
+    func semanticPageVectors(profileID: String?, version: String, states: Bool) async throws -> [(id: String, vector: Data)] {
+        try await writer.read { db in
+            let condition = Self.pageMemoryProfile(profileID) && Column("semanticVersion") == version
+                && Column("semanticVector") != nil
+            let rows: [Row]
+            if states {
+                rows = try Row.fetchAll(db, PageMemoryState.select(Column("id"), Column("semanticVector"))
+                    .filter(condition).order(Column("lastSeenAt").desc).limit(PageMemoryStatePolicy.maxVectorsSearched))
+            } else {
+                rows = try Row.fetchAll(db, PageMemory.select(Column("id"), Column("semanticVector")).filter(condition))
+            }
+            return rows.map { (id: $0["id"], vector: $0["semanticVector"]) }
+        }
+    }
+
     public func pageMemory(ids: [String]) async throws -> [PageMemory] {
         guard !ids.isEmpty else { return [] }
         return try await writer.read { db in try PageMemory.fetchAll(db, keys: ids) }

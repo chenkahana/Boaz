@@ -13,6 +13,9 @@ public protocol PageMemorySemanticEmbedding: Sendable {
     var version: String { get }
     var dimensions: Int { get }
     func embed(_ text: String, as input: PageMemorySemanticInput) throws -> [Float]?
+    /// Maps raw model similarity to retrieval confidence in [0, 1]. Zero rejects unrelated candidates;
+    /// model-specific score distributions must be calibrated on a held-out page-memory corpus.
+    func confidence(forCosine cosine: Float) -> Double
 }
 
 /// Backfills a few existing pages and states at a time. No inference occurs during the schema upgrade or in a

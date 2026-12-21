@@ -45,6 +45,7 @@ public struct PageStateHit: Sendable, Hashable {
 public actor PageMemoryRetrieval {
     private let store: BoazStore
     private let embedder: any SentenceEmbedder
+    private let semanticEmbedder: (any PageMemorySemanticEmbedding)?
     /// Per (profileID or every profile, language), invalidated by `remember`, `forget*` and `purge`.
     private var vectorCache: [String: [(id: String, vector: [Float])]] = [:]
     /// Bumped on every invalidation; guards against a read that awaited the store caching a stale snapshot
@@ -57,9 +58,11 @@ public actor PageMemoryRetrieval {
     /// entries are never copied in. Nil syncs nothing (tests).
     public nonisolated let deviceID: String?
 
-    public init(store: BoazStore, embedder: any SentenceEmbedder = NLSentenceEmbedder(), deviceID: String? = nil) {
+    public init(store: BoazStore, embedder: any SentenceEmbedder = NLSentenceEmbedder(), deviceID: String? = nil,
+                semanticEmbedder: (any PageMemorySemanticEmbedding)? = nil) {
         self.store = store
         self.embedder = embedder
+        self.semanticEmbedder = semanticEmbedder
         self.deviceID = deviceID
     }
 
@@ -80,15 +83,18 @@ public actor PageMemoryRetrieval {
             // page moved to another space keeps its old tag.
             try await store.refreshPageMemory(profileID: profileID, url: normalizedURL, spaceID: spaceID,
                                               title: title, at: date)
+            if semanticEmbedder != nil && existing.title != title { invalidateAll() }
             return .unchanged
         }
         let embedInput = title + "\n" + String(excerpt.prefix(1_000))
         let embedded = embedder.embed(embedInput)
-        let page = PageMemory(
+        var page = PageMemory(
             id: existing?.id ?? UUID().uuidString, profileID: profileID, spaceID: spaceID, url: normalizedURL,
             host: host, title: title, text: excerpt, contentHash: hash, language: embedded?.language,
             vector: embedded.map { Self.encode($0.vector) }, capturedAt: date, lastVisitedAt: date)
+        (page.semanticVersion, page.semanticVector) = semanticPassage(embedInput)
         try await store.rememberPage(page)
+        if semanticEmbedder != nil { invalidateAll() }
         if let language = embedded?.language { invalidate(profileID: profileID, language: language) }
         if let oldLanguage = existing?.language, oldLanguage != embedded?.language {
             invalidate(profileID: profileID, language: oldLanguage)
@@ -135,13 +141,20 @@ public actor PageMemoryRetrieval {
             // a query with no embedding at all, rather than scoring every candidate's cosine as 0.
         }
 
+        let semantic = try await semanticScores(query, profileID: profileID, states: false)
+        let semanticIDs = semantic.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .prefix(50).map(\.key).filter { byID[$0] == nil }
+        for page in try await store.pageMemory(ids: semanticIDs, profileID: profileID) { byID[page.id] = page }
+
         let hits: [PageMemoryHit] = byID.values.compactMap { page in
             let kw = Self.keywordScore(page: page, terms: terms)
             let cos = cosineByID[page.id] ?? 0
             let ageDays = max(0, now.timeIntervalSince(page.lastVisitedAt)) / 86_400
             let recency = 0.10 * exp(-ageDays / 30)
             let spaceBoost = (preferSpaceID != nil && page.spaceID == preferSpaceID) ? 0.05 : 0.0
-            let score = hasUsableEmbedding ? (0.55 * cos + 0.45 * kw + recency + spaceBoost) : (kw + recency + spaceBoost)
+            let legacy = hasUsableEmbedding ? 0.55 * cos + 0.45 * kw : kw
+            let semanticRank = semantic[page.id].map { 0.55 * $0 + 0.45 * kw } ?? 0
+            let score = max(legacy, semanticRank) + recency + spaceBoost
             guard score >= 0.15 else { return nil }
             return PageMemoryHit(page: Self.stripVector(page), score: score, snippet: Self.snippet(for: page, terms: terms))
         }
@@ -179,10 +192,12 @@ public actor PageMemoryRetrieval {
                               unlessForgottenSince expected: Int? = nil) async throws -> Bool {
         if let expected, expected != forgetCount { return false }
         let embedded = embedder.embed(title + "\n" + summary)
-        let state = PageMemoryState(profileID: profileID, spaceID: spaceID, url: url, host: host, title: title,
+        var state = PageMemoryState(profileID: profileID, spaceID: spaceID, url: url, host: host, title: title,
                                     summary: summary, fingerprint: fingerprint, language: embedded?.language,
                                     vector: embedded.map { Self.encode($0.vector) }, capturedAt: capturedAt)
+        (state.semanticVersion, state.semanticVector) = semanticPassage(title + "\n" + summary)
         let added = try await store.appendPageState(state)
+        if added && semanticEmbedder != nil { invalidateAll() }
         try await syncLatestState(profileID: profileID, url: url, at: capturedAt)
         return added
     }
@@ -223,12 +238,19 @@ public actor PageMemoryRetrieval {
                 }
             }
         }
+        let semantic = try await semanticScores(query, profileID: profileID, states: true)
+        let semanticIDs = semantic.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+            .prefix(50).map(\.key).filter { byID[$0] == nil }
+        for state in try await store.pageStates(ids: semanticIDs, profileID: profileID) { byID[state.id] = state }
+
         let hits: [PageStateHit] = byID.values.compactMap { state in
             let kw = Self.keywordScore(state: state, terms: terms)
             let cos = cosineByID[state.id] ?? 0
             let ageDays = max(0, now.timeIntervalSince(state.lastSeenAt)) / 86_400
             let recency = 0.10 * exp(-ageDays / 30)
-            let score = hasUsableEmbedding ? (0.55 * cos + 0.45 * kw + recency) : (kw + recency)
+            let legacy = hasUsableEmbedding ? 0.55 * cos + 0.45 * kw : kw
+            let semanticRank = semantic[state.id].map { 0.55 * $0 + 0.45 * kw } ?? 0
+            let score = max(legacy, semanticRank) + recency
             guard score >= 0.15 else { return nil }
             var state = state
             state.vector = nil
@@ -353,14 +375,15 @@ public actor PageMemoryRetrieval {
         let embedded = needsEmbedding ? embedder.embed(summary.title + "\n" + summary.summary) : nil
         guard forgets == forgetCount else { return false }
         let host = (summary.url.host(percentEncoded: false) ?? "").lowercased()
-        let page = PageMemory(
+        var page = PageMemory(
             id: UUID().uuidString, profileID: summary.profileID, spaceID: nil, url: summary.url,
             host: host.hasPrefix("www.") ? String(host.dropFirst(4)) : host, title: summary.title,
             text: summary.summary, contentHash: hash, language: embedded?.language,
             vector: embedded.map { Self.encode($0.vector) }, summary: summary.summary,
             capturedAt: summary.modifiedAt, lastVisitedAt: summary.visitedAt,
             syncedSummaryID: summary.id, sourceDeviceID: summary.deviceID)
-        return try await store.writer.write { db in
+        if needsEmbedding { (page.semanticVersion, page.semanticVector) = semanticPassage(summary.title + "\n" + summary.summary) }
+        return try await store.writer.write { [page] db in
             // Looked up again inside the write: the page may have been captured here meanwhile.
             guard var row = try PageMemory.filter(Column("profileID") == summary.profileID
                                                   && Column("url") == summary.url.absoluteString).fetchOne(db) else {
@@ -379,6 +402,54 @@ public actor PageMemoryRetrieval {
             try row.update(db)
             return true
         }
+    }
+
+    // MARK: Multilingual embeddings
+
+    /// Call between idle slices; nil means the current traversal is complete. Running the backfill through this
+    /// actor keeps cache invalidation with the Page Memory owner without blocking captures during inference.
+    public func backfillSemanticVectors(after cursor: PageMemorySemanticBackfill.Cursor = .init()) async throws
+        -> PageMemorySemanticBackfill.Cursor? {
+        guard let semanticEmbedder else { return nil }
+        let next = try await PageMemorySemanticBackfill(store: store, model: semanticEmbedder).batch(after: cursor)
+        if next != nil { invalidateAll() }
+        return next
+    }
+
+    private func semanticPassage(_ text: String) -> (String?, Data?) {
+        guard let model = semanticEmbedder, let vector = try? model.embed(text, as: .passage),
+              Self.validSemanticVector(vector, dimensions: model.dimensions) else { return (nil, nil) }
+        return (model.version, Self.encode(vector))
+    }
+
+    private static func validSemanticVector(_ vector: [Float], dimensions: Int) -> Bool {
+        vector.count == dimensions && vector.allSatisfy(\.isFinite) && vector.contains { $0 != 0 }
+    }
+
+    private func semanticScores(_ text: String, profileID: String?, states: Bool) async throws -> [String: Double] {
+        guard let model = semanticEmbedder, let query = try? model.embed(text, as: .query),
+              Self.validSemanticVector(query, dimensions: model.dimensions) else { return [:] }
+        let key = "semantic|\(states)|\(profileID ?? Self.everyProfileKey)|\(model.version)"
+        let candidates: [(id: String, vector: [Float])]
+        // Looking up states depends on lastSeenAt even when their content is unchanged, so do not persist a cache
+        // across touches of a state. Page vectors have no recency-limited selection.
+        if !states, let saved = vectorCache[key] {
+            candidates = saved
+        } else {
+            let beforeRead = generation
+            candidates = try await store.semanticPageVectors(profileID: profileID, version: model.version, states: states)
+                .map { (id: $0.id, vector: Self.decode($0.vector)) }
+            if !states && beforeRead == generation { vectorCache[key] = candidates }
+        }
+        var scores: [String: Double] = [:]
+        for (id, vector) in candidates {
+            guard vector.count == query.count else { continue }
+            let cos = Self.cosineSimilarity(vector, query)
+            guard cos.isFinite else { continue }
+            let confidence = model.confidence(forCosine: cos)
+            if confidence.isFinite && confidence > 0 { scores[id] = min(1, confidence) }
+        }
+        return scores
     }
 
     // MARK: Vector cache

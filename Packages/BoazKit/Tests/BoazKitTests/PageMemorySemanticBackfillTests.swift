@@ -9,6 +9,8 @@ struct PageMemorySemanticBackfillTests {
         var version = "fixture-v1"
         let dimensions = 2
 
+        func confidence(forCosine cosine: Float) -> Double { cosine > 0.9 ? Double(cosine) : 0 }
+
         func embed(_ text: String, as input: PageMemorySemanticInput) throws -> [Float]? {
             if text.contains("טיול") { return [1, 0] }
             if text.contains("travel") { return [1, 0] }
@@ -61,6 +63,17 @@ struct PageMemorySemanticBackfillTests {
         #expect(newPage.summary == page.summary && newPage.text == page.text)
         #expect(newPage.capturedAt == time && newState.capturedAt == time)
         #expect(try await migrator.batch() == nil)
+
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(languageOverride: { _ in nil }),
+                                            semanticEmbedder: FixtureModel())
+        let pages = try await retrieval.search("travel", profileID: "p1", preferSpaceID: nil, now: time)
+        let states = try await retrieval.searchStates("טיול", profileID: "p1", now: time)
+        #expect(pages.first?.page.id == page.id)
+        #expect(states.first?.state.id == state.id)
+        #expect(pages.first?.page.semanticVector == nil && states.first?.state.semanticVector == nil)
+        #expect(try await retrieval.search("travel", profileID: "p2", preferSpaceID: nil, now: time).isEmpty)
+        #expect(try await retrieval.searchStates("unrelated", profileID: "p1", now: time).isEmpty)
+
         _ = try await PageMemorySemanticBackfill(store: store, model: FixtureModel(version: "fixture-v2")).batch()
         #expect(try await store.pageMemoryRow(profileID: "p1", url: pageURL)?.semanticVersion == "fixture-v2")
     }
