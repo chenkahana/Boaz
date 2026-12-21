@@ -98,6 +98,15 @@ struct RootView: View {
             }
         }
         .tidyAISheets()
+        .onAppear {
+            #if DEBUG
+            if UserDefaults.standard.bool(forKey: "BoazUITest"),
+               UserDefaults.standard.bool(forKey: "BoazHebrewUIProof") {
+                model.showOnboarding = false
+                model.sheet = .settings
+            }
+            #endif
+        }
         .sheet(item: $model.popup) { PopupSheet(popup: $0) }
         .sheet(item: $model.pdfDocument) { PDFViewerSheet(item: $0) }
         .fullScreenCover(isPresented: $model.showOnboarding) { OnboardingView() }

@@ -177,6 +177,7 @@ struct SettingsSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 #if DEFAULT_BROWSER
                 DefaultBrowserSection()
@@ -229,6 +230,13 @@ struct SettingsSheet: View {
             // An inline title stays small; at accessibility sizes the large one grows with the rows.
             .navigationBarTitleDisplayMode(dynamicTypeSize.isAccessibilitySize ? .large : .inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
+            .task {
+                if UserDefaults.standard.bool(forKey: "BoazUITest"), UserDefaults.standard.bool(forKey: "BoazHebrewUIProof") {
+                    try? await Task.sleep(for: .milliseconds(450))
+                    proxy.scrollTo("hebrew-settings-qa-row", anchor: .center)
+                }
+            }
+            }
         }
     }
 }
@@ -252,6 +260,7 @@ private struct PhonePageMemorySection: View {
                 PageMemoryHebrewDownloadRow(enabled: enabled) {
                     model.pageSummaries.prepareHebrew(downloadIfNeeded: true, retry: true)
                 }
+                .id("hebrew-settings-qa-row")
                 Button("Forget Pages Read on This iPhone…", role: .destructive) { confirmForget = true }
                     .disabled(count == 0)
                     .badge(count)
