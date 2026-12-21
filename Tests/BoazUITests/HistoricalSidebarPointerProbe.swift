@@ -6,7 +6,7 @@ import XCTest
 final class HistoricalSidebarPointerProbe: BoazUITestCase {
     func testVisibleTodayTabReceivesPositionCheckedClick() throws {
         continueAfterFailure = false
-        launch()
+        launch(environment: ["BOAZ_HIT_AUDIT": "1"])
         XCTAssertTrue(waitForSpace("Work"))
         let row = sidebar.buttons["Today Tab"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -23,7 +23,7 @@ final class HistoricalSidebarPointerProbe: BoazUITestCase {
         let bundle = Bundle(for: Self.self)
         let fixture = try XCTUnwrap(bundle.url(forResource: "github-pulls", withExtension: "json", subdirectory: "Fixtures")
             ?? bundle.url(forResource: "github-pulls", withExtension: "json"))
-        launch(environment: ["BOAZ_GITHUB_FIXTURE": fixture.path, "BOAZ_GITHUB_SIGNED_OUT": "1"],
+        launch(environment: ["BOAZ_GITHUB_FIXTURE": fixture.path, "BOAZ_GITHUB_SIGNED_OUT": "1", "BOAZ_HIT_AUDIT": "1"],
                arguments: ["-liveFoldersEnabled.fixture-default", "YES"])
         XCTAssertTrue(waitForSpace("Work"))
         spaceHeader.rightClick()
