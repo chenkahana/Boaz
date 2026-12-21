@@ -8,10 +8,6 @@ import SwiftUI
 @MainActor @Observable
 final class PageMemoryHebrewSetup {
     static let shared = PageMemoryHebrewSetup()
-    // Set to the exact download URL GitHub returns for the separate non-latest model asset, before rollout.
-    // Keeping this nil until publication prevents a staged branch from fetching an unverified asset.
-    private static let releaseAsset: URL? = nil
-    static var offered: Bool { releaseAsset != nil }
 
     enum Status: Equatable { case notInstalled, settingUp, indexing, ready, failed }
     private(set) var status: Status = .notInstalled
@@ -26,7 +22,7 @@ final class PageMemoryHebrewSetup {
 
     func setup(retrieval: PageMemoryRetrieval, downloadIfNeeded: Bool, retry: Bool = false,
                enabled: @escaping @MainActor () -> Bool) {
-        guard enabled(), Self.offered else { return }
+        guard enabled() else { return }
         if let model {
             Task {
                 await retrieval.attachSemanticModel(model)
@@ -47,8 +43,8 @@ final class PageMemoryHebrewSetup {
         installer = Task {
             defer { installer = nil }
             do {
-                if (!installed || forceRepair), let asset = Self.releaseAsset {
-                    try await PageMemoryModelDownload.install(from: asset, in: cache, forceRepair: forceRepair)
+                if !installed || forceRepair {
+                    try await PageMemoryModelDownload.install(in: cache, forceRepair: forceRepair)
                 }
                 let encoder = try await PageMemoryModelDownload.load(from: cache)
                 model = encoder
@@ -94,22 +90,20 @@ struct PageMemoryHebrewDownloadRow: View {
     private let setup = PageMemoryHebrewSetup.shared
 
     var body: some View {
-        if PageMemoryHebrewSetup.offered {
-            LabeledContent("Hebrew Search") {
-                switch setup.status {
-                case .notInstalled:
-                    Button("Download (73 MB)", action: start).disabled(!enabled)
-                case .settingUp:
-                    Text("Setting up…").foregroundStyle(.secondary)
-                case .indexing:
-                    Text("Indexing Saved Pages…").foregroundStyle(.secondary)
-                case .ready:
-                    Text("Ready Offline").foregroundStyle(.secondary)
-                case .failed:
-                    Button("Retry on Wi-Fi", action: start).disabled(!enabled)
-                }
+        LabeledContent("Hebrew Search") {
+            switch setup.status {
+            case .notInstalled:
+                Button("Download (73 MB)", action: start).disabled(!enabled)
+            case .settingUp:
+                Text("Setting up…").foregroundStyle(.secondary)
+            case .indexing:
+                Text("Indexing Saved Pages…").foregroundStyle(.secondary)
+            case .ready:
+                Text("Ready Offline").foregroundStyle(.secondary)
+            case .failed:
+                Button("Retry on Wi-Fi", action: start).disabled(!enabled)
             }
-            .accessibilityIdentifier("pageMemory.hebrewSearch")
         }
+        .accessibilityIdentifier("pageMemory.hebrewSearch")
     }
 }

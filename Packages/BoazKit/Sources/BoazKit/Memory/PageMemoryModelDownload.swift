@@ -4,10 +4,11 @@ import Foundation
 import Tokenizers
 import ZIPFoundation
 
-/// The model is never in the app bundle. The app passes an immutable Boaz release asset URL, after release
-/// readback; the request has no page, query, account, token or device id in it.
+/// The model is never in the app bundle. The versioned Boaz asset is verified before use; the request has no
+/// page, query, account, token or device id in it.
 public enum PageMemoryModelDownload {
     public static let version = "minilm-q8-v1"
+    public static let releaseAsset = URL(string: "https://github.com/chenkahana/Boaz/releases/download/page-memory-minilm-v1/boaz-hebrew-search-minilm-v1.zip")!
     public static let archiveBytes = 73_425_861
     public static let archiveSHA256 = "6c5c5728c2d124e20619d1d1028662196dcda56dc21884d7287c2712e179fe60"
     static let expectedFiles: [String: UInt64] = [
@@ -46,7 +47,8 @@ public enum PageMemoryModelDownload {
         return (try? String(contentsOf: url, encoding: .utf8)) == archiveSHA256
     }
 
-    public static func install(from asset: URL, in directory: URL, forceRepair: Bool = false) async throws {
+    public static func install(in directory: URL, forceRepair: Bool = false) async throws {
+        let asset = releaseAsset
         // Only the product-owned, versioned release path is accepted as the starting point for the download.
         guard DownloadRedirects.allows(asset), asset.host == "github.com", asset.query == nil, asset.fragment == nil,
               asset.path.hasPrefix("/chenkahana/Boaz/releases/download/"),

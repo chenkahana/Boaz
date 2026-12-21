@@ -18,6 +18,20 @@ struct PageMemoryCoreMLAssetTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BOAZ_PAGEMEMORY_LIVE_PROOF"] == "1"))
+    func liveAnonymousReleaseAssetTransfersAndReopensLocally() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let install = root.appendingPathComponent("installed", isDirectory: true)
+        try await PageMemoryModelDownload.install(in: install)
+        #expect(PageMemoryModelDownload.isInstalled(in: install))
+        let model = try await PageMemoryModelDownload.load(from: install)
+        let query = try #require(try model.embed("How should I warm up at the start of a jog?", as: .query))
+        let result = try #require(try model.embed("התחילו את הריצה בקצב רגוע, והגבירו רק לאחר עשר דקות חימום.", as: .passage))
+        #expect(model.confidence(forCosine: PageMemoryRetrieval.cosineSimilarity(query, result)) > 0)
+        print("Boaz live anonymous model installed via the product downloader and reopened locally")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BOAZ_PAGEMEMORY_ARCHIVE_PROOF"] == "1"))
     func actualArchiveInstallsAndLoadsOffline() async throws {
         let paths = ProcessInfo.processInfo.environment
