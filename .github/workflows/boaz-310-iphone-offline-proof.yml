@@ -1,0 +1,51 @@
+name: iPhone exact optional Hebrew model proof
+on:
+  push:
+    branches: [qa/boaz-310-hebrew-iphone-offline-neutral]
+permissions:
+  contents: read
+jobs:
+  prove:
+    if: github.repository == 'chenkahana/Boaz' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Re-create the exact local archive only inside the test fixture
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/page-memory-venv"
+          "$RUNNER_TEMP/page-memory-venv/bin/pip" install --disable-pip-version-check -r Tools/page-memory-model/requirements.txt
+          "$RUNNER_TEMP/page-memory-venv/bin/python" Tools/page-memory-model/materialize.py --output "$RUNNER_TEMP/page-memory-candidate"
+          curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/model-LICENSE.txt"
+          echo "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  $RUNNER_TEMP/model-LICENSE.txt" | shasum -a 256 -c -
+          fixture=Packages/BoazKit/Tests/HebrewSimulatorProof/Fixtures/boaz-hebrew-search-minilm-v1.zip
+          "$RUNNER_TEMP/page-memory-venv/bin/python" Tools/page-memory-model/pack.py --source "$RUNNER_TEMP/page-memory-candidate" \
+            --license "$RUNNER_TEMP/model-LICENSE.txt" --output "$fixture"
+          echo "6c5c5728c2d124e20619d1d1028662196dcda56dc21884d7287c2712e179fe60  $fixture" | shasum -a 256 -c -
+      - name: Run the production model cache and retrieval on iPhone Simulator
+        run: |
+          set -euo pipefail
+          device_json="$RUNNER_TEMP/ios-devices.json"
+          xcrun simctl list devices available -j > "$device_json"
+          id=$(python - "$device_json" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1]))
+          found = [d['udid'] for d in data['devices'].get('com.apple.CoreSimulator.SimRuntime.iOS-27-2', [])
+                   if d.get('isAvailable') and d['name'] == 'iPhone 18 Pro']
+          if len(found) != 1: raise SystemExit('Expected exactly one available iPhone 18 Pro / iOS 27.2 Simulator')
+          print(found[0])
+          PY
+          )
+          xcrun simctl bootstatus "$id" -b
+          cd "$GITHUB_WORKSPACE/Packages/BoazKit"
+          xcrun xcodebuild -list
+          xcrun xcodebuild -scheme BoazKit -destination "platform=iOS Simulator,id=$id" \
+            -derivedDataPath "$RUNNER_TEMP/hebrew-sim-build" -parallel-testing-enabled NO \
+            -only-testing:HebrewSimulatorProof CODE_SIGNING_ALLOWED=NO test | tee "$RUNNER_TEMP/hebrew-sim.log"
+          grep -F 'iPhone Simulator exact archive offline install, model reopen and cross-language retrieval:' "$RUNNER_TEMP/hebrew-sim.log"

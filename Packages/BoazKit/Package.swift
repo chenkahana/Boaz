@@ -21,5 +21,7 @@ let package = Package(
             .product(name: "GRDB", package: "GRDB.swift"),
             .product(name: "ZIPFoundation", package: "ZIPFoundation"),
         ]),
+        .testTarget(name: "HebrewSimulatorProof", dependencies: ["BoazKit"],
+                    path: "Tests/HebrewSimulatorProof", resources: [.copy("Fixtures")]),
     ]
 )
