@@ -77,7 +77,11 @@ struct BrowserWindow: View {
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
         .coordinateSpace(.named(DownloadFlight.space))
-        .overlay { DownloadFlightLayer() }
+        // Input belongs to the rows and the page. A passive AppKit recorder can listen from behind both.
+        .background { DownloadFlightRecorder() }
+        .overlay {
+            if !browser.downloadFlights.isEmpty { DownloadFlightLayer() }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(browser.isIncognito ? "Incognito window" : "Boaz window")
         .accessibilityIdentifier(browser.isIncognito ? "screen.incognito" : "screen.browser")

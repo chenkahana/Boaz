@@ -21,7 +21,19 @@ extension BrowserState {
     }
 }
 
-/// Lies over the whole window, under nothing it could steal a click from.
+/// Records the click position even when no animation is running. The reader observes the event without
+/// becoming its target and sits behind the browser so AppKit's accessibility hit-testing also sees the rows.
+struct DownloadFlightRecorder: View {
+    @Environment(BrowserState.self) private var browser
+
+    var body: some View {
+        ClickRecorder { browser.lastClick = ($0, .now) }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Decorative and mounted only while a download is in flight. Never contains an AppKit input view.
 struct DownloadFlightLayer: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -29,7 +41,6 @@ struct DownloadFlightLayer: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
-                ClickRecorder { browser.lastClick = ($0, .now) }
                 ForEach(browser.downloadFlights) { flight in
                     ThrownFile(filename: flight.filename,
                                from: flight.origin ?? CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2),
