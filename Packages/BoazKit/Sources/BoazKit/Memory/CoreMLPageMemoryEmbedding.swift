@@ -1,14 +1,15 @@
 import CoreML
 import Foundation
 
-/// Local runner for the pinned multilingual E5 small Core ML graph. The owner supplies a verified compiled model
+/// Local runner for a pinned multilingual MiniLM Core ML graph. The owner supplies a verified compiled model
 /// and a parity-tested tokenizer, independently of whether the assets are bundled or provisioned separately.
-/// Tokenization takes the whole E5-prefixed text and returns ids including beginning/end markers, without padding.
+/// Tokenization returns ids including beginning/end markers, without padding. MiniLM is symmetric: it receives
+/// the same input format for both queries and passages.
 public final class CoreMLPageMemoryEmbedding: PageMemorySemanticEmbedding, @unchecked Sendable {
     public let version: String
     public var dimensions: Int { Self.outputWidth }
     private static let outputWidth = 384
-    private static let sequenceLength = 256
+    private static let sequenceLength = 128
     private static let padID: Int32 = 1
     private static let endID: Int32 = 2
     private static let vocabularySize = 250_002
@@ -48,14 +49,9 @@ public final class CoreMLPageMemoryEmbedding: PageMemorySemanticEmbedding, @unch
 
     public func embed(_ text: String, as input: PageMemorySemanticInput) throws -> [Float]? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let prefix: String
-        switch input {
-        case .passage: prefix = "passage: "
-        case .query: prefix = "query: "
-        }
         // Capture already limits primary passages; cap pathological unusually long summaries/query inputs before
         // tokenization too. Truncating token ids below always keeps EOS at the end of the last real token.
-        let tokens = try tokenizer(prefix + String(text.prefix(8_000)))
+        let tokens = try tokenizer(String(text.prefix(8_000)))
         guard tokens.first == 0, tokens.last == Int(Self.endID),
               tokens.allSatisfy({ (0..<Self.vocabularySize).contains($0) }) else { throw ModelError.invalidTokens }
         let inputIDs = try MLMultiArray(shape: [1, NSNumber(value: Self.sequenceLength)], dataType: .int32)
