@@ -51,6 +51,7 @@ final class PageMemoryCapture {
         let retrieval = PageMemoryRetrieval(store: store, deviceID: model.deviceID)
         self.retrieval = retrieval
         guard !UITestMode.isActive else { return }
+        prepareHebrew(downloadIfNeeded: false)
         PageMemorySummarizer.shared.start(store, retrieval: retrieval)
         purge()
         watchSyncedSummaries(store)
@@ -63,6 +64,12 @@ final class PageMemoryCapture {
     }
 
     private var purgeTimer: Task<Void, Never>?
+
+    func prepareHebrew(downloadIfNeeded: Bool, retry: Bool = false) {
+        guard let retrieval, isEnabled else { return }
+        PageMemoryHebrewSetup.shared.setup(retrieval: retrieval, downloadIfNeeded: downloadIfNeeded,
+                                           retry: retry, enabled: { [weak self] in self?.isEnabled == true })
+    }
 
     /// Copies in other devices' summaries 2 s after the synced ones last changed.
     private func watchSyncedSummaries(_ store: BoazStore) {

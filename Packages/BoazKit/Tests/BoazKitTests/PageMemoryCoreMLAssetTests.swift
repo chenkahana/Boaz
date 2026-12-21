@@ -18,6 +18,24 @@ struct PageMemoryCoreMLAssetTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BOAZ_PAGEMEMORY_ARCHIVE_PROOF"] == "1"))
+    func actualArchiveInstallsAndLoadsOffline() async throws {
+        let paths = ProcessInfo.processInfo.environment
+        let source = URL(fileURLWithPath: try #require(paths["BOAZ_PAGEMEMORY_PROOF_ARCHIVE"]))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let install = root.appendingPathComponent("installed", isDirectory: true)
+        try PageMemoryModelDownload.installArchive(at: source, in: install)
+        #expect(PageMemoryModelDownload.isInstalled(in: install))
+        // The transfer file is not needed or consulted after install. All model and tokenizer inputs are on disk.
+        let model = try await PageMemoryModelDownload.load(from: install)
+        let travel = try #require(try model.embed("When can I check into my hotel room?", as: .query))
+        let passage = try #require(try model.embed("אפשר להיכנס לחדר המלון משלוש אחר הצהריים", as: .passage))
+        let other = try #require(try model.embed("מוסיפים את העדשים לסיר עם גזר ובצל", as: .passage))
+        #expect(PageMemoryRetrieval.cosineSimilarity(travel, passage) > PageMemoryRetrieval.cosineSimilarity(travel, other))
+        print("Boaz optional Hebrew asset installed, compiled, and loaded with its local tokenizer")
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BOAZ_PAGEMEMORY_NATIVE_PROOF"] == "1"))
     func pinnedModelRanksBilingualHeldOutExamples() throws {
         let paths = ProcessInfo.processInfo.environment

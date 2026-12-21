@@ -91,7 +91,8 @@ final class PhoneAsk {
 
     func submit() {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isAsking, !question.isEmpty, unavailableMessage == nil, let model else { return }
+        guard isAsking, !question.isEmpty, !isPrivate, unavailableMessage == nil, let model else { return }
+        if PageMemoryHebrewSetup.containsHebrew(question) { model.pageSummaries.prepareHebrew(downloadIfNeeded: true) }
         reset(keepingQuestion: true)
         let context = PhoneAskContext(model: model)
         self.context = context

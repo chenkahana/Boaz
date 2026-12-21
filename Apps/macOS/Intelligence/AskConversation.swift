@@ -121,6 +121,9 @@ final class AskConversation {
         guard !question.isEmpty, !isAnswering else { return .nothing }
         // The UI suite's canned outcome: no model runs, so the bar's glyph and result paths are what gets tested.
         if let fixture = UITestMode.askFixture { return await UITestAskFixture.outcome(fixture) }
+        if context.browser?.isIncognito == false, PageMemoryHebrewSetup.containsHebrew(question) {
+            PageMemoryCapture.shared.prepareHebrew(downloadIfNeeded: true)
+        }
         if surface == .commandBar { startOverForCommandBar() }
         isAnswering = true
         defer { isAnswering = false }

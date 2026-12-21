@@ -2,3 +2,4 @@ coremltools==9.0
 safetensors==0.6.2
 transformers==4.56.2
 torch==2.7.0
+numpy==2.2.6

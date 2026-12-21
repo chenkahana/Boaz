@@ -18,6 +18,9 @@ struct PageMemorySettingsSection: View {
         if showAIFeatures, AIFeatures.status != .unsupportedDevice {
             Section {
                 Toggle("Remember Pages I Read", isOn: $enabled)
+                PageMemoryHebrewDownloadRow(enabled: enabled) {
+                    PageMemoryCapture.shared.prepareHebrew(downloadIfNeeded: true, retry: true)
+                }
                 Picker("Keep Pages For", selection: $retentionDays) {
                     Text("30 Days").tag(30)
                     Text("90 Days").tag(90)
@@ -91,7 +94,14 @@ struct PageMemorySettingsSection: View {
                 }
             }
             .onChange(of: retentionDays) { PageMemoryCapture.shared.purge() }
-            .onChange(of: enabled) { if enabled { Task { await PageMemoryCapture.shared.ingest() } } }
+            .onChange(of: enabled) {
+                if enabled {
+                    PageMemoryCapture.shared.prepareHebrew(downloadIfNeeded: false)
+                    Task { await PageMemoryCapture.shared.ingest() }
+                } else {
+                    PageMemoryHebrewSetup.shared.pauseMigration()
+                }
+            }
         }
     }
 

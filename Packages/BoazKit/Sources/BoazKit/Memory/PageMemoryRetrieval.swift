@@ -45,7 +45,7 @@ public struct PageStateHit: Sendable, Hashable {
 public actor PageMemoryRetrieval {
     private let store: BoazStore
     private let embedder: any SentenceEmbedder
-    private let semanticEmbedder: (any PageMemorySemanticEmbedding)?
+    private var semanticEmbedder: (any PageMemorySemanticEmbedding)?
     /// Per (profileID or every profile, language), invalidated by `remember`, `forget*` and `purge`.
     private var vectorCache: [String: [(id: String, vector: [Float])]] = [:]
     /// Bumped on every invalidation; guards against a read that awaited the store caching a stale snapshot
@@ -405,6 +405,14 @@ public actor PageMemoryRetrieval {
     }
 
     // MARK: Multilingual embeddings
+
+    /// Optional download becomes active after capture already opened this store, without dropping the library or
+    /// replacing the legacy index. A different version is loaded at app startup, not swapped over in-flight work.
+    public func attachSemanticModel(_ model: any PageMemorySemanticEmbedding) {
+        guard semanticEmbedder == nil else { return }
+        semanticEmbedder = model
+        invalidateAll()
+    }
 
     /// Call between idle slices; nil means the current traversal is complete. Running the backfill through this
     /// actor keeps cache invalidation with the Page Memory owner without blocking captures during inference.

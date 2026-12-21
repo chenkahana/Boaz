@@ -40,6 +40,7 @@ final class PhonePageMemoryCapture {
     func start() {
         guard retrieval == nil, let model, let store = model.store else { return }
         retrieval = PageMemoryRetrieval(store: store, deviceID: model.deviceID)
+        prepareHebrew(downloadIfNeeded: false)
         purge()
         summaryWatch = Task { [weak self] in
             var debounce: Task<Void, Never>?
@@ -54,6 +55,14 @@ final class PhonePageMemoryCapture {
                 }
             } catch {}
         }
+    }
+
+    func prepareHebrew(downloadIfNeeded: Bool, retry: Bool = false) {
+        guard isInForeground, Self.memoryEnabled, Self.aiFeaturesShown, let retrieval else { return }
+        PageMemoryHebrewSetup.shared.setup(retrieval: retrieval, downloadIfNeeded: downloadIfNeeded, retry: retry,
+                                           enabled: { [weak self] in
+            self?.isInForeground == true && Self.memoryEnabled && Self.aiFeaturesShown
+        })
     }
 
     /// Copies other devices' entries of the last `PageSummaryPolicy.retentionDays` into page memory, while memory
@@ -95,6 +104,7 @@ final class PhonePageMemoryCapture {
     func sceneDidChange(isActive: Bool, inView tabIDs: some Sequence<String>) {
         isInForeground = isActive
         guard isActive else {
+            PageMemoryHebrewSetup.shared.pauseMigration()
             pending.removeAll()
             documents.removeAll()
             worker?.cancel()
@@ -102,6 +112,7 @@ final class PhonePageMemoryCapture {
             return
         }
         purge()
+        prepareHebrew(downloadIfNeeded: false)
         tabIDs.forEach(queue)
     }
 

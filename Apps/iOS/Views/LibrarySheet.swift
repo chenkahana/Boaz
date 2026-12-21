@@ -249,6 +249,9 @@ private struct PhonePageMemorySection: View {
         if showAIFeatures, AIFeatures.status != .unsupportedDevice {
             Section {
                 Toggle("Remember Pages I Read", isOn: $enabled)
+                PageMemoryHebrewDownloadRow(enabled: enabled) {
+                    model.pageSummaries.prepareHebrew(downloadIfNeeded: true, retry: true)
+                }
                 Button("Forget Pages Read on This iPhone…", role: .destructive) { confirmForget = true }
                     .disabled(count == 0)
                     .badge(count)
@@ -284,6 +287,10 @@ private struct PhonePageMemorySection: View {
                         Text("iCloud isn't ready for summaries yet; they'll sync to your other devices later.")
                     }
                 }
+            }
+            .onChange(of: enabled) {
+                if enabled { model.pageSummaries.prepareHebrew(downloadIfNeeded: false) }
+                else { PageMemoryHebrewSetup.shared.pauseMigration() }
             }
             .task {
                 await reload()
