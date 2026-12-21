@@ -76,8 +76,12 @@ struct BrowserWindow: View {
             }
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
+        #if BOAZ_CHROMIUM
+        // Only the Chromium download delegate drives flights. The idle layer would obscure WebKit's
+        // sidebar rows in accessibility hit testing, so don't mount it on that engine.
         .coordinateSpace(.named(DownloadFlight.space))
         .overlay { DownloadFlightLayer() }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel(browser.isIncognito ? "Incognito window" : "Boaz window")
         .accessibilityIdentifier(browser.isIncognito ? "screen.incognito" : "screen.browser")
