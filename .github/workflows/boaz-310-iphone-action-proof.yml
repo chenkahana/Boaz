@@ -1,0 +1,47 @@
+name: Boaz iPhone Hebrew Download action proof
+on:
+  push:
+    branches: [qa/boaz-310-hebrew-iphone-action]
+permissions:
+  contents: read
+jobs:
+  prove:
+    if: github.repository == 'chenkahana/Boaz' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Install pinned XcodeGen
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Activate the real AX button in the iPhone Settings simulator
+        run: |
+          set -euo pipefail
+          ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; dev=json.load(sys.stdin)["devices"].get("com.apple.CoreSimulator.SimRuntime.iOS-27-2", []); print(next(d["udid"] for d in dev if d["name"]=="iPhone 18 Pro" and d["isAvailable"]))')
+          xcrun simctl bootstatus "$ID" -b
+          make project
+          xcodebuild -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug -destination "id=$ID" \
+            -derivedDataPath "$RUNNER_TEMP/ios-derived" -resultBundlePath "$RUNNER_TEMP/iphone-action.xcresult" \
+            -parallel-testing-enabled NO -default-test-execution-time-allowance 220 -test-timeouts-enabled YES \
+            -only-testing:BoazIOSUITests/HebrewDownloadActionProof CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO test
+      - name: Preserve only synthetic evidence for the action
+        if: always()
+        run: |
+          set -euo pipefail
+          path="$RUNNER_TEMP/iphone-action.xcresult"
+          [ -d "$path" ] || exit 0
+          xcrun xcresulttool get test-results summary --path "$path"
+          xcrun xcresulttool export attachments --path "$path" --output-path "$RUNNER_TEMP/iphone-action-shots"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: boaz-hebrew-iphone-action-synthetic-proof
+          path: ${{ runner.temp }}/iphone-action-shots
+          retention-days: 2
+          if-no-files-found: ignore

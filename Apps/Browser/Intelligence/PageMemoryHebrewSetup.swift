@@ -106,6 +106,7 @@ struct PageMemoryHebrewDownloadRow: View {
                        identifier: "pageMemory.hebrewRetry")
             }
         }
+        .id("hebrew-settings-qa-row")
     }
 
     @ViewBuilder
