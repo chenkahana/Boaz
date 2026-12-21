@@ -1,0 +1,58 @@
+name: Optional Hebrew model package proof
+on:
+  push:
+    branches: [qa/boaz-310-hebrew-optional-package]
+permissions:
+  contents: read
+jobs:
+  prove:
+    if: github.repository == 'chenkahana/Boaz' && github.run_attempt == 1
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compile and test Page Memory, archive extraction and fallback
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          xcrun swift test --package-path Packages/BoazKit --filter PageMemory
+      - name: Install pinned XcodeGen
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Build both apps without putting the optional model in either bundle
+        run: |
+          set -euo pipefail
+          make ios mac
+          for app in build/DerivedData/Build/Products/Debug-iphoneos/Boaz.app build/DerivedData/Build/Products/Debug/Boaz.app; do
+            test -d "$app"
+            test -z "$(find "$app" \( -name 'PageMemoryMiniLM.mlpackage' -o -name 'PageMemoryMiniLM.mlmodelc' -o -name 'boaz-hebrew-search-minilm-v1.zip' \) -print -quit)"
+            echo "No Hebrew model asset bundled in $app"
+          done
+          BOAZ_CHROMIUM_REPO_ROOT="$GITHUB_WORKSPACE" xcodegen dump --spec project-chromium.yml --type json > "$RUNNER_TEMP/chromium-project.json"
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: Re-create the exact archive on the runner without uploading any model files
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/page-memory-venv"
+          "$RUNNER_TEMP/page-memory-venv/bin/pip" install --disable-pip-version-check -r Tools/page-memory-model/requirements.txt
+          "$RUNNER_TEMP/page-memory-venv/bin/python" Tools/page-memory-model/materialize.py --output "$RUNNER_TEMP/page-memory-candidate"
+          curl -fsSL https://www.apache.org/licenses/LICENSE-2.0.txt -o "$RUNNER_TEMP/model-LICENSE.txt"
+          echo "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30  $RUNNER_TEMP/model-LICENSE.txt" | shasum -a 256 -c -
+          "$RUNNER_TEMP/page-memory-venv/bin/python" Tools/page-memory-model/pack.py --source "$RUNNER_TEMP/page-memory-candidate" \
+            --license "$RUNNER_TEMP/model-LICENSE.txt" --output "$RUNNER_TEMP/boaz-hebrew-search-minilm-v1.zip"
+          echo "6c5c5728c2d124e20619d1d1028662196dcda56dc21884d7287c2712e179fe60  $RUNNER_TEMP/boaz-hebrew-search-minilm-v1.zip" | shasum -a 256 -c -
+      - name: Install, compile and reopen the exact archived model offline
+        run: |
+          set -euo pipefail
+          export BOAZ_PAGEMEMORY_ARCHIVE_PROOF=1
+          export BOAZ_PAGEMEMORY_PROOF_ARCHIVE="$RUNNER_TEMP/boaz-hebrew-search-minilm-v1.zip"
+          xcrun swift test --package-path Packages/BoazKit --filter actualArchiveInstallsAndLoadsOffline | tee "$RUNNER_TEMP/archive-proof.log"
+          grep -F 'Boaz optional Hebrew asset installed, compiled, and loaded with its local tokenizer' "$RUNNER_TEMP/archive-proof.log"
