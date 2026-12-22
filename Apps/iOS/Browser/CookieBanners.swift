@@ -68,6 +68,7 @@ enum CookieBanners {
       }
 
       function restoreScroll() {
+        if (pageDialogIsOpen()) { return; }
         document.documentElement.style.removeProperty('overflow');
         document.body.style.removeProperty('overflow');
         document.documentElement.style.removeProperty('position');
@@ -111,7 +112,7 @@ enum CookieBanners {
           }
         }
         // Only for a banner handled just now (and a lock it adds a moment later): a later lock is the page's own dialog.
-        if (acted) { restoreScroll(); setTimeout(function () { if (!pageDialogIsOpen()) { restoreScroll(); } }, 1000); }
+        if (acted) { restoreScroll(); setTimeout(restoreScroll, 1000); }
       }
 
       sweep();
