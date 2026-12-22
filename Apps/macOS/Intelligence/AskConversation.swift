@@ -224,6 +224,7 @@ final class AskConversation {
         let sources = referred.isEmpty ? context.heard
             : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0) }))
         if AskGrounding.isGrounded(raw, in: sources) {
+            turns[index].chips = chips(for: raw, builtFrom: AskGrounding.cited(by: raw, in: sources))
             turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
         } else {
             // A time, price or date nothing in the turn holds: made up. The chips point at where to look instead;
@@ -430,15 +431,16 @@ final class AskConversation {
         return AskAnswerText.prompt(context: parts, question: question)
     }
 
-    /// What this turn opened or explicitly named; ranking alone is not evidence for a source chip.
-    private func chips(for answer: String) -> [Chip] {
+    /// What this turn opened, explicitly named or was built from; ranking alone is not evidence for a source chip.
+    private func chips(for answer: String, builtFrom cited: [String] = []) -> [Chip] {
         var chips: [Chip] = []
         if let opened = context.opened {
             chips.append(chip(context.ledger.issue(opened.target), opened.title, opened: true))
         }
         let ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
-        for id in ids {
-            guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
+        for id in ids + cited {
+            let samePage = context.ids(ofSamePageAs: id)
+            guard !chips.contains(where: { samePage.contains($0.id) }), let title = context.title(of: id) else { continue }
             chips.append(chip(id, title, opened: false))
         }
         return Array(chips.prefix(4))
