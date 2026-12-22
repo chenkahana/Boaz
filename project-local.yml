@@ -4,9 +4,6 @@
 # option need App IDs, an app group and an iCloud container registered to Boaz's own team.
 include:
   - project.yml
-settings:
-  base:
-    DEVELOPMENT_TEAM: ${BOAZ_TEAM}
 targets:
   Boaz-iOS:
     dependencies:REPLACE:
@@ -17,6 +14,7 @@ targets:
       properties: {}
     settings:
       base:
+        DEVELOPMENT_TEAM: ${BOAZ_TEAM}
         PRODUCT_BUNDLE_IDENTIFIER: ${BOAZ_PREFIX}.boaz
         OTHER_SWIFT_FLAGS: $(inherited)
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited)

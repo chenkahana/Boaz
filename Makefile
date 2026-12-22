@@ -81,7 +81,9 @@ device: project ## Install a signed Release build on a connected iPhone, syncing
 	$(XCB) -scheme Boaz-iOS -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates build
 	xcrun devicectl device install app --device $(DEVICE) $(DERIVED)/Build/Products/Release-iphoneos/Boaz.app
 
-archive: project ## Signed iPhone Release archive for App Store Connect, in build/archives (Mac is DMG only, no Mac archive)
+archive: ## Signed iPhone Release archive for App Store Connect, in build/archives (Mac is DMG only, no Mac archive)
+	@# Always from project.yml: an archive never uses Local.mk, even after `make device` in the same run.
+	@$(MAKE) --no-print-directory project SPEC=
 	xcodebuild archive -project $(PROJECT) -scheme Boaz-iOS -configuration Release \
 		-destination 'generic/platform=iOS' -archivePath $(ARCHIVES)/Boaz-iOS.xcarchive -allowProvisioningUpdates
 
