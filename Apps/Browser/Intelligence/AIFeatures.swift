@@ -1,3 +1,4 @@
+import BoazKit
 import Foundation
 import FoundationModels
 
@@ -65,14 +66,14 @@ enum AIFeatures {
         var text = text
         var truncated = false
         if #available(iOS 26.4, macOS 26.4, *) {
-            if text.count > budget * 4 { text = String(text.prefix(budget * 4)); truncated = true }
+            if text.count > budget * 4 { text = text.clipped(to: budget * 4); truncated = true }
             for _ in 0..<3 {
                 guard let count = try? await SystemLanguageModel.default.tokenCount(for: text), count > budget else { break }
-                text = String(text.prefix(Int(Double(text.count) * Double(budget) / Double(count) * 0.95)))
+                text = text.clipped(to: Int(Double(text.count) * Double(budget) / Double(count) * 0.95))
                 truncated = true
             }
         } else if text.count > budget * 3 {
-            text = String(text.prefix(budget * 3))
+            text = text.clipped(to: budget * 3)
             truncated = true
         }
         return (text, truncated)

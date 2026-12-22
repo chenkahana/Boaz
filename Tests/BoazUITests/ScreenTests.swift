@@ -312,6 +312,12 @@ final class ScreenTests: BoazUITestCase {
         assertScreenIntact(sheet, name: "ai-summary")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(waitForDisappearance(sheet))
+
+        menu("View", "Ask This Page…")
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "Ask This Page didn't open the AI sheet")
+        XCTAssertTrue(sheet.staticTexts["Ask This Page"].waitForExistence(timeout: 2), "The AI sheet isn't in Ask mode")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(sheet))
     }
 
     @MainActor

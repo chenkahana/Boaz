@@ -167,7 +167,7 @@ def assemble(base, receipt, output, native_launch=False, production_version=None
     sparkle = next((p for p in resources if p.name == 'Sparkle.framework'), None)
     if bundle is None or sparkle is None or not library.is_file():
         raise RuntimeError('Completed UI build must include its library, resources, and Sparkle')
-    for name in ('Assets.car', 'easylist_min_content_blocker.json'):
+    for name in ('Assets.car', 'content_blocker.json'):
         if not (bundle / 'Contents/Resources' / name).is_file():
             raise RuntimeError(f'Missing Boaz resource: {name}')
     if not (base / 'Contents/MacOS/Chromium').is_file():

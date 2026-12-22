@@ -50,6 +50,8 @@ private struct ChromiumPageAssistantSheet: View {
     let mode: PageAssistantView.Mode
     var explaining: String?
     @State private var adapter: ChromiumEnginePageAdapter?
+    /// A protected-video tab runs in WebKit.
+    @State private var webKit: WebKitEnginePageAdapter?
     @State private var failure: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -59,6 +61,10 @@ private struct ChromiumPageAssistantSheet: View {
                 PageAssistantView(title: adapter.state.title,
                     host: adapter.state.url?.host() ?? "", mode: mode, explaining: explaining,
                     extractText: { try await PageText.extractThrowing(from: adapter) })
+            } else if let webKit {
+                PageAssistantView(title: webKit.state.title,
+                    host: webKit.state.url?.host() ?? "", mode: mode, explaining: explaining,
+                    extractText: { await PageText.extract(from: webKit.page) })
             } else if let failure {
                 ContentUnavailableView {
                     Label("Couldn't Read This Page", systemImage: "doc.text.magnifyingglass")
@@ -74,13 +80,17 @@ private struct ChromiumPageAssistantSheet: View {
         }
         .task(id: tab.id) {
             adapter = nil
+            webKit = nil
             failure = nil
             do {
                 let engine = try browser.enginePage(for: tab)
-                guard let chromium = engine.adapter as? ChromiumEnginePageAdapter else {
+                if let chromium = engine.adapter as? ChromiumEnginePageAdapter {
+                    adapter = chromium
+                } else if let page = engine.adapter as? WebKitEnginePageAdapter {
+                    webKit = page
+                } else {
                     throw EnginePageError.unavailable
                 }
-                adapter = chromium
             } catch {
                 failure = error.localizedDescription
             }

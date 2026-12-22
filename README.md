@@ -44,7 +44,7 @@ On the Mac, the DMG from GitHub is the current Boaz and gets every update. The M
 | **Chromium on the Mac** | The DMG from GitHub is built on Chromium. [Chrome Web Store extensions](docs/extensions.md) sit beside the address: pin the ones you use and open the rest from the puzzle button. Chromium's DevTools dock beside the page, and right-click gives a short native menu. Upgrading from an earlier version keeps your library, settings, saved passwords and signed-in sites. The iPhone app uses WebKit. |
 | **A full Mac browser** | Sidebar with spaces, command bar (⌘T / ⌘L), split view, rebindable shortcuts, downloads, a native Settings window, and a small Quick Window for links opened from other apps. |
 | **Bring Arc with you** | On Mac, import Arc's spaces, pinned folders, favorites, themes, keyboard shortcuts and, if you opt in, cookies as they are. Chrome, Brave, Edge and Safari bookmarks import too. |
-| **Private by design** | Built-in ad and tracker blocking (EasyList), cookie-banner declining on iPhone, Incognito tabs and a reader view. No accounts, analytics or third-party SDKs. |
+| **Private by design** | Built-in ad and tracker blocking (EasyList), cookie banners declined or hidden on iPhone, Incognito tabs and a reader view. No accounts, analytics or third-party SDKs. |
 | **System integration** | Share extension ("Add to Boaz"), a search widget, App Shortcuts ("Open in Boaz", "Search in Boaz"), the `boaz://` URL scheme, a default-browser handler on Mac, and alternate app icons. |
 
 ## Screenshots

@@ -134,6 +134,8 @@ final class LocalPage: @unchecked Sendable {
         html = Data(body.utf8)
     }
 
+    init(html: String) { self.html = Data(html.utf8) }
+
     func requests(for path: String) -> Int {
         lock.lock(); defer { lock.unlock() }
         return counts[path] ?? 0

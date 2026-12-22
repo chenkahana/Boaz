@@ -69,9 +69,6 @@ final class FavoritesDragUITests: BoazUITestCase {
         XCTAssertTrue(pinned.waitForExistence(timeout: 5))
         XCTAssertLessThan(pinned.frame.minY, sidebar.buttons["Docs"].firstMatch.frame.minY, "Fav D isn't at the top of Pinned")
 
-        // A tab dragged in from the list is a system drag, which XCUITest's synthesized drags can't start, so it
-        // isn't covered here.
-
         // Remove from Favorites in the tile's menu takes it off.
         tile("Fav B").rightClick()
         app.menuItems["Remove from Favorites"].firstMatch.click()

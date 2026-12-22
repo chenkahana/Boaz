@@ -63,8 +63,8 @@ On Mac, import your Arc spaces, pinned folders, favorites, themes and keyboard s
 Edge and Safari bookmarks come in too.
 
 PRIVATE BY DESIGN
-Ads and trackers are blocked. On iPhone, cookie banners can be declined for you. Incognito tabs leave nothing behind. No
-accounts, no analytics, no data collected.
+Ads and trackers are blocked. On iPhone, cookie banners can be declined or hidden for you. Incognito tabs leave nothing
+behind. No accounts, no analytics, no data collected.
 
 Arc is a trademark of The Browser Company. Boaz is not affiliated with or endorsed by The Browser Company.
 
