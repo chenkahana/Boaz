@@ -17,6 +17,10 @@ struct PageStructuredDataTests {
         #expect(PageStructuredData.recipeLine(jsonLD: [soup]) == line)
         // Written twice, by the theme and a plugin.
         #expect(PageStructuredData.recipeLine(jsonLD: [soup, "[\(soup)]"]) == line)
+        for scheme in ["http", "https"] {
+            let full = soup.replacingOccurrences(of: "\"Recipe\"", with: "\"\(scheme)://schema.org/Recipe\"")
+            #expect(PageStructuredData.recipeLine(jsonLD: [full]) == line)
+        }
         #expect(PageStructuredData.text("Simmer for 30 minutes.", jsonLD: [soup]) == "\(line)\nSimmer for 30 minutes.")
     }
 

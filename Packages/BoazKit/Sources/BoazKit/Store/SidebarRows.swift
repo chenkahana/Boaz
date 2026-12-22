@@ -98,9 +98,14 @@ public struct SidebarRows: Equatable, Sendable {
                 target = cell + 1
             }
         }
-        // Over the cell it came from it goes back, whatever part of the cell the pointer is on.
-        if let home, index(of: home) == target { return Aim(gap: home) }
-        let gaps = gaps(at: target, nests: nests)
+        var gaps = gaps(at: target, nests: nests)
+        // Over the cell it came from it goes back, whatever part of the cell the pointer is on. But a
+        // folder's last row coming back up from below lands right after the folder, until it's at the cell's top.
+        if let home, index(of: home) == target {
+            guard let place = gaps.firstIndex(of: home), place + 1 < gaps.count, let gap = current?.gap, gap != home,
+                  let from = index(of: gap), from >= target, offset - Double(target) >= 0.25 else { return Aim(gap: home) }
+            gaps.removeFirst(place + 1)
+        }
         // Below a folder's last row, the cell's upper part is still the folder's and its lower part is after it.
         let depth = min(max(offset - Double(target), 0), 1) * Double(gaps.count)
         return Aim(gap: gaps[min(Int(depth), gaps.count - 1)])

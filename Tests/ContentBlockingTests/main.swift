@@ -14,10 +14,14 @@ let bundled = repo.appendingPathComponent("Apps/Browser/content_blocker.json")
 let lockURL = repo.appendingPathComponent("Tools/chromium/webkit-rules/webkit-rules.lock.json")
 
 // The file is exactly what build-webkit-rules.py produced from the pinned rules.txt.
+func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
 let data = try! Data(contentsOf: bundled)
-let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+let sha = digest(data)
 let lock = try! JSONSerialization.jsonObject(with: Data(contentsOf: lockURL)) as! [String: Any]
 let result = lock["result"] as! [String: Any]
+// Those are the rules Chromium builds with: a new pin needs `build-webkit-rules.py` run again.
+let assets = try! Data(contentsOf: repo.appendingPathComponent("Tools/chromium/adblock/assets.lock.json"))
+check(digest(assets) == lock["assets_lock_sha256"] as? String, "webkit-rules.lock.json is for Chromium's pinned rules")
 check(sha == result["output_sha256"] as? String, "content_blocker.json matches webkit-rules.lock.json")
 let rules = try! JSONSerialization.jsonObject(with: data) as! [Any]
 check(rules.count == result["webkit_rules"] as? Int, "rule count matches the lock")

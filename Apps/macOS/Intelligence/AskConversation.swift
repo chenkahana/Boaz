@@ -38,10 +38,12 @@ final class AskConversation {
         let opened: Bool
         /// Its device and space ("this Mac · Work", "your iPhone").
         var place: String?
+        /// The page an answer was built from: its tab may show another one by the time the chip is clicked.
+        var page: AskTarget?
     }
 
-    private func chip(_ id: String, _ title: String, opened: Bool) -> Chip {
-        Chip(id: id, title: title, opened: opened, place: context.place(of: id))
+    private func chip(_ id: String, _ title: String, opened: Bool, page: AskTarget? = nil) -> Chip {
+        Chip(id: id, title: title, opened: opened, place: context.place(of: id), page: page)
     }
 
     enum Surface { case commandBar, panel }
@@ -291,7 +293,7 @@ final class AskConversation {
     /// left over from before New Chat would resolve against the new ledger.
     func open(_ chip: Chip) {
         guard turns.contains(where: { $0.chips.contains(chip) }) else { return }
-        context.reopen(id: chip.id)
+        context.reopen(id: chip.id, page: chip.page)
     }
 
     /// Ends the turn in flight at once, on the main actor, so a tool call that lands later does nothing. The
@@ -441,8 +443,12 @@ final class AskConversation {
         let ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
         for id in ids + cited {
             let samePage = context.ids(ofSamePageAs: id)
-            guard !chips.contains(where: { samePage.contains($0.id) }), let title = context.title(of: id) else { continue }
-            chips.append(chip(id, title, opened: false))
+            guard !chips.contains(where: { samePage.contains($0.id) }) else { continue }
+            if !ids.contains(id), let page = context.listedPage(of: id) {
+                chips.append(chip(id, page.title, opened: false, page: page.target))
+            } else if let title = context.title(of: id) {
+                chips.append(chip(id, title, opened: false))
+            }
         }
         return Array(chips.prefix(4))
     }

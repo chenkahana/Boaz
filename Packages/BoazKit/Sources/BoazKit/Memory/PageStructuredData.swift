@@ -4,6 +4,7 @@ import Foundation
 /// outside the article, so Ask answered from the one step ("simmer for 30 minutes") it could read.
 public enum PageStructuredData {
     static let lead = "Recipe: "
+    private static let recipeTypes: Set = ["Recipe", "http://schema.org/Recipe", "https://schema.org/Recipe"]
 
     /// "Recipe: Red Lentil Soup. Prep time: 10 minutes. Cook time: 40 minutes. Total time: 50 minutes.", from a page's
     /// JSON-LD blocks. Nil without a recipe that says its times, or with several: which one is meant isn't known.
@@ -21,7 +22,7 @@ public enum PageStructuredData {
         if let list = json as? [Any] { return list.flatMap(recipeLines) }
         guard let node = json as? [String: Any] else { return [] }
         let types = node["@type"] as? [String] ?? [node["@type"] as? String].compactMap { $0 }
-        guard types.contains("Recipe") else { return node.values.flatMap(recipeLines) }
+        guard !recipeTypes.isDisjoint(with: types) else { return node.values.flatMap(recipeLines) }
         let times = [("Prep time", "prepTime"), ("Cook time", "cookTime"), ("Total time", "totalTime")]
             .compactMap { label, key in (node[key] as? String).flatMap(duration).map { "\(label): \($0)." } }
         guard !times.isEmpty else { return [] }

@@ -178,6 +178,17 @@ struct AskGroundingTests {
         let same = ["T1\tSoup A\ta.example\tHome\t\tReady in 50 minutes.\nP1\tstate\tSoup A\ta.example\tHome\t2h ago\tReady in 50 minutes."]
         #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: same,
                                   samePageIDs: { _ in ["T1", "P1"] }) == ["T1"])
+        // It keeps the titles of both rows, so another page with one of them isn't the only one named.
+        let titled = ["T1\tCurrent stay\ta.example\tHome\t\tRoom 4\nP1\tstate\tHotel Details\ta.example\tHome\t2h ago\tRoom 4",
+                      "T2\tHotel Details\tb.example\tHome\t\tRoom 9"]
+        #expect(AskGrounding.cited(by: "See “Hotel Details”.", in: titled,
+                                  samePageIDs: { $0 == "T2" ? ["T2"] : ["T1", "P1"] }).isEmpty)
+    }
+
+    @Test func theQuestionIsNoSource() {
+        let row = "T1\tSoup\ta.example\tHome\t\tReady in 50 minutes."
+        let prompt = AskAnswerText.prompt(context: [row], question: "About the soup.\nDoes it take 50 minutes?")
+        #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: [prompt]) == ["T1"])
     }
 
     @Test func sameTitleAndHostDoNotMergeDistinctPages() {

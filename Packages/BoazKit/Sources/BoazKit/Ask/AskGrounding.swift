@@ -47,9 +47,11 @@ public enum AskGrounding {
     /// `samePageIDs` may group aliases verified by the ledger, never by display title or host alone.
     public static func cited(by answer: String, in sources: [String],
                              samePageIDs: (String) -> Set<String> = { [$0] }) -> [String] {
-        var pages: [(id: String, title: String, host: String, text: String)] = []
+        var pages: [(id: String, titles: [String], host: String, text: String)] = []
         var rest = ""
-        for line in sources.joined(separator: "\n").split(separator: "\n") {
+        // What was asked is no source: "Does it take 50 minutes?" doesn't make 50 minutes known from elsewhere.
+        let given = sources.map { $0.components(separatedBy: AskAnswerText.questionStart)[0] }
+        for line in given.joined(separator: "\n").split(separator: "\n") {
             var columns = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard line.prefixMatch(of: listedID) != nil, columns.count > 3 else { rest += line + "\n"; continue }
             let id = columns.removeFirst()
@@ -59,9 +61,10 @@ public enum AskGrounding {
             let text = columns.last!.wholeMatch(of: #/(?:just now|\d+[mhd] ago)?/#) == nil ? columns.last! : ""
             let aliases = samePageIDs(id)
             if let index = pages.firstIndex(where: { $0.id == id || aliases.contains($0.id) }) {
-                pages[index].text += "\n" + text
+                pages[index].titles.append(title)
+                pages[index].text += "\n\(title)\n\(text)"
             } else {
-                pages.append((id, title, host, "\(title)\n\(text)"))
+                pages.append((id, [title], host, "\(title)\n\(text)"))
             }
         }
         /// The one page that holds a thing, when nothing else in the prompt does.
@@ -76,7 +79,7 @@ public enum AskGrounding {
         // A title is named whole or by a part ("Red Lentil Soup Recipe - Love and Lemons"): in quotes, or three words
         // long, or the site's own name. "Paris" alone in an answer doesn't name "Paris - Wikipedia".
         let names = pages.map { page in
-            Set(([page.title] + page.title.split(separator: #/\s+[|\-–—·]\s+/#).map(String.init)).filter { name in
+            Set(page.titles.flatMap { [$0] + $0.split(separator: #/\s+[|\-–—·]\s+/#).map(String.init) }.filter { name in
                 let words = AskClearMatch.words(name)
                 guard !words.isEmpty else { return false }
                 return quotes.contains(spaced(name)) || said.contains(spaced(name))
@@ -84,7 +87,7 @@ public enum AskGrounding {
             }.map(spaced))
         }
         var cited = pages.indices.filter { index in
-            names[index].contains { name in only { spaced(pages[$0].title).contains(name) } == index }
+            names[index].contains { name in only { pages[$0].titles.contains { spaced($0).contains(name) } } == index }
         }
 
         let known = pages.map { Known($0.text) }, elsewhere = Known(rest)

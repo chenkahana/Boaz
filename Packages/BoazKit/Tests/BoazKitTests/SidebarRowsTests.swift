@@ -90,6 +90,14 @@ struct SidebarRowsTests {
         // The last tab in a folder, moved within its own cell, stays in the folder.
         let rows = list().lifting("c")
         for offset in [3.05, 3.5, 3.95] { #expect(rows.aim(at: offset, from: Aim(gap: rows.home)) == Aim(gap: rows.home)) }
+        // Back up from further down, that cell is right after the folder, and its top is home.
+        let below = Aim(gap: Gap(parent: "box", before: nil)), after = Aim(gap: Gap(parent: "box", before: "d"))
+        #expect(rows.aim(at: 3.4, from: below) == after)
+        #expect(rows.aim(at: 3.9, from: after) == after)
+        #expect(rows.aim(at: 3.2, from: after) == Aim(gap: rows.home))
+        // After the folder is home for the tab that was there: it never goes in the folder from its own cell.
+        let last = list().lifting("d")
+        for offset in [4.6, 4.9] { #expect(last.aim(at: offset, from: Aim(gap: Gap(parent: "F", before: "c"))) == Aim(gap: last.home)) }
         // Its only tab as well, and an open folder left empty has no hint while its tab is held.
         let only = list(children: ["b"], groups: true).lifting("b")
         #expect(only.rows.map(\.id) == ["a", "F", "d"])

@@ -32,6 +32,8 @@ final class AskToolContext {
     /// Every text this conversation's session was given (its prompts and tool results): an answer states only the
     /// times, prices and dates these hold (`AskGrounding`). Starts over with each new session.
     var heard: [String] = []
+    /// The page each listed tab showed when it was listed, by tab id.
+    private var listed: [String: (target: AskTarget, title: String)] = [:]
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -298,7 +300,11 @@ final class AskToolContext {
     func tabsOutput(_ tabs: [SidebarItem], snippets: [String: String] = [:]) -> String {
         let counts = Dictionary(grouping: openTabs()) { group(of: $0) }.mapValues(\.count)
         let summaries = tabs.map { tab in
-            AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
+            if let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased()) {
+                let title = tab.title ?? url.host() ?? "Tab"
+                listed[tab.id] = (.pageInProfile(url: url, title: title, profileID: tab.profileID), title)
+            }
+            return AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
                           spaceName: spaceName(of: tab), lastActiveAt: tab.lastActiveAt,
                           snippet: snippets[tab.id].flatMap(readable), isCurrentSpace: tab.spaceID == spaceID,
                           spaceTabCount: counts[group(of: tab)], origin: origin(of: tab))
@@ -551,9 +557,20 @@ final class AskToolContext {
     }
 
     /// A chip in the chat panel: opens what this conversation listed under `id`, as `openTab` does. Ids only.
-    func reopen(id: String) {
-        guard let target = ledger.resolve(id) else { return }
+    /// With `page`, the tab only while it still shows that page.
+    func reopen(id: String, page: AskTarget? = nil) {
+        guard var target = ledger.resolve(id) else { return }
+        if case .tab(let tabID) = target, let page, case .pageInProfile(let url, _, let profileID) = page,
+           !openTabs().contains(where: { $0.id == tabID && Self.shows($0, url, of: profileID) }) {
+            target = page
+        }
         _ = show(target)
+    }
+
+    /// The page the tab `id` showed when it was listed.
+    func listedPage(of id: String) -> (target: AskTarget, title: String)? {
+        guard case .tab(let tabID)? = ledger.resolve(id) else { return nil }
+        return listed[tabID]
     }
 
     /// The title `id` was listed with, while this conversation's ledger holds it.
