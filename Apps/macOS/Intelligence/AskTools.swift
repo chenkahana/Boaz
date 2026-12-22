@@ -302,7 +302,7 @@ final class AskToolContext {
     func tabsOutput(_ tabs: [SidebarItem], snippets: [String: String] = [:]) -> String {
         let counts = Dictionary(grouping: openTabs()) { group(of: $0) }.mapValues(\.count)
         let summaries = tabs.map { tab in
-            if let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased()) {
+            if let url = tab.url {
                 let title = tab.title ?? url.host() ?? "Tab"
                 if case .pageInProfile(let old, _, let profileID)? = listed[tab.id]?.target,
                    !Self.shows(tab, old, of: profileID) { relisted.insert(tab.id) }
@@ -574,10 +574,12 @@ final class AskToolContext {
         _ = show(target)
     }
 
-    /// The page the tab `id` showed when it was listed.
+    /// The page the tab `id` showed when it was listed, when it's one a chip can open again.
     func listedPage(of id: String) -> (target: AskTarget, title: String)? {
-        guard case .tab(let tabID)? = ledger.resolve(id) else { return nil }
-        return listed[tabID]
+        guard case .tab(let tabID)? = ledger.resolve(id), let page = listed[tabID],
+              case .pageInProfile(let url, _, _) = page.target,
+              ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+        return page
     }
 
     /// Whether `id` was listed with more than one page.
