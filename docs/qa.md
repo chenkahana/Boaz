@@ -120,7 +120,7 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
   a received CloudKit push when changing a synced tab. Check that the change arrives before the 120-second
   poll with neither Sync Now nor refocusing the app. Repeat after a cold launch and confirm polling still
   catches a deliberately missed push. The device token and push payload must never appear in the log.
-- [ ] **Site Styles Dark preset (#203, hidden pending validation):** measure cold/reload/link/back at 60 fps on
+- [ ] **Site Styles Dark preset (#203):** measure cold/reload/link/back at 60 fps on
   a loopback fixture and the same Wikipedia pages used for the baseline. Count blank white frames before the
   dark page paints; gate is at most 2 for each navigation. Compare ordinary unstyled hosts, text/form/media
   contrast, fixed headers, dialogs and full-screen video. The preset inverts the page and leaves dark pages
