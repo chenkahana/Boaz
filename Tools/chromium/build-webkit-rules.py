@@ -7,7 +7,7 @@ The WebKit builds (iPhone, and the Mac's WebKit configuration) get the same rule
 - the Boaz tracker-hosts section is left to the app, which compiles those hosts from ContentBlocking.domains.
 
 usage: build-webkit-rules.py --rules /path/to/assets-…/rules.txt
-Writes Apps/Browser/content_blocker.json and adblock/webkit/webkit-rules.lock.json.
+Writes Apps/Browser/content_blocker.json and webkit-rules/webkit-rules.lock.json.
 """
 import argparse
 import hashlib
@@ -23,8 +23,10 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 CRATE = HERE / 'adblock'
+# Outside adblock/, whose files key the prebuilt Chromium base (chromium-base.py): nothing here changes that build.
+CONVERTER = HERE / 'webkit-rules'
 OUTPUT = REPO / 'Apps/Browser/content_blocker.json'
-LOCK = CRATE / 'webkit/webkit-rules.lock.json'
+LOCK = CONVERTER / 'webkit-rules.lock.json'
 MAX_INPUT = 64 * 1024 * 1024
 
 
@@ -58,6 +60,7 @@ def main():
         (root / 'adblock').mkdir()
         stage = root / 'run/source'
         shutil.copytree(CRATE, stage, ignore=shutil.ignore_patterns('target'))
+        shutil.copytree(CONVERTER, stage / 'webkit', ignore=shutil.ignore_patterns('target'))
         manifest = load_build_adblock().vendor_source(stage, root)
         crate = stage / 'webkit'
         env = dict(os.environ, CARGO_TARGET_DIR=str(root / 'target'))
@@ -79,7 +82,7 @@ def main():
             'assets_lock_sha256': digest((CRATE / 'assets.lock.json').read_bytes()),
             'adblock_revision': manifest['revision'],
             'patches_lock_sha256': digest((CRATE / 'patches.lock.json').read_bytes()),
-            'converter': {name: digest((CRATE / 'webkit' / name).read_bytes())
+            'converter': {name: digest((CONVERTER / name).read_bytes())
                           for name in ('Cargo.toml', 'Cargo.lock', 'src/main.rs')},
             'rustc': rustc,
             'result': {key: value for key, value in summary.items() if key not in ('schema_version', 'input_sha256')},

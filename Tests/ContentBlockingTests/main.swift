@@ -11,7 +11,7 @@ var failures = 0
 
 let repo = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : ".")
 let bundled = repo.appendingPathComponent("Apps/Browser/content_blocker.json")
-let lockURL = repo.appendingPathComponent("Tools/chromium/adblock/webkit/webkit-rules.lock.json")
+let lockURL = repo.appendingPathComponent("Tools/chromium/webkit-rules/webkit-rules.lock.json")
 
 // The file is exactly what build-webkit-rules.py produced from the pinned rules.txt.
 let data = try! Data(contentsOf: bundled)
