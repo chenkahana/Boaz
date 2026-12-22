@@ -51,6 +51,9 @@ class NewTabTitleTests(unittest.TestCase):
             perf._wait_for_new_title(HOME, {"seeded"}, perf.time.monotonic())
         self.assertEqual(targets.call_count, 2)
 
+    def test_a_new_tab_with_the_same_title_as_an_earlier_tab_ends_the_wait(self):
+        self.assertEqual(self.polls_until_match([tab(SEEDED["title"], "https://example.com/")]), 1)
+
     def test_a_page_that_never_gets_a_title_aborts(self):
         url = "http://127.0.0.1:65530/slow"
         with mock.patch.object(perf, "page_targets", return_value=[SEEDED, tab("127.0.0.1:65530/slow", url)]):
