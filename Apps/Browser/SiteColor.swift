@@ -183,14 +183,17 @@ struct SiteEdges: Hashable {
         const edgeContext = Object.assign(document.createElement('canvas'), { width: 1, height: 1 })
             .getContext('2d', { willReadFrequently: true });
         const parsedColors = new Map();
-        const rgba = css => {
-            let c = parsedColors.get(css);
-            if (c) return c;
+        const paint = css => {
             edgeContext.clearRect(0, 0, 1, 1);
             edgeContext.fillStyle = 'transparent';
             edgeContext.fillStyle = css;
             edgeContext.fillRect(0, 0, 1, 1);
-            c = Array.from(edgeContext.getImageData(0, 0, 1, 1).data);
+            return Array.from(edgeContext.getImageData(0, 0, 1, 1).data);
+        };
+        const rgba = css => {
+            let c = parsedColors.get(css);
+            if (c) return c;
+            c = paint(css);
             if (parsedColors.size > 64) parsedColors.clear();
             parsedColors.set(css, c);
             return c;
@@ -208,12 +211,18 @@ struct SiteEdges: Hashable {
             const stack = document.elementsFromPoint(x, y);
             for (const el of [document.body, document.documentElement]) if (el && !stack.includes(el)) stack.push(el);
             const layers = [];
+            // A filter on the root changes every color in the page. The Dark site style inverts over its own `::before`.
+            const filter = getComputedStyle(document.documentElement).filter;
             for (const el of stack) {
                 if (el !== document.body && el !== document.documentElement) {
                     const r = el.getBoundingClientRect();
                     if (r.width < minWidth || r.height < minHeight) continue;
                 }
                 const style = getComputedStyle(el);
+                if (el === document.documentElement && filter !== 'none') {
+                    const sheet = rgba(getComputedStyle(el, '::before').backgroundColor);
+                    if (sheet[3] === 255) { layers.push(sheet); break; }
+                }
                 let c = rgba(style.backgroundColor);
                 // A gradient background (often under a translucent header) counts as its first color.
                 if (c[3] < 255 && style.backgroundImage.includes('gradient')) {
@@ -224,7 +233,12 @@ struct SiteEdges: Hashable {
                 layers.push(c);
                 if (c[3] === 255) break;
             }
-            return layers.reduceRight((under, layer) => over(layer, under), canvasColor());
+            const color = layers.reduceRight((under, layer) => over(layer, under), canvasColor());
+            if (filter === 'none') return color;
+            edgeContext.filter = filter;
+            const filtered = paint(`rgb(${color})`).slice(0, 3);
+            edgeContext.filter = 'none';
+            return filtered;
         };
         const sampleEdges = () => {
             const w = innerWidth, h = innerHeight;
