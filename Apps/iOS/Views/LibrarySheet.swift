@@ -207,11 +207,13 @@ struct SettingsSheet: View {
                     Text("Boaz blocks known ad and tracking requests, and dismisses cookie consent pop-ups by declining non-essential cookies where the site allows it. Turn either off if a site breaks.")
                 }
                 Section {
+                    SuiteThemeSettingsRow()
                     Toggle("Tint Chrome with Site Colors", isOn: $tintWithSiteColors)
+                        .accessibilityIdentifier("boaz.tintSiteChrome")
                 } header: {
                     Text("Appearance")
                 } footer: {
-                    Text("The toolbar and the strip around the page take on the color of the site you're on.")
+                    Text("Site colors tint the area around the page. App Theme colors Boaz’s controls, not the site itself.")
                 }
                 Section {
                     NavigationLink { PasswordsSettings(signedOutOfICloud: model.sync?.status == .signedOut) } label: { Label("Passwords", systemImage: "key") }
@@ -228,7 +230,11 @@ struct SettingsSheet: View {
             .navigationTitle("Settings")
             // An inline title stays small; at accessibility sizes the large one grows with the rows.
             .navigationBarTitleDisplayMode(dynamicTypeSize.isAccessibilitySize ? .large : .inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .close) { dismiss() }.accessibilityIdentifier("boaz.settings.close")
+                }
+            }
         }
     }
 }

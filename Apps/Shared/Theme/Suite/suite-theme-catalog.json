@@ -1,0 +1,158 @@
+{
+  "catalogVersion": "0.1.0-proposal.3",
+  "colorSpace": "sRGB",
+  "presets": [
+    {
+      "id": "noir",
+      "increased": {
+        "accent": "#FFFFFF",
+        "accentFill": "#F2F4F9",
+        "muted": "#D1D4DA",
+        "onAccent": "#0A0B0E",
+        "outline": "#B0B5C1",
+        "text": "#FFFFFF"
+      },
+      "name": "Noir",
+      "normal": {
+        "accent": "#D4D8E1",
+        "accentFill": "#D4D8E1",
+        "background": "#101114",
+        "main": "#25272D",
+        "muted": "#ABB0BA",
+        "onAccent": "#101114",
+        "outline": "#828894",
+        "surface": "#1D1F24",
+        "text": "#F5F5F7"
+      },
+      "note": "Soft black and silver",
+      "scheme": "dark"
+    },
+    {
+      "id": "bright",
+      "increased": {
+        "accent": "#16368C",
+        "accentFill": "#16368C",
+        "muted": "#32405B",
+        "onAccent": "#FFFFFF",
+        "outline": "#52637D",
+        "text": "#0C1223"
+      },
+      "name": "Bright",
+      "normal": {
+        "accent": "#284BC1",
+        "accentFill": "#284BC1",
+        "background": "#F4F6FA",
+        "main": "#E7ECF7",
+        "muted": "#4E5A72",
+        "onAccent": "#FFFFFF",
+        "outline": "#6F7B94",
+        "surface": "#FFFFFF",
+        "text": "#192136"
+      },
+      "note": "Clear white and cobalt",
+      "scheme": "light"
+    },
+    {
+      "id": "nightshade",
+      "increased": {
+        "accent": "#FFD499",
+        "accentFill": "#F0A66F",
+        "muted": "#D1DCE6",
+        "onAccent": "#100B08",
+        "outline": "#A3BFDA",
+        "text": "#F9F9FA"
+      },
+      "name": "Darcula (IntelliJ)",
+      "normal": {
+        "accent": "#FFC66D",
+        "accentFill": "#CC7832",
+        "background": "#212122",
+        "main": "#1E1E1F",
+        "muted": "#A9B7C6",
+        "onAccent": "#141211",
+        "outline": "#6897BB",
+        "surface": "#2A2A2B",
+        "text": "#D4D4D4"
+      },
+      "note": "Charcoal, amber and steel blue",
+      "scheme": "dark"
+    },
+    {
+      "id": "neon",
+      "increased": {
+        "accent": "#9FFFE8",
+        "accentFill": "#9FFFE8",
+        "muted": "#D1E7E6",
+        "onAccent": "#041F17",
+        "outline": "#A5CBCA",
+        "text": "#FFFFFF"
+      },
+      "name": "Neon",
+      "normal": {
+        "accent": "#6FF5D2",
+        "accentFill": "#6FF5D2",
+        "background": "#0B1318",
+        "main": "#203039",
+        "muted": "#AAC3C8",
+        "onAccent": "#06251D",
+        "outline": "#75999D",
+        "surface": "#162128",
+        "text": "#EAF9F6"
+      },
+      "note": "Midnight ink and electric mint",
+      "scheme": "dark"
+    },
+    {
+      "id": "linen",
+      "increased": {
+        "accent": "#582B1B",
+        "accentFill": "#582B1B",
+        "muted": "#49342B",
+        "onAccent": "#FFFFFF",
+        "outline": "#654C40",
+        "text": "#261713"
+      },
+      "name": "Linen",
+      "normal": {
+        "accent": "#7B4830",
+        "accentFill": "#7B4830",
+        "background": "#F4EEE5",
+        "main": "#EDE0CF",
+        "muted": "#66544A",
+        "onAccent": "#FFF9F0",
+        "outline": "#8A7162",
+        "surface": "#FFFBF5",
+        "text": "#33231F"
+      },
+      "note": "Warm paper and aged copper",
+      "scheme": "light"
+    },
+    {
+      "id": "tide",
+      "increased": {
+        "accent": "#0A4850",
+        "accentFill": "#0A4850",
+        "muted": "#273F42",
+        "onAccent": "#FFFFFF",
+        "outline": "#425F63",
+        "text": "#0E292D"
+      },
+      "name": "Tide",
+      "normal": {
+        "accent": "#18616A",
+        "accentFill": "#18616A",
+        "background": "#EFF5F6",
+        "main": "#DDECEE",
+        "muted": "#435D61",
+        "onAccent": "#F4FFFF",
+        "outline": "#648386",
+        "surface": "#F9FDFD",
+        "text": "#18363A"
+      },
+      "note": "Sea fog and deep teal",
+      "scheme": "light"
+    }
+  ],
+  "schemaVersion": 1,
+  "sourceSHA256": "6fffe97e399545cf2707ad8a0c068619effb830cea0c4d8f15ade093100da620"
+}

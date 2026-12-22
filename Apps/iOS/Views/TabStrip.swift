@@ -6,9 +6,11 @@ import SwiftUI
 struct TabStrip: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         let style = SpaceStyle(nil, scheme: scheme)
+        let palette = model.isIncognito ? nil : SuiteThemeStore.shared.activePalette
         ScrollViewReader { proxy in
             List {
                 Button { model.beginSearch(.newTab) } label: {
@@ -17,7 +19,7 @@ struct TabStrip: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
                 ForEach(model.phoneTabs) { tab in
-                    TabStripRow(tab: tab, tint: style.tint)
+                    TabStripRow(tab: tab, tint: style.tint, palette: palette)
                 }
             }
             // The selected tab stays in view, wherever it was picked (the carousel, a link, a relaunch).
@@ -29,9 +31,13 @@ struct TabStrip: View {
         .scrollContentBackground(.hidden)
         .buttonStyle(.plain)
         .font(.callout)
-        .foregroundStyle(style.foreground, style.secondary)
+        .foregroundStyle(palette?.ink(.text, contrast) ?? style.foreground, palette?.ink(.muted, contrast) ?? style.secondary)
         .animation(.snappy, value: model.phoneTabs.map(\.id))
-        .background(style.gradient.ignoresSafeArea())
+        .background {
+            if let palette { palette.ink(.main, contrast).ignoresSafeArea() }
+            else { style.gradient.ignoresSafeArea() }
+        }
+        .environment(\.colorScheme, palette?.colorScheme ?? scheme)
     }
 }
 
@@ -40,6 +46,7 @@ private struct TabStripRow: View {
     @Environment(\.colorSchemeContrast) private var contrast
     let tab: SidebarItem
     let tint: Color
+    let palette: SuitePalette?
 
     var body: some View {
         let selected = tab.id == model.activeTabID
@@ -49,6 +56,9 @@ private struct TabStripRow: View {
                 HStack(spacing: 10) {
                     Monogram(url: tab.url, tint: tint, size: 22)
                     Text(title).lineLimit(1).fontWeight(selected ? .semibold : .regular)
+                    if selected, let palette {
+                        Image(systemName: "checkmark").foregroundStyle(palette.ink(.accent, contrast)).accessibilityHidden(true)
+                    }
                     Spacer(minLength: 0)
                 }
                 .frame(minHeight: HitTarget.minimum)
@@ -64,7 +74,7 @@ private struct TabStripRow: View {
         }
         .listRowBackground(
             RoundedRectangle(cornerRadius: Radius.row)
-                .fill(.primary.opacity(selected ? (contrast == .increased ? 0.3 : 0.12) : 0))
+                .fill(selected ? (palette?.ink(.surface, contrast) ?? Color.primary.opacity(contrast == .increased ? 0.3 : 0.12)) : .clear)
                 .padding(.horizontal, 6)
         )
         .listRowSeparator(.hidden)

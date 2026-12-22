@@ -88,6 +88,7 @@ extension View {
 struct RailColumn<Top: View, Bottom: View>: View {
     @Environment(\.chromeTint) private var tint
     @Environment(\.siteEdges) private var edges
+    @Environment(\.suiteRailPalette) private var suite
     @ViewBuilder var top: Top
     @ViewBuilder var bottom: Bottom
 
@@ -104,8 +105,9 @@ struct RailColumn<Top: View, Bottom: View>: View {
     private func dock(_ content: some View, on site: SiteColor?) -> some View {
         VStack(spacing: 4) { content }
             .padding(5)
-            .glassEffect(.chrome(site?.color ?? tint), in: .capsule)
-            .chromeScheme(site)
+            .modifier(SuitePhoneDock(palette: suite, shape: Capsule(), siteTint: site?.color ?? tint))
+            // The column backdrop still belongs to the site; themed docks have their own validated ink pair.
+            .chromeScheme(suite == nil ? site : nil)
     }
 }
 
@@ -213,6 +215,25 @@ extension EnvironmentValues {
     @Entry var chromeTint: Color?
     /// The current page's edge colors, which the rail's column takes on (`nil`: no page, or tinting is off).
     @Entry var siteEdges: SiteEdges?
+    @Entry var suiteRailPalette: SuitePalette?
+}
+
+struct SuitePhoneDock<S: InsettableShape>: ViewModifier {
+    let palette: SuitePalette?
+    let shape: S
+    var siteTint: Color?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let palette {
+            content.modifier(SuiteChromeSurface(palette: palette, shape: shape))
+        } else {
+            content.glassEffect(siteTint.map { .chrome($0) } ?? .regular.interactive(), in: shape)
+        }
+    }
+}
+
+extension View {
+    func suiteRailPalette(_ palette: SuitePalette?) -> some View { environment(\.suiteRailPalette, palette) }
 }
 
 extension View {

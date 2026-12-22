@@ -115,6 +115,11 @@ public enum StarterLibrary {
         try Profile.filter(Column("deletedAt") == nil).order(Column("isDefault").desc, Column("id")).fetchOne(db)
     }
 
+    /// No saved Space appearance may be replaced by app chrome. Only the exact untouched seed is a factory default.
+    public static func hasUntouchedAppearance(_ space: Space) -> Bool {
+        space.id == spaceID && space.modifiedAt == starterStamp && space.themeJSON == Data(theme.utf8)
+    }
+
     /// A soft periwinkle `windowTheme` in Arc's schema.
     private static let theme: String = {
         func color(_ r: Double, _ g: Double, _ b: Double) -> String {

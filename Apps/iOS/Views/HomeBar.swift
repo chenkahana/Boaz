@@ -6,21 +6,24 @@ struct HomeBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.paneIndex) private var pane
     @Environment(\.collapsesBar) private var collapsesBar
+    @Environment(\.colorSchemeContrast) private var contrast
     let axis: Axis
 
     var body: some View {
+        let palette = model.isIncognito ? nil : SuiteThemeStore.shared.activePalette
         if axis == .vertical {
             RailColumn {
                 Button(action: search) {
                     RailGlyph(symbol: searchSymbol)
-                        .foregroundStyle(.white)
-                        .background(Theme.brand.gradient, in: .circle)
+                        .foregroundStyle(palette?.ink(.onAccent, contrast) ?? .white)
+                        .background((palette?.ink(.accentFill, contrast) ?? Theme.brand).gradient, in: .circle)
                 }
                 .buttonStyle(PressableStyle())
                 .accessibilityLabel("Search")
             } bottom: {
                 HomeMenu(inDock: true)
             }
+            .suiteRailPalette(palette)
         } else {
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
@@ -34,7 +37,7 @@ struct HomeBar: View {
                         }
                         .font(.body.weight(.medium))
                         .padding(.horizontal, 18).padding(.vertical, collapsesBar ? 10 : 14)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .modifier(SuitePhoneDock(palette: palette, shape: Capsule()))
                     }
                     .buttonStyle(.plain)
                 }
