@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.24] - 2026-12-22
+
+### Security
+
+- Mac: Boaz runs on Chromium 159.0.8154.113, up from 159.0.8154.34. That brings in the security fixes Google shipped in
+  Chrome on December 8, 15 and 17, including 29 rated Critical.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added
