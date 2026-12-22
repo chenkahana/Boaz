@@ -123,9 +123,10 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 - [ ] **Site Styles Dark preset (#203, hidden pending validation):** measure cold/reload/link/back at 60 fps on
   a loopback fixture and the same Wikipedia pages used for the baseline. Count blank white frames before the
   dark page paints; gate is at most 2 for each navigation. Compare ordinary unstyled hosts, text/form/media
-  contrast, fixed headers, dialogs and full-screen video. The preset inverts the page and leaves alone pages that
-  mark themselves dark (`.dark`, `data-theme="dark"` and the like); a dark site with no such mark turns light.
-  Offer it once it leaves such pages alone: with the Mac in dark mode it turned GitHub and DuckDuckGo light.
+  contrast, fixed headers, dialogs and full-screen video. The preset inverts the page and leaves dark pages
+  alone: those that mark themselves (`.dark`, `data-theme="dark"` and the like) and those whose own background is
+  dark at first paint. With the Mac in dark mode GitHub, DuckDuckGo and MDN must stay dark. A dark section of a light
+  page (the banner on MDN's home page in light mode) turns light.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari

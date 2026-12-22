@@ -176,6 +176,8 @@ final class SiteStyles {
     /// the site's own rules, and put back if the page (Turbo, hydration) removes it. Called again with new text, it
     /// updates in place; with empty text, it removes the element. Rules the browser can't read are skipped by the
     /// browser itself, and nothing here can throw into the caller.
+    /// The Dark preset leaves pages that are dark on their own alone: before the first paint, once the page's
+    /// stylesheets are in, the page's background is read with our style off, and a dark one marks the root element.
     static let keeper = """
         (css) => {
             try {
@@ -201,6 +203,35 @@ final class SiteStyles {
                     if (parent && k.node.parentNode !== parent) parent.appendChild(k.node);
                     watch();
                 };
+                k.markDark = () => {
+                    const root = document.documentElement, sheet = k.node?.sheet;
+                    if (!sheet || !document.body || !k.css.includes('data-boaz-dark-page')) return;
+                    sheet.disabled = true;
+                    const pen = k.pen || (k.pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true }));
+                    let dark = null;
+                    for (const element of [root, document.body]) {
+                        pen.clearRect(0, 0, 1, 1);
+                        pen.fillStyle = getComputedStyle(element).backgroundColor;
+                        pen.fillRect(0, 0, 1, 1);
+                        const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+                        if (a > 127) { dark = 0.2126 * r + 0.7152 * g + 0.0722 * b < 90; break; }
+                    }
+                    if (dark === null) {
+                        let scheme = getComputedStyle(root).colorScheme;
+                        if (scheme === 'normal') scheme = document.querySelector('meta[name="color-scheme" i]')?.content.toLowerCase() ?? '';
+                        dark = /dark/.test(scheme) && (!/light/.test(scheme) || matchMedia('(prefers-color-scheme: dark)').matches);
+                    }
+                    sheet.disabled = false;
+                    if (root.hasAttribute('data-boaz-dark-page') !== dark) root.toggleAttribute('data-boaz-dark-page', dark);
+                };
+                if (!k.marking) {
+                    k.marking = true;
+                    const first = () => document.body ? k.markDark() : requestAnimationFrame(first);
+                    requestAnimationFrame(first);
+                    document.addEventListener('DOMContentLoaded', () => k.markDark(), { once: true });
+                    addEventListener('load', () => k.markDark(), { once: true });
+                    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => requestAnimationFrame(() => k.markDark()));
+                }
                 if (!k.parsed && document.readyState === 'loading') {
                     k.parsed = true;
                     document.addEventListener('DOMContentLoaded', () => {
@@ -208,6 +239,7 @@ final class SiteStyles {
                     }, { once: true });
                 }
                 k.place();
+                if (document.readyState !== 'loading') k.markDark();
                 if (!k.css) return 'removed';
                 if (!k.node.isConnected) return 'pending';
                 return k.node.sheet ? 'applied' : 'blocked';

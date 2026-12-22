@@ -89,9 +89,8 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    /// Editor buttons. Keep Dark out until it leaves every page that is already dark alone (#203). A site that follows
-    /// the Mac into dark mode without marking its page comes out light.
-    public static let offered: [SiteStylePreset] = [.hideCookieBanners, .biggerText]
+    /// Editor buttons.
+    public static let offered: [SiteStylePreset] = [.dark, .hideCookieBanners, .biggerText]
 
     public var title: String {
         switch self {
@@ -108,9 +107,10 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
             // Chromium fills the view with the root's own background color, which the filter doesn't touch: it stays
             // black, and `::before` is the white sheet the page is inverted over. The filter sits on the root because
             // on `body` it would move fixed elements. Dialogs, popovers and full-screen elements aren't painted
-            // inside the root, so its filter misses them. Pages that mark themselves dark are left alone.
+            // inside the root, so its filter misses them. Pages that mark themselves dark are left alone,
+            // and so are those the style keeper finds dark (`data-boaz-dark-page`).
             """
-            html:not(.dark, [dark], [data-theme="dark"], [data-bs-theme="dark"], [data-color-mode="dark"],
+            html:not([data-boaz-dark-page], .dark, [dark], [data-theme="dark"], [data-bs-theme="dark"], [data-color-mode="dark"],
                      [style*="color-scheme: dark"]) {
               background: #000 !important;
               filter: invert(1) hue-rotate(180deg);

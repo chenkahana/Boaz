@@ -131,7 +131,7 @@ struct SiteStylePresetTests {
 
     @Test func darkKeepsTheRootBackgroundBlackUnderItsFilter() {
         #expect(SiteStylePreset.dark.css.contains("background: #000 !important;"))
-        #expect(SiteStylePreset.offered == [.hideCookieBanners, .biggerText])
+        #expect(SiteStylePreset.offered == [.dark, .hideCookieBanners, .biggerText])
     }
 
     @Test func everyPresetFitsTheCap() {
