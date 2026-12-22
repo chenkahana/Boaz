@@ -23,7 +23,7 @@ enum CookieBanners {
         '#qc-cmp2-container', '.qc-cmp2-container', '#qc-cmp2-main',
         '#truste-consent-track', '#trustarc-banner-overlay', '.truste_overlay', '.truste_box_overlay',
         '#usercentrics-root', '#uc-center-container', '.uc-banner-overlay',
-        '.sp_choice_type_11', '.message-container.sp-message-open', '#sp_message_container',
+        '.sp_choice_type_11', '.message-container.sp-message-open', '[id^="sp_message_container"]',
         '.cmplz-cookiebanner', '.cmplz-manage-consent', '#cmplz-cookiebanner-container',
         '#osano-cm-window', '.osano-cm-dialog', '.osano-cm-window',
         '#consent_blackbar', '.evidon-banner', '#evidon-barrier',
