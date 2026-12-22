@@ -11,6 +11,13 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: Boaz runs on Chromium 159.0.8154.113, up from 159.0.8154.34. That brings in the security fixes Google shipped in
   Chrome on December 8, 15 and 17, including 29 rated Critical.
 
+## [0.5.24] - 2026-12-22
+
+### Fixed
+
+- iCloud sync no longer shows "Failed to send changes" when the only items iCloud turned down are of a kind it doesn't
+  accept yet. Those wait on this device, and everything else is up to date.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added
