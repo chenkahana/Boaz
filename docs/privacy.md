@@ -97,7 +97,8 @@ collect, see or sell any of it.
   sent.
 - Installing an extension from the Chrome Web Store downloads it from Google, as Chrome does, and installed
   extensions are checked with Google for updates every few hours.
-- Boaz blocks known ad and tracking requests and, on iPhone, can decline non-essential cookies on cookie banners.
+- Boaz blocks known ad and tracking requests and, on iPhone, can decline non-essential cookies on cookie banners. A
+  banner with no button to decline is hidden instead, which gives no consent.
 
 ## Device permissions
 

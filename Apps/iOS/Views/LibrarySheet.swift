@@ -204,7 +204,7 @@ struct SettingsSheet: View {
                 } header: {
                     Text("Content")
                 } footer: {
-                    Text("Boaz blocks known ad and tracking requests, and dismisses cookie consent pop-ups by declining non-essential cookies where the site allows it. Turn either off if a site breaks.")
+                    Text("Boaz blocks known ad and tracking requests. It declines non-essential cookies on cookie banners where the site allows it, and hides the other banners. Turn either off if a site breaks.")
                 }
                 Section {
                     Toggle("Tint Chrome with Site Colors", isOn: $tintWithSiteColors)
