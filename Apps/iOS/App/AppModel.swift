@@ -1268,8 +1268,14 @@ final class AppModel {
         showsPageSettings = false
         searchTarget = nil
         Task {
-            // The deck grows out of the page's card, which must show the page as it is now, or the page jumps.
-            if let tab = activeTab, let page = pages[tab.id] { await snapshot(page, tab: tab) }
+            // The deck grows out of the page's card, which should show the page as it is now, or the page jumps. A
+            // page that is loading may render late, or never: the deck waits for it only so long (#319).
+            if let tab = activeTab, let page = pages[tab.id] {
+                let (rendered, render) = AsyncStream<Void>.makeStream()
+                Task { await snapshot(page, tab: tab); render.yield() }
+                Task { try? await Task.sleep(for: .milliseconds(300)); render.yield() }
+                for await _ in rendered { break }
+            }
             showsCoverFlow = true
             coverFlowRequests += 1
         }
