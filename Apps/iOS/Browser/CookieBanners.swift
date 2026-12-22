@@ -60,10 +60,11 @@ enum CookieBanners {
       }
 
       function hide(el) {
-        if (!el || el.__boazHidden) { return; }
+        if (!el || el.__boazHidden) { return false; }
         el.__boazHidden = true;
         el.style.setProperty('display', 'none', 'important');
         el.style.setProperty('visibility', 'hidden', 'important');
+        return true;
       }
 
       function restoreScroll() {
@@ -77,11 +78,11 @@ enum CookieBanners {
         var acted = false;
         for (var i = 0; i < rejectSelectors.length; i++) {
           var btn = document.querySelector(rejectSelectors[i]);
-          if (btn) { try { btn.click(); acted = true; } catch (e) {} }
+          if (btn) { try { btn.click(); acted = acted || !btn.__boazClicked; btn.__boazClicked = true; } catch (e) {} }
         }
         for (var j = 0; j < containerSelectors.length; j++) {
           var nodes = document.querySelectorAll(containerSelectors[j]);
-          for (var k = 0; k < nodes.length; k++) { hide(nodes[k]); acted = true; }
+          for (var k = 0; k < nodes.length; k++) { acted = hide(nodes[k]) || acted; }
         }
         // Conservative generic fallback: a fixed/sticky full-width bar near a viewport edge whose
         // id/class mentions "cookie" together with "consent"/"banner"/"gdpr".
@@ -97,18 +98,17 @@ enum CookieBanners {
           if (looksLikeOverlay) {
             var reject = findGenericReject(el);
             if (reject) { try { reject.click(); } catch (e) {} }
-            hide(el);
-            acted = true;
+            acted = hide(el) || acted;
           }
         }
-        if (acted) { restoreScroll(); }
-        return acted;
+        // Only for a banner handled just now (and a lock it adds a moment later): a later lock is the page's own dialog.
+        if (acted) { restoreScroll(); setTimeout(restoreScroll, 1000); }
       }
 
       sweep();
       var observer = new MutationObserver(function () { sweep(); });
       observer.observe(document.documentElement, { childList: true, subtree: true });
-      setTimeout(function () { observer.disconnect(); restoreScroll(); }, 10000);
+      setTimeout(function () { observer.disconnect(); }, 10000);
     })();
     """
 }
