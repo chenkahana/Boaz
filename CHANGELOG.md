@@ -4,6 +4,16 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.27] - 2026-12-22
+
+### Fixed
+
+- Mac: Ask answers link to the page they came from. Most answers from your tabs and pages had no source to click.
+- Ask knows a recipe's prep, cook and total time when the page only gives them in its hidden recipe data, and reads
+  "1 1/2 hours" as an hour and a half instead of 2 hours.
+- Mac: A longer answer in the ⌘T bar is shown whole instead of stopping after six lines, and page text is no longer
+  cut in the middle of a word before Ask reads it.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added
