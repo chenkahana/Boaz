@@ -224,7 +224,8 @@ final class AskConversation {
         let sources = referred.isEmpty ? context.heard
             : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0) }))
         if AskGrounding.isGrounded(raw, in: sources) {
-            turns[index].chips = chips(for: raw, builtFrom: AskGrounding.cited(by: raw, in: sources))
+            let cited = AskGrounding.cited(by: raw, in: sources) { context.ids(ofSamePageAs: $0) }
+            turns[index].chips = chips(for: raw, builtFrom: cited)
             turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
         } else {
             // A time, price or date nothing in the turn holds: made up. The chips point at where to look instead;

@@ -176,7 +176,24 @@ struct AskGroundingTests {
         #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: both).isEmpty)
         // The same page as a tab and as a remembered state is one page.
         let same = ["T1\tSoup A\ta.example\tHome\t\tReady in 50 minutes.\nP1\tstate\tSoup A\ta.example\tHome\t2h ago\tReady in 50 minutes."]
-        #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: same) == ["T1"])
+        #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: same,
+                                  samePageIDs: { _ in ["T1", "P1"] }) == ["T1"])
+    }
+
+    @Test func sameTitleAndHostDoNotMergeDistinctPages() {
+        let first = "T1\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 14:00."
+        let second = "P2\tpage\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 18:30."
+        for sources in [[first, second], [second, first]] {
+            #expect(AskGrounding.cited(by: "Check-in starts at 18:30.", in: sources) == ["P2"])
+            #expect(AskGrounding.cited(by: "Check-in starts at 14:00.", in: sources) == ["T1"])
+            #expect(AskGrounding.cited(by: "See “Hotel Details”.", in: sources).isEmpty)
+        }
+    }
+
+    @Test func repeatedRowsWithTheSameIDShareEvidence() {
+        let rows = ["P1\tpage\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 14:00.",
+                    "P1\tstate\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 14:00."]
+        #expect(AskGrounding.cited(by: "Check-in starts at 14:00.", in: rows) == ["P1"])
     }
 
     @Test func mixedNumbersAreOneDuration() {

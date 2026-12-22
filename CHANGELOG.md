@@ -14,6 +14,13 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: A longer answer in the ⌘T bar is shown whole instead of stopping after six lines, and page text is no longer
   cut in the middle of a word before Ask reads it.
 
+## [0.5.24] - 2026-12-22
+
+### Fixed
+
+- iCloud sync no longer shows "Failed to send changes" when the only items iCloud turned down are of a kind it doesn't
+  accept yet. Those wait on this device, and everything else is up to date.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added

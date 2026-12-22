@@ -44,7 +44,9 @@ public enum AskGrounding {
     /// The ids of the listed tabs and pages `answer` was built from: those it names, then those that alone hold
     /// something it says (a time, a price, a long number, five words in a row). The model is told not to write ids, so
     /// this is what an answer's source chips come from. Ranking high for the question is never enough.
-    public static func cited(by answer: String, in sources: [String]) -> [String] {
+    /// `samePageIDs` may group aliases verified by the ledger, never by display title or host alone.
+    public static func cited(by answer: String, in sources: [String],
+                             samePageIDs: (String) -> Set<String> = { [$0] }) -> [String] {
         var pages: [(id: String, title: String, host: String, text: String)] = []
         var rest = ""
         for line in sources.joined(separator: "\n").split(separator: "\n") {
@@ -55,7 +57,8 @@ public enum AskGrounding {
             let title = columns[0], host = columns[1]
             // The last column is the page's text, unless the row has none and ends with its age.
             let text = columns.last!.wholeMatch(of: #/(?:just now|\d+[mhd] ago)?/#) == nil ? columns.last! : ""
-            if let index = pages.firstIndex(where: { $0.title == title && $0.host == host }) {
+            let aliases = samePageIDs(id)
+            if let index = pages.firstIndex(where: { $0.id == id || aliases.contains($0.id) }) {
                 pages[index].text += "\n" + text
             } else {
                 pages.append((id, title, host, "\(title)\n\(text)"))

@@ -134,9 +134,10 @@ More detail: [docs/architecture.md](docs/architecture.md).
 
 - macOS 26 or later with **Xcode 27.2** (iOS 27.1 SDK)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
-- For simulators and `make build`, nothing else: builds are unsigned. To run on a device or test sync, use your own
-  Apple Developer team: replace `DEVELOPMENT_TEAM` and the `com.chenkahana` identifiers in `project.yml` locally (don't commit them),
-  and create a matching iCloud container and app group
+- For simulators and `make build`, nothing else: builds are unsigned. To run on an iPhone, put your own Apple
+  Developer team in a git-ignored `Local.mk` ([CONTRIBUTING.md](CONTRIBUTING.md#development-setup)). `Local.mk`
+  builds have no iCloud entitlements, so to test sync, remove it and instead replace `DEVELOPMENT_TEAM` and the
+  `com.chenkahana` identifiers locally (don't commit them), with a matching iCloud container and app group
 
 ### Build and run
 
@@ -184,6 +185,7 @@ Boaz/
 ├── docs/                 Architecture, privacy policy, release guide, screenshots
 ├── .github/              CI, issue and pull-request templates
 ├── project.yml           XcodeGen project definition
+├── project-local.yml     The iPhone app signed with your own team (Local.mk)
 └── Makefile              Developer entry points
 ```
 
