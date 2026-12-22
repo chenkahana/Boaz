@@ -74,6 +74,15 @@ enum CookieBanners {
         document.body.style.removeProperty('position');
       }
 
+      // A dialog of the page's own that is showing, whose scroll lock stays.
+      function pageDialogIsOpen() {
+        var dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+        return Array.prototype.some.call(dialogs, function (el) {
+          var rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).visibility !== 'hidden';
+        });
+      }
+
       function sweep() {
         var acted = false;
         for (var i = 0; i < rejectSelectors.length; i++) {
@@ -102,7 +111,7 @@ enum CookieBanners {
           }
         }
         // Only for a banner handled just now (and a lock it adds a moment later): a later lock is the page's own dialog.
-        if (acted) { restoreScroll(); setTimeout(restoreScroll, 1000); }
+        if (acted) { restoreScroll(); setTimeout(function () { if (!pageDialogIsOpen()) { restoreScroll(); } }, 1000); }
       }
 
       sweep();
