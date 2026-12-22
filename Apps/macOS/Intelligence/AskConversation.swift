@@ -309,6 +309,7 @@ final class AskConversation {
         notice = nil
         session = nil
         context.ledger = AskLedger()
+        context.forgetListed()
     }
 
     // MARK: Session
@@ -443,7 +444,8 @@ final class AskConversation {
         let ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
         for id in ids + cited {
             let samePage = context.ids(ofSamePageAs: id)
-            guard !chips.contains(where: { samePage.contains($0.id) }) else { continue }
+            guard !chips.contains(where: { samePage.contains($0.id) }),
+                  ids.contains(id) || !context.isAmbiguous(id) else { continue }
             if !ids.contains(id), let page = context.listedPage(of: id) {
                 chips.append(chip(id, page.title, opened: false, page: page.target))
             } else if let title = context.title(of: id) {

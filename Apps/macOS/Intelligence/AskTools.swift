@@ -34,6 +34,8 @@ final class AskToolContext {
     var heard: [String] = []
     /// The page each listed tab showed when it was listed, by tab id.
     private var listed: [String: (target: AskTarget, title: String)] = [:]
+    /// The tabs listed with more than one page: an answer can't tell which of them it came from.
+    private var relisted: Set<String> = []
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -302,6 +304,8 @@ final class AskToolContext {
         let summaries = tabs.map { tab in
             if let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased()) {
                 let title = tab.title ?? url.host() ?? "Tab"
+                if case .pageInProfile(let old, _, let profileID)? = listed[tab.id]?.target,
+                   !Self.shows(tab, old, of: profileID) { relisted.insert(tab.id) }
                 listed[tab.id] = (.pageInProfile(url: url, title: title, profileID: tab.profileID), title)
             }
             return AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
@@ -571,6 +575,18 @@ final class AskToolContext {
     func listedPage(of id: String) -> (target: AskTarget, title: String)? {
         guard case .tab(let tabID)? = ledger.resolve(id) else { return nil }
         return listed[tabID]
+    }
+
+    /// Whether `id` was listed with more than one page.
+    func isAmbiguous(_ id: String) -> Bool {
+        guard case .tab(let tabID)? = ledger.resolve(id) else { return false }
+        return relisted.contains(tabID)
+    }
+
+    /// New Chat: nothing listed before counts any more.
+    func forgetListed() {
+        listed = [:]
+        relisted = []
     }
 
     /// The title `id` was listed with, while this conversation's ledger holds it.
