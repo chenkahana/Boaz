@@ -23,10 +23,12 @@
  #include "chrome/browser/renderer_context_menu/context_menu_content_type_factory.h"
  #include "chrome/browser/renderer_context_menu/dictation_menu_observer.h"
  #include "chrome/browser/renderer_context_menu/link_to_text_menu_observer.h"
-@@ -1092,6 +1096,97 @@
-   return nullptr;
- }
- 
+@@ -1097,8 +1101,99 @@
+              .has_value() ||
+          menu_model.GetIndexOfCommandId(IDC_CONTENT_CONTEXT_GOTOURL)
+              .has_value();
++}
++
 +// Boaz keeps a short menu: Chromium builds it and runs every command, and Boaz keeps only these items, the page's
 +// and extensions' own items, and spelling suggestions. Boaz runs Incognito, split view and QR codes itself, and drops
 +// them from windows without them.
@@ -100,8 +102,8 @@
 +      menu.RemoveItemAt(i);
 +    }
 +  }
-+}
-+
+ }
+ 
 +#if BUILDFLAG(IS_MAC)
 +// Boaz's Apple Intelligence item: Explain the selection, or Ask About This Page. A free id in the content range.
 +constexpr int kBoazAskCommandId = 50900;
@@ -121,28 +123,30 @@
  }  // namespace
  
  // static
-@@ -1654,6 +1749,20 @@
+@@ -1659,8 +1754,22 @@
+     if (!use_simplified_menu_for_text_selection &&
+         !took_simplified_page_items_path) {
        AppendReadAnythingItem();
-     }
-   }
++    }
++  }
 +
 +  KeepBoazItems(menu_model_, source_web_contents_);
 +#if BUILDFLAG(IS_MAC)
 +  if (boaz::PageAssistantEnabled(source_web_contents_)) {
 +    if (menu_model_.GetItemCount()) {
 +      menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
-+    }
+     }
 +    menu_model_.AddItem(kBoazAskCommandId,
 +                        params_.selection_text.empty()
 +                            ? u"Ask About This Page\u2026"
 +                            : u"Explain \u201c" + GetElidedSelectionText(kMaxSelectionTextLength, gfx::WORD_BREAK) +
 +                                  u"\u201d");
-+  }
+   }
 +#endif
  }
  
  Profile* RenderViewContextMenu::GetProfile() const {
-@@ -1721,6 +1830,12 @@
+@@ -1728,6 +1837,12 @@
  }
  
  void RenderViewContextMenu::RecordUsedItem(int id) {
@@ -155,7 +159,7 @@
    // Log general ID.
  
    int enum_id =
-@@ -3529,6 +3644,21 @@
+@@ -3557,6 +3672,21 @@
  // Menu delegate functions -----------------------------------------------------
  
  bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
@@ -177,7 +181,7 @@
  #if BUILDFLAG(IS_CHROMEOS)
    // Disable context menu in locked fullscreen mode to prevent users from
    // exiting this mode (the menu is not really disabled as the user can still
-@@ -3973,6 +4103,22 @@
+@@ -4001,6 +4131,22 @@
    }
    command_executed_ = true;
  
@@ -200,7 +204,7 @@
    // Process extension menu items.
    if (ContextMenuMatcher::IsExtensionsCustomCommandId(id)) {
      RenderFrameHost* render_frame_host = GetRenderFrameHost();
-@@ -5807,8 +5953,12 @@
+@@ -5834,8 +5980,12 @@
  
  void RenderViewContextMenu::ExecPrint() {
  #if BUILDFLAG(ENABLE_PRINTING)
@@ -214,7 +218,7 @@
    if (params_.media_type != ContextMenuDataMediaType::kNone) {
      RenderFrameHost* rfh = GetRenderFrameHost();
      if (rfh) {
-@@ -6270,6 +6420,13 @@
+@@ -6297,6 +6447,13 @@
  
  #if !BUILDFLAG(IS_ANDROID)
  void RenderViewContextMenu::OpenLinkInSplitView() {

@@ -1,6 +1,6 @@
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -1137,7 +1137,8 @@ void KeepBoazItems(ui::SimpleMenuModel& menu, content::WebContents* contents) {
+@@ -1179,7 +1179,8 @@
  }
  
  #if BUILDFLAG(IS_MAC)
@@ -10,7 +10,7 @@
  constexpr int kBoazAskCommandId = 50900;
  // Boaz's Google Lens items for the image or the visible page. Google Lens whatever the search engine is.
  constexpr int kBoazLensImageCommandId = 50901;
-@@ -1786,11 +1787,13 @@ void RenderViewContextMenu::InitMenu() {
+@@ -1828,11 +1829,13 @@
      if (menu_model_.GetItemCount()) {
        menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
      }
@@ -29,7 +29,7 @@
    }
  #endif
  }
-@@ -1863,7 +1866,8 @@ void RenderViewContextMenu::RecordUsedItem(int id) {
+@@ -1905,7 +1908,8 @@
  #if BUILDFLAG(IS_MAC)
    // Boaz's own items have no histogram bucket.
    if (id == kBoazAskCommandId || id == kBoazLensImageCommandId || id == kBoazLensPageCommandId ||
@@ -39,7 +39,7 @@
      return;
    }
  #endif
-@@ -3608,7 +3612,8 @@ void RenderViewContextMenu::AppendLiveCaptionItem() {
+@@ -3739,7 +3743,8 @@
  
  bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
  #if BUILDFLAG(IS_MAC)
@@ -49,7 +49,7 @@
      return true;
    }
    if (boaz::NativeHostEnabled()) {
-@@ -4069,8 +4074,13 @@ void RenderViewContextMenu::ExecuteCommand(int id, int event_flags) {
+@@ -4203,10 +4208,15 @@
    command_executed_ = true;
  
  #if BUILDFLAG(IS_MAC)
@@ -57,11 +57,13 @@
 -    boaz::AskAboutPage(source_web_contents_, params_.selection_text);
 +  if (id == kBoazAskCommandId || id == boaz::kExplainCommandId) {
 +    boaz::AskAboutPage(source_web_contents_, id == kBoazAskCommandId ? std::u16string() : params_.selection_text);
-+    return;
-+  }
+     return;
+   }
 +  if (id == boaz::kSummarizePageCommandId) {
 +    boaz::RunContextMenuCommand(source_web_contents_, id, embedder_web_contents_->GetLastCommittedURL(),
 +                                embedder_web_contents_->GetTitle());
-     return;
-   }
++    return;
++  }
    if (id == kBoazLensImageCommandId) {
+     boaz::SearchImageWithGoogleLens(source_web_contents_, GetRenderFrameHost(), params_.src_url);
+     return;
