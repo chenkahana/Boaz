@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.22] - 2026-12-22
+
+### Fixed
+
+- iCloud sync no longer shows "Failed to send changes" when the only items iCloud turned down are of a kind it doesn't
+  accept yet. Those wait on this device, and everything else is up to date.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added

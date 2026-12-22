@@ -155,8 +155,34 @@ public final class CloudKitSync {
             // An error or a sign-out reported meanwhile stands.
             if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
         } catch {
+            if Self.isOnlyRefusals(error, refused: refusedTypes) {
+                // Not an error: those records stay queued (`refusedTypes`) and everything else was sent.
+                if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
+                return
+            }
             Self.log.error("Sync failed: \(error, privacy: .public)")
             if engine === self.engine { status = .error(error.localizedDescription) }
+        }
+    }
+
+    /// Whether a send failed only on records of types iCloud refused (`refusedTypes`). Every failed item must be such
+    /// a record with an error `handleSent` counts as a refusal; an error that names no items is never one.
+    nonisolated static func isOnlyRefusals(_ error: any Error, refused: Set<SyncRecordType>) -> Bool {
+        guard let error = error as? CKError, error.code == .partialFailure,
+              let items = error.partialErrorsByItemID, !items.isEmpty else { return false }
+        return items.allSatisfy { id, itemError in
+            guard let id = id as? CKRecord.ID, let type = SyncMapping.parse(id)?.type, refused.contains(type),
+                  let code = (itemError as? CKError)?.code else { return false }
+            return isRefusal(code)
+        }
+    }
+
+    /// The codes a missing schema can fail a save with: all but those with their own handling in `handleSent`.
+    nonisolated private static func isRefusal(_ code: CKError.Code) -> Bool {
+        switch code {
+        case .serverRecordChanged, .zoneNotFound, .unknownItem, .networkFailure, .networkUnavailable, .zoneBusy,
+             .serviceUnavailable, .notAuthenticated, .operationCancelled, .requestRateLimited, .quotaExceeded: false
+        default: true
         }
     }
 
