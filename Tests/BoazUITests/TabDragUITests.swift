@@ -75,7 +75,7 @@ final class TabDragUITests: BoazUITestCase {
         XCTAssertTrue(waitFor(before, rows), "A over the bottom bar: \(rows())")
 
         // A click still opens a tab.
-        row("Tab C").click()
+        point(row("Tab C")).click()
         XCTAssertTrue(mainWindow.webViews.staticTexts["Tab C"].waitForExistence(timeout: 10), "Clicking a tab didn't open it")
         XCTAssertEqual(rows(), before)
     }
@@ -98,13 +98,13 @@ final class TabDragUITests: BoazUITestCase {
                               rows), "Docs above C: \(rows())")
 
         // Onto a closed group: in it.
-        row("Tab D").rightClick()
+        point(row("Tab D")).rightClick()
         app.menuItems["Add to New Group"].firstMatch.click()
         XCTAssertTrue(element("screen.renameSheet").waitForExistence(timeout: 5))
         app.typeText("Later\r")
         let group = sidebar.buttons["sidebar.group.Later"].firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 5))
-        group.click()
+        point(group).click()
         XCTAssertTrue(waitForDisappearance(row("Tab D")), "Clicking the group didn't close it")
         drag("Tab C", to: point(group), name: "group")
         let joined = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH 'Later, group, 2 tabs'"), object: group)

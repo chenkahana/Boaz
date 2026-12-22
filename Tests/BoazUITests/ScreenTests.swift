@@ -346,7 +346,7 @@ final class ScreenTests: BoazUITestCase {
         // window instead; the blank fixture has no image or links and this point clears the leading sidebar.
         XCTAssertTrue(mainWindow.isHittable, "The native browser window isn't hittable")
         mainWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.62)).rightClick()
-        let command = app.menuItems.matching(NSPredicate(format: "label ==[c] %@", "Create QR Code for this page")).firstMatch
+        let command = app.menuItems.matching(NSPredicate(format: "title ==[c] %@", "Create QR Code for this page")).firstMatch
         XCTAssertTrue(command.waitForExistence(timeout: 5), "The QR command isn't exposed by the native page menu")
         command.click()
 
@@ -476,8 +476,8 @@ final class ScreenTests: BoazUITestCase {
     private func openSidebarTab(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let row = sidebar.buttons[title].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "No \(title) row in the sidebar", file: file, line: line)
-        scrollIntoView(row)
-        row.click()
+        // By coordinate: a Chromium window's rows can be on screen and still not "hittable" to XCUITest.
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).click()
         let page = mainWindow.webViews.firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 10), "\(title) didn't open a page", file: file, line: line)
         return page

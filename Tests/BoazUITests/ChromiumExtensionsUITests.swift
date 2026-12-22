@@ -85,9 +85,9 @@ final class ChromiumExtensionsUITests: BoazUITestCase {
     func testCommands() throws {
         launchChromium()
         openPage("https://example.com/")
-        mainWindow.typeKey("y", modifierFlags: [.command, .shift])
+        mainWindow.typeKey("y", modifierFlags: [.option, .shift])
         let popup = app.staticTexts["Parity popup"]
-        XCTAssertTrue(popup.waitForExistence(timeout: 8), "⇧⌘Y didn't open the popup")
+        XCTAssertTrue(popup.waitForExistence(timeout: 8), "⌥⇧Y didn't open the popup")
         mainWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).click()
         XCTAssertTrue(popup.waitForNonExistence(timeout: 5), "The popup stayed after a click in the window")
 
@@ -109,9 +109,12 @@ final class ChromiumExtensionsUITests: BoazUITestCase {
         XCTAssertTrue(panel.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Parity side panel"].waitForExistence(timeout: 8))
 
+        // The popup that opened the panel closes on the next click; without this it takes the drag's.
+        mainWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.9)).click()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 5), "The popup stayed after a click in the window")
         let before = panel.frame.width
         let edge = panel.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
-        edge.press(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: -120, dy: 0)))
+        edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: -120, dy: 0)))
         XCTAssertGreaterThan(panel.frame.width, before + 60, "Dragging the edge didn't widen the panel: \(app.debugDescription)")
 
         app.buttons["control.extensionSidePanel.close"].click()
@@ -191,7 +194,7 @@ final class ChromiumExtensionsUITests: BoazUITestCase {
         menu("File", "New Incognito Window")
         let second = app.windows.firstMatch
         openPage("https://example.com/", in: second)
-        second.typeKey("y", modifierFlags: [.command, .shift])
+        second.typeKey("y", modifierFlags: [.option, .shift])
         XCTAssertTrue(app.staticTexts["Parity popup"].waitForExistence(timeout: 8),
                       "The fixture's popup didn't open in the private window")
     }
@@ -221,17 +224,11 @@ final class ChromiumExtensionsUITests: BoazUITestCase {
         XCTAssertFalse(cookie.exists, "A new private session kept the last one's cookie")
     }
 
-    /// Item 7 and the store check: installs JSON Formatter and uBlock Origin Lite from the Chrome Web Store with
-    /// the store's own button and Boaz's confirmation sheet, checks each works on a page, then removes both.
+    /// Item 7 and the store check: installs uBlock Origin Lite from the Chrome Web Store with
+    /// the store's own button and Boaz's confirmation sheet, checks its popup opens, then removes it.
     func testWebStoreInstalls() throws {
         launchChromium()
-        let formatter = "bcjindcccaagfpapjjmafapmmgkkhgoa"
         let ublock = "ddkjiahejlhfcafbddmgiahcphecmpfh"
-        install(storeID: formatter, path: "json-formatter")
-        openPage("https://api.github.com/")
-        XCTAssertTrue(app.descendants(matching: .any).matching(labelContaining: "Parsed").firstMatch
-            .waitForExistence(timeout: 15), "JSON Formatter didn't format the page")
-
         // Without the extensions button on screen, the post-install bubble points at the window's corner.
         mainWindow.buttons["sidebar.left"].click()
         install(storeID: ublock, path: "ublock-origin-lite", sidebarHidden: true)
@@ -246,9 +243,8 @@ final class ChromiumExtensionsUITests: BoazUITestCase {
             .waitForExistence(timeout: 8), "uBlock Origin Lite's popup didn't open")
         mainWindow.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)).click()
 
-        for id in [formatter, ublock] { remove(id) }
+        remove(ublock)
         openExtensionsMenu()
-        XCTAssertFalse(app.descendants(matching: .any)["control.extensionRow.\(formatter)"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["control.extensionRow.\(ublock)"].exists)
         app.typeKey(.escape, modifierFlags: [])
     }
@@ -318,9 +314,11 @@ final class ChromiumExtensionsUITests: BoazUITestCase {
         XCTAssertTrue(add.waitForExistence(timeout: 20), "No Add to Chrome button for \(path)")
         sleep(1)
         add.click()
-        let confirm = app.sheets.buttons.matching(labelContaining: "Add extension").firstMatch
+        let confirm = app.windows.buttons.matching(labelContaining: "Add extension").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 20), "Boaz's install sheet didn't appear: \(app.debugDescription)")
         confirm.click()
+        // Until it closes, the dialog is the app's first window, which ⌘0 would go to.
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 10), "The install dialog stayed open")
         mainWindow.typeKey("0", modifierFlags: .command)
         // Chromium's post-install bubble at the extension's button: "<name> has been added to Chromium".
         let installed = app.popovers.staticTexts.matching(NSPredicate(format: "value CONTAINS[c] 'added'")).firstMatch

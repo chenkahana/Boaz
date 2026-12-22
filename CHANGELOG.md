@@ -34,6 +34,9 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: A longer answer in the ⌘T bar is shown whole instead of stopping after six lines, and page text is no longer
   cut in the middle of a word before Ask reads it.
 - iPhone: The Tabs button works while a page is still loading.
+- iPhone Duo: The status bar on the unfolded screen looks like any iPhone's, with network and battery together on the
+  right and the charge inside the battery. Half-folded, the strip between the two pages reaches the bottom of the screen.
+- Mac: VoiceOver names the QR code in Create QR Code for This Page.
 
 ## [0.5.25] - 2026-12-22
 

@@ -287,10 +287,13 @@ private struct FoldFill: View {
         ZStack(alignment: .topLeading) {
             ForEach(0..<2, id: \.self) { pane in
                 let rect = pane == 0 ? halves.slice : halves.remainder
-                fill(pane, across: across).frame(width: rect.width, height: rect.height).offset(x: rect.minX, y: rect.minY)
+                // An upright fold runs on under the home indicator, past the safe area the fold's frame stops at.
+                fill(pane, across: across).frame(width: rect.width, height: across ? rect.height : nil)
+                    .offset(x: rect.minX, y: across ? rect.minY : 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea(.container, edges: across ? [] : .bottom)
         .allowsHitTesting(false)
     }
 

@@ -251,7 +251,7 @@ final class BoazAcceptanceUITests: XCTestCase {
     /// install sheet for the extension in `BOAZ_ACCEPTANCE_EXTENSIONS`, its confirmation, its pin and its popup.
     func testWebStoreInstallSheet() throws {
         let id = try required("BOAZ_ACCEPTANCE_EXTENSIONS")
-        let confirm = app.sheets.buttons.matching(labelContaining: "Add extension").firstMatch
+        let confirm = app.windows.buttons.matching(labelContaining: "Add extension").firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 30), "Boaz's install sheet didn't appear for \(id)")
         confirm.click()
         let installed = app.popovers.staticTexts.matching(NSPredicate(format: "value CONTAINS[c] 'added'")).firstMatch
