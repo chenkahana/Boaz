@@ -4,33 +4,36 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.26] - 2026-12-22
+
+### Added
+
+- Mac and iPhone: Choose an app theme. Boaz comes with six palettes, and you can save your own under a name. System
+  stays the default, and each space keeps its own background.
+
+### Changed
+
+- Mac: Dragging a tab in the sidebar lifts it like a card and leaves a gap where it was. The other tabs slide aside as
+  you move, so the gap shows where the tab will land. Let go to drop it there, or press Escape to put it back.
+- iPhone: Ads and trackers are blocked with the same lists as on the Mac, EasyList and EasyPrivacy.
+
+### Fixed
+
+- Mac: The View menu has Summarize Page (⌥⌘S) and Ask This Page… again. Both are hidden when Boaz's AI features are off
+  or your Mac doesn't support them.
+- Mac: Ask answers link to the page they came from. Most answers from your tabs and pages had no source to click.
+- Ask knows a recipe's prep, cook and total time when the page only gives them in its hidden recipe data, and reads
+  "1 1/2 hours" as an hour and a half instead of 2 hours.
+- Mac: A longer answer in the ⌘T bar is shown whole instead of stopping after six lines, and page text is no longer
+  cut in the middle of a word before Ask reads it.
+- iPhone: The Tabs button works while a page is still loading.
+
 ## [0.5.25] - 2026-12-22
 
 ### Security
 
 - Mac: Boaz runs on Chromium 159.0.8154.113, up from 159.0.8154.34. That brings in the security fixes Google shipped in
   Chrome on December 8, 15 and 17, including 29 rated Critical.
-## [0.5.26] - 2026-12-22
-
-### Fixed
-
-- Mac: The View menu has Summarize Page (⌥⌘S) and Ask This Page… again. Both are hidden when Boaz's AI features are off
-  or your Mac doesn't support them.
-## [0.5.27] - 2026-12-22
-
-### Fixed
-
-- Mac: Ask answers link to the page they came from. Most answers from your tabs and pages had no source to click.
-- Ask knows a recipe's prep, cook and total time when the page only gives them in its hidden recipe data, and reads
-  "1 1/2 hours" as an hour and a half instead of 2 hours.
-- Mac: A longer answer in the ⌘T bar is shown whole instead of stopping after six lines, and page text is no longer
-  cut in the middle of a word before Ask reads it.
-## [0.5.28] - 2026-12-22
-
-### Changed
-
-- Mac: Dragging a tab in the sidebar lifts it like a card and leaves a gap where it was. The other tabs slide aside as
-  you move, so the gap shows where the tab will land. Let go to drop it there, or press Escape to put it back.
 
 ## [0.5.24] - 2026-12-22
 
