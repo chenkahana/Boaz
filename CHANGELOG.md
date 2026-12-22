@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.26] - 2026-12-22
+
+### Fixed
+
+- Mac: The View menu has Summarize Page (⌥⌘S) and Ask This Page… again. Both are hidden when Boaz's AI features are off
+  or your Mac doesn't support them.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added
