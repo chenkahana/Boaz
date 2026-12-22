@@ -129,12 +129,8 @@ struct SiteStylePresetTests {
         #expect(!SiteStylePreset.biggerText.isApplied(in: text))
     }
 
-    @Test func darkUsesAnOpaqueDarkRootWithoutCompositorFilters() {
-        let css = SiteStylePreset.dark.css
-        #expect(css.contains("html { color-scheme: dark; background-color: #121212 !important;"))
-        #expect(css.contains("body { background-color: transparent !important;"))
-        #expect(!css.contains("#fff"))
-        #expect(!css.contains("filter:"))
+    @Test func darkKeepsTheRootBackgroundBlackUnderItsFilter() {
+        #expect(SiteStylePreset.dark.css.contains("background: #000 !important;"))
         #expect(SiteStylePreset.offered == [.hideCookieBanners, .biggerText])
     }
 
