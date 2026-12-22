@@ -11,6 +11,13 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: The View menu has Summarize Page (⌥⌘S) and Ask This Page… again. Both are hidden when Boaz's AI features are off
   or your Mac doesn't support them.
 
+## [0.5.24] - 2026-12-22
+
+### Fixed
+
+- iCloud sync no longer shows "Failed to send changes" when the only items iCloud turned down are of a kind it doesn't
+  accept yet. Those wait on this device, and everything else is up to date.
+
 ## [0.5.21] - 2026-12-17
 
 ### Added

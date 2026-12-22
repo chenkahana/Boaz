@@ -7,6 +7,9 @@ xcuserdata/
 .DS_Store
 build-*/
 
+# Your own signing team and bundle ID prefix (CONTRIBUTING.md).
+/Local.mk
+
 # AI coding agents: instructions, local state, memory and scratch notes. Kept on your machine, never committed.
 AGENTS.md
 CLAUDE.md
