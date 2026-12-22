@@ -10,6 +10,12 @@ All notable changes to Boaz are recorded here. The format follows
 
 - Mac: Boaz runs on Chromium 159.0.8154.113, up from 159.0.8154.34. That brings in the security fixes Google shipped in
   Chrome on December 8, 15 and 17, including 29 rated Critical.
+## [0.5.26] - 2026-12-22
+
+### Fixed
+
+- Mac: The View menu has Summarize Page (⌥⌘S) and Ask This Page… again. Both are hidden when Boaz's AI features are off
+  or your Mac doesn't support them.
 
 ## [0.5.24] - 2026-12-22
 

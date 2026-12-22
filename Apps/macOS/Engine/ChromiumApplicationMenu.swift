@@ -175,6 +175,11 @@ final class ChromiumApplicationMenu: NSObject, NSMenuItemValidation {
         add(view, "Actual Size", enabled: { $0?.activeTab != nil }, perform: { $0?.zoom(.reset) }, key: "0")
         add(view, "Ask Boaz", command: .askBoaz, enabled: { $0.map(AskChatPanel.isAvailable) == true },
             hidden: { !AskChatPanel.isOffered }, title: { $0?.askPanelVisible == true ? "Hide Ask Boaz" : "Ask Boaz" }) { $0?.toggleAskPanel() }
+        add(view, "Summarize Page", enabled: { $0?.activeTab != nil }, hidden: { !AskChatPanel.isOffered },
+            perform: { $0?.openPageAI(.summary) }, key: "s", modifiers: [.command, .option])
+        add(view, "Ask This Page…", enabled: { $0?.activeTab != nil }, hidden: { !AskChatPanel.isOffered }) {
+            $0?.openPageAI(.ask)
+        }
         add(view, "Add Split View", command: .addSplitView, enabled: { $0?.activeTab != nil },
             title: { $0?.split == nil ? "Add Split View" : "Close Split View" }) { $0?.toggleSplit() }
         add(view, "Edit Site Style…", enabled: SiteStyleEditorPresenter.canEdit) { SiteStyleEditorPresenter.present(in: $0) }
@@ -374,6 +379,12 @@ extension BrowserState {
         } else if let url = URL(string: "chrome://\(host)") {
             openTab(url, engine: .chromium)
         }
+    }
+
+    /// Summarize Page or Ask This Page for the active tab, as `PageAICommands` does in the WebKit app.
+    func openPageAI(_ mode: PageAssistantView.Mode) {
+        guard let tab = activeTab else { return }
+        ai = .page(tabID: tab.id, mode: mode)
     }
 }
 #endif
