@@ -151,7 +151,12 @@ struct CommandBar: View {
                 .padding(.horizontal, 18).frame(height: 56)
                 if asking, askStatus != nil || !PageMemoryCapture.shared.isEnabled {
                     Divider().opacity(0.5)
-                    askStatusRow
+                    // A long answer scrolls in the room the rows below leave.
+                    ViewThatFits(in: .vertical) {
+                        askStatusRow
+                        ScrollView { askStatusRow }.frame(minHeight: 60)
+                    }
+                    .layoutPriority(-1)
                 }
                 if !suggestions.isEmpty {
                     Divider().opacity(0.5)
