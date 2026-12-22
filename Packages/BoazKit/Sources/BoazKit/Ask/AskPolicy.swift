@@ -363,7 +363,7 @@ public enum AskToolOutput {
         let breaks = CharacterSet.controlCharacters.union(.newlines)
         let flat = String(String.UnicodeScalarView(text.unicodeScalars.map { breaks.contains($0) ? " " : $0 }))
         // One page's title can be thousands of characters; uncapped, it would overflow every prompt it matches.
-        return flat.count > limit ? String(flat.prefix(limit - 1)) + "…" : flat
+        return flat.clipped(to: limit)
     }
 
     static let maxFieldLength = 200
@@ -494,7 +494,7 @@ public enum AskCarryOver {
             let answer = turn.answer.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let response = answer.isEmpty ? turn.opened.map({ "Opened \(AskAnswerText.quoted($0))." }) : answer
             else { return nil }
-            return (turn, response.count > maxAnswerLength ? String(response.prefix(maxAnswerLength - 1)) + "…" : response)
+            return (turn, response.clipped(to: maxAnswerLength))
         }
         return Array(carried.suffix(maxTurns))
     }

@@ -7,7 +7,7 @@ struct PageText {
     let text: String
 
     /// Picks the container holding the most article text, then serializes its readable children in order as
-    /// `{ title, site, blocks: [{ tag, text, src }] }`.
+    /// `{ title, site, blocks: [{ tag, text, src }], jsonLD: [text] }`; `jsonLD` is the page's recipe data, if any.
     ///
     /// Text is the DOM's (`textContent`), counted once per element in one pass, so sections a page has collapsed
     /// still count, without the contents of `<style>` and `<script>`. Chrome that isn't the article (headers,
@@ -111,6 +111,9 @@ struct PageText {
       }
       collect(best);
 
-      return JSON.stringify({ title: title, site: site, blocks: blocks });
+      var jsonLD = Array.from(document.querySelectorAll('script[type="application/ld+json"]'), function (s) { return s.textContent; })
+        .filter(function (t) { return t.length < 200000 && t.indexOf('"Recipe"') >= 0; }).slice(0, 4);
+
+      return JSON.stringify({ title: title, site: site, blocks: blocks, jsonLD: jsonLD });
     """
 }

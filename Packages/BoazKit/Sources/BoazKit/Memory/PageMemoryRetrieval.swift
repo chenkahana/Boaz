@@ -478,9 +478,20 @@ public actor PageMemoryRetrieval {
     static let snippetLength = 320
 
     /// The passage of about `snippetLength` characters that holds the most different query terms (then the most
-    /// hits), else the lead. So "the hotel's check-in time" lands on the check-in line, not on the first "hotel".
+    /// hits), else the lead. So "the hotel's check-in time" lands on the check-in line, not on the first "hotel". It
+    /// starts between words and ends with a sentence, else between words: a model copies a passage up to its cut, half
+    /// a word included. A recipe's line of times (`PageStructuredData`) always comes with it.
     static func snippet(for page: PageMemory, terms: [String]) -> String {
-        let text = page.text
+        let line = page.text.prefix { !$0.isNewline }
+        guard line.hasPrefix(PageStructuredData.lead), line.count <= 250 else {
+            return passage(in: page.text, terms: terms, length: snippetLength)
+        }
+        // A listing holds 400 characters of it.
+        let length = min(snippetLength, AskToolOutput.maxSnippetLength - line.count - 20)
+        return "\(line) \(passage(in: String(page.text.dropFirst(line.count + 1)), terms: terms, length: length))"
+    }
+
+    private static func passage(in text: String, terms: [String], length: Int) -> String {
         var hits: [(range: Range<String.Index>, term: Int)] = []
         for (term, word) in terms.enumerated() {
             var from = text.startIndex
@@ -491,7 +502,7 @@ public actor PageMemoryRetrieval {
                 from = range.upperBound
             }
         }
-        let radius = snippetLength / 2
+        let radius = length / 2
         var best: (range: Range<String.Index>, terms: Int, hits: Int)?
         for hit in hits {
             let start = text.index(hit.range.lowerBound, offsetBy: -radius, limitedBy: text.startIndex) ?? text.startIndex
@@ -502,8 +513,19 @@ public actor PageMemoryRetrieval {
                 best = (start..<end, distinct, inside.count)
             }
         }
-        guard let best else { return String(text.prefix(snippetLength)) }
-        return String(text[best.range])
+        let passage = best?.range ?? text.startIndex..<(text.index(text.startIndex, offsetBy: length, limitedBy: text.endIndex) ?? text.endIndex)
+        var words = text[passage]
+        if passage.lowerBound > text.startIndex, !text[text.index(before: passage.lowerBound)].isWhitespace,
+           let space = words.prefix(30).firstIndex(where: \.isWhitespace) { words = words[space...] }
+        if passage.upperBound < text.endIndex {
+            let lastHit = hits.map(\.range.upperBound).filter { $0 <= passage.upperBound }.max() ?? passage.lowerBound
+            if let stop = words.suffix(80).ranges(of: #/[.!?](?=\s)/#).last?.upperBound, stop >= lastHit {
+                words = words[..<stop]
+            } else if !text[passage.upperBound].isWhitespace, let space = words.suffix(30).lastIndex(where: \.isWhitespace) {
+                words = words[..<space]
+            }
+        }
+        return words.trimmingCharacters(in: .whitespaces)
     }
 
     static func stripVector(_ page: PageMemory) -> PageMemory {

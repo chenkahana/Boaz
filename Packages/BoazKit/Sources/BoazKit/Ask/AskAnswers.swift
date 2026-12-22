@@ -181,8 +181,7 @@ public enum AskClearMatch {
     }
 
     static func shortTitle(_ title: String) -> String {
-        let flat = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return flat.count > 80 ? String(flat.prefix(79)) + "…" : flat
+        title.split(whereSeparator: \.isWhitespace).joined(separator: " ").clipped(to: 80)
     }
 
     static func words(_ text: String) -> [String] {

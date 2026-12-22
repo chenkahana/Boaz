@@ -339,7 +339,7 @@ struct CommandBar: View {
         }
         .font(ChromeType(base: textSize).commandRow)
         .foregroundStyle(.secondary)
-        .lineLimit(6)
+        .lineLimit(16)
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 18).padding(.vertical, 10)
         .accessibilityElement(children: .combine)
