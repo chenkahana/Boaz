@@ -60,6 +60,8 @@ class BoazUITestCase: XCTestCase {
             let home = FileManager.default.temporaryDirectory.appendingPathComponent("BoazUITest-\(UUID().uuidString)").path
             launchEnvironment["CFFIXED_USER_HOME"] = home
             launchEnvironment["HOME"] = home
+            // That home has no keychain: without this macOS asks for one, over the app.
+            launchArguments.append("--use-mock-keychain")
         }
 
         application.launchArguments = launchArguments
