@@ -17,7 +17,7 @@ class NewTabTitleTests(unittest.TestCase):
         """Feeds one /json/list state per poll and returns how many polls the wait needed."""
         with mock.patch.object(perf, "page_targets", side_effect=[[SEEDED, s] for s in states]) as targets, \
                 mock.patch.object(perf.time, "sleep"):
-            perf._wait_for_new_title(HOME, {"Perf"}, perf.time.monotonic())
+            perf._wait_for_new_title(HOME, {"seeded"}, perf.time.monotonic())
             return targets.call_count
 
     def test_waits_past_the_titles_chromium_reports_while_loading(self):
@@ -42,11 +42,20 @@ class NewTabTitleTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertTrue(perf.is_placeholder_title(title, "https://www.apple.com/"))
 
+    def test_an_earlier_tab_changing_its_title_does_not_end_the_wait(self):
+        url = "https://www.apple.com/"
+        renamed = {**SEEDED, "title": "Example Domain"}
+        with mock.patch.object(perf, "page_targets",
+                               side_effect=[[renamed], [renamed, tab("Apple", url)]]) as targets, \
+                mock.patch.object(perf.time, "sleep"):
+            perf._wait_for_new_title(HOME, {"seeded"}, perf.time.monotonic())
+        self.assertEqual(targets.call_count, 2)
+
     def test_a_page_that_never_gets_a_title_aborts(self):
         url = "http://127.0.0.1:65530/slow"
         with mock.patch.object(perf, "page_targets", return_value=[SEEDED, tab("127.0.0.1:65530/slow", url)]):
             with self.assertRaises(perf.Abort):
-                perf._wait_for_new_title(HOME, {"Perf"}, perf.time.monotonic(), timeout=0.1)
+                perf._wait_for_new_title(HOME, {"seeded"}, perf.time.monotonic(), timeout=0.1)
 
 
 if __name__ == "__main__":

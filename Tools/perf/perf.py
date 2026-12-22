@@ -602,10 +602,10 @@ def measure_newtab(app_path: Path, run_root: Path, n: int, *, include_real_sites
             log(f"newtab (local) sample {i}: {local_samples[-1]:.3f}s")
         if include_real_sites:
             for i, url in enumerate(REAL_SITES):
-                before_titles = set(page_titles(home))  # snapshot BEFORE opening, so "new" means new
+                before_ids = {p["id"] for p in page_targets(home)}  # snapshot BEFORE opening, so "new" means new
                 t0 = time.monotonic()
                 subprocess.run(["open", "-a", str(app_path), url], check=True)
-                real_samples.append(_wait_for_new_title(home, before_titles, t0))
+                real_samples.append(_wait_for_new_title(home, before_ids, t0))
                 log(f"newtab (real site {url}) sample {i}: {real_samples[-1]:.3f}s")
     finally:
         quit_app(app_path, pid)
@@ -626,14 +626,14 @@ def _wait_for_title(home: Path, expected_title: str, t0: float, timeout: float =
     raise Abort(f"new tab never showed title {expected_title!r} within {timeout}s")
 
 
-def _wait_for_new_title(home: Path, before_titles: set[str], t0: float, timeout: float = 20.0) -> float:
+def _wait_for_new_title(home: Path, before_ids: set[str], t0: float, timeout: float = 20.0) -> float:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if any(p["title"] not in before_titles and not is_placeholder_title(p["title"], p["url"])
+        if any(p["id"] not in before_ids and not is_placeholder_title(p["title"], p["url"])
                for p in page_targets(home)):
             return time.monotonic() - t0
         time.sleep(0.05)
-    raise Abort(f"new tab never produced a new title within {timeout}s")
+    raise Abort(f"new tab never produced a title within {timeout}s")
 
 
 def measure_typing(app_path: Path, run_root: Path, n: int) -> dict:
