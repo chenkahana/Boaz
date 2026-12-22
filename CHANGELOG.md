@@ -25,6 +25,12 @@ All notable changes to Boaz are recorded here. The format follows
   "1 1/2 hours" as an hour and a half instead of 2 hours.
 - Mac: A longer answer in the ⌘T bar is shown whole instead of stopping after six lines, and page text is no longer
   cut in the middle of a word before Ask reads it.
+## [0.5.28] - 2026-12-22
+
+### Changed
+
+- Mac: Dragging a tab in the sidebar lifts it like a card and leaves a gap where it was. The other tabs slide aside as
+  you move, so the gap shows where the tab will land. Let go to drop it there, or press Escape to put it back.
 
 ## [0.5.24] - 2026-12-22
 
