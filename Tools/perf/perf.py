@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -421,13 +422,26 @@ def automation_record_dir(home: Path) -> Path:
     return home / "Library" / "Application Support" / DEV_PRODUCT_DIR / "Automation"
 
 
-def page_titles(home: Path) -> list[str]:
+def page_targets(home: Path) -> list[dict]:
     client = _automation_client()
     port, token = client.connection(str(automation_record_dir(home)))
     request = urllib.request.Request(f"http://127.0.0.1:{port}/json/list",
                                       headers={"Authorization": f"Bearer {token}"})
     pages = json.load(urllib.request.urlopen(request, timeout=10))
-    return [p["title"] for p in pages if p.get("type") == "page"]
+    return [p for p in pages if p.get("type") == "page"]
+
+
+def page_titles(home: Path) -> list[str]:
+    return [p["title"] for p in page_targets(home)]
+
+
+def is_placeholder_title(title: str, url: str) -> bool:
+    """Until a page's own <title> arrives, Chromium reports "", "about:blank", or the address without its scheme
+    and percent-escapes ("127.0.0.1:8000/a b") as the title. None of those mean the title is showing."""
+    def display(text: str) -> str:
+        text = re.sub(r"^https?://", "", urllib.parse.unquote(text.strip()))
+        return re.sub(r"^www\.", "", text).rstrip("/")
+    return title.strip() in ("", "about:blank") or display(title) == display(url)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -615,8 +629,8 @@ def _wait_for_title(home: Path, expected_title: str, t0: float, timeout: float =
 def _wait_for_new_title(home: Path, before_titles: set[str], t0: float, timeout: float = 20.0) -> float:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        titles = set(page_titles(home))
-        if titles - before_titles:
+        if any(p["title"] not in before_titles and not is_placeholder_title(p["title"], p["url"])
+               for p in page_targets(home)):
             return time.monotonic() - t0
         time.sleep(0.05)
     raise Abort(f"new tab never produced a new title within {timeout}s")
