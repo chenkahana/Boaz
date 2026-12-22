@@ -68,17 +68,18 @@ enum CookieBanners {
       }
 
       function restoreScroll() {
-        if (pageDialogIsOpen()) { return; }
+        if (pageModalIsOpen()) { return; }
         document.documentElement.style.removeProperty('overflow');
         document.body.style.removeProperty('overflow');
         document.documentElement.style.removeProperty('position');
         document.body.style.removeProperty('position');
       }
 
-      // A dialog of the page's own that is showing, whose scroll lock stays.
-      function pageDialogIsOpen() {
-        var dialogs = document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]');
-        return Array.prototype.some.call(dialogs, function (el) {
+      // A modal of the page's own that is showing, whose scroll lock stays. A chat bubble or other plain
+      // role="dialog" doesn't lock the page, so it doesn't count.
+      function pageModalIsOpen() {
+        var modals = document.querySelectorAll('dialog:modal, [aria-modal="true"]');
+        return Array.prototype.some.call(modals, function (el) {
           var rect = el.getBoundingClientRect();
           return rect.width > 0 && rect.height > 0 && window.getComputedStyle(el).visibility !== 'hidden';
         });
