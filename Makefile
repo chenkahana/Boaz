@@ -30,7 +30,7 @@ XCB      := xcodebuild -project $(PROJECT) -derivedDataPath $(DERIVED) -quiet
 .DEFAULT_GOAL := help
 # Targets share one generated project and DerivedData, so `make -j` must not overlap them.
 .NOTPARALLEL:
-.PHONY: help bootstrap project kit kit-test automation-control-test tab-snapshots-test ios mac mac-dmg mac-webkit-dmg build device archive dmg uitest acceptance-uitest clean
+.PHONY: help bootstrap project kit kit-test automation-control-test tab-snapshots-test content-blocking-test ios mac mac-dmg mac-webkit-dmg build device archive dmg uitest acceptance-uitest clean
 
 help: ## List the available targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -60,6 +60,12 @@ tab-snapshots-test: ## Check that a tab's saved page shows once and a newer save
 	xcrun swiftc -swift-version 6 -D TAB_SNAPSHOTS_TESTS Apps/macOS/Model/TabSnapshots.swift \
 		Tests/TabSnapshotsTests/main.swift -o build/tab-snapshots-tests
 	build/tab-snapshots-tests
+
+content-blocking-test: ## Check that the bundled WebKit content blocker matches its lock and compiles in WebKit
+	@mkdir -p build
+	xcrun swiftc -swift-version 6 Apps/Browser/ContentBlocking.swift \
+		Tests/ContentBlockingTests/main.swift -o build/content-blocking-tests
+	build/content-blocking-tests "$(CURDIR)"
 
 ios: project ## Build the iPhone app and extensions (unsigned)
 	$(XCB) -scheme Boaz-iOS -configuration Debug -destination 'generic/platform=iOS' $(UNSIGNED) build

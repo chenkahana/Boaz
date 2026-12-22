@@ -166,7 +166,7 @@ def build(jobs, resume_run=None, cache_from=None):
     if not asset_catalog.is_file():
         raise RuntimeError('Boaz asset catalog was not produced')
     shutil.copy2(asset_catalog, bundle_resources / 'Assets.car')
-    shutil.copy2(REPO / 'Apps/Browser/easylist_min_content_blocker.json', bundle_resources)
+    shutil.copy2(REPO / 'Apps/Browser/content_blocker.json', bundle_resources)
     # Alternate app icons for Settings ▸ App Icon and the Dock tile plug-in (MacAppIcon, BoazDockTilePlugIn).
     for icon_file in sorted((REPO / 'Apps/macOS/Resources/AppIcons').glob('AppIcon-*.icns')):
         shutil.copy2(icon_file, bundle_resources)
