@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "chromium_version": "159.0.8154.34",
+  "chromium_version": "159.0.8154.113",
   "root": "/Volumes/BoazBuild/cef/direct",
   "package_version": "llvmorg-24-init-17044-gc3223914-1",
   "destination": "third_party/llvm-build/Release+Asserts",
