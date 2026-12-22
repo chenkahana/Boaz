@@ -28,6 +28,8 @@ endif
 XCB      := xcodebuild -project $(PROJECT) -derivedDataPath $(DERIVED) -quiet
 
 .DEFAULT_GOAL := help
+# Targets share one generated project and DerivedData, so `make -j` must not overlap them.
+.NOTPARALLEL:
 .PHONY: help bootstrap project kit kit-test automation-control-test tab-snapshots-test ios mac mac-dmg mac-webkit-dmg build device archive dmg uitest acceptance-uitest clean
 
 help: ## List the available targets
