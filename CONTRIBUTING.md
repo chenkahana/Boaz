@@ -21,9 +21,17 @@ make bootstrap
 ```
 
 Then open `Boaz.xcodeproj`. Requirements, schemes and common commands are in the
-[README](README.md#getting-started). Simulator builds need no signing. To run on a device, replace
-`DEVELOPMENT_TEAM` and the `com.chenkahana` identifiers in `project.yml` locally and leave them out of your pull
-request.
+[README](README.md#getting-started). Simulator builds need no signing. To run the iPhone app on a device, create
+`Local.mk` in the repository root with your Apple Developer team ID and a bundle ID prefix of your own:
+
+```make
+BOAZ_TEAM = ABCDE12345
+BOAZ_PREFIX = com.example
+```
+
+Then run `make device DEVICE=<udid>`, or `make project` and run the **Boaz-iOS** scheme from Xcode. Git ignores
+`Local.mk`; delete it and run `make project` to go back. These builds leave out iCloud sync, the share extension,
+widgets, AutoFill and the default browser option, which need identifiers registered to Boaz's own team.
 
 New to the codebase? Read [docs/architecture.md](docs/architecture.md) first, and pick an issue labelled
 [`good first issue`](https://github.com/chenkahana/Boaz/labels/good%20first%20issue). Comment on it so nobody
