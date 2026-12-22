@@ -1,6 +1,6 @@
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -1154,15 +1154,33 @@
+@@ -1196,15 +1196,33 @@
    return entry ? entry->GetURL() : GURL();
  }
  
@@ -37,7 +37,7 @@
  }
  #endif
  
-@@ -1739,7 +1757,30 @@
+@@ -1781,7 +1799,30 @@
      } else if (content_type_->SupportsGroup(ContextMenuContentType::ITEM_GROUP_PAGE)) {
        InsertBoazItemAfter(menu_model_, {IDC_PRINT, IDC_SAVE_PAGE}, kBoazLensPageCommandId,
                            u"Search Page with Google Lens");
@@ -68,7 +68,7 @@
    }
    if (boaz::PageAssistantEnabled(source_web_contents_)) {
      if (menu_model_.GetItemCount()) {
-@@ -1821,7 +1862,8 @@
+@@ -1863,7 +1904,8 @@
  void RenderViewContextMenu::RecordUsedItem(int id) {
  #if BUILDFLAG(IS_MAC)
    // Boaz's own items have no histogram bucket.
@@ -78,7 +78,7 @@
      return;
    }
  #endif
-@@ -3577,6 +3619,11 @@
+@@ -3708,6 +3750,11 @@
      if (id == IDC_CONTENT_CONTEXT_GENERATE_QR_CODE) {
        return IsQRCodeGeneratorEnabled() &&
               BoazQRCodeURL(params_, embedder_web_contents_).spec().size() <= kBoazMaxQRCodeURLLength;
@@ -90,7 +90,7 @@
      }
    }
  #endif
-@@ -4032,6 +4079,11 @@
+@@ -4166,6 +4213,11 @@
    }
    if (id == kBoazLensPageCommandId) {
      boaz::SearchPageWithGoogleLens(embedder_web_contents_);
