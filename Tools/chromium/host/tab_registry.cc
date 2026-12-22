@@ -19,6 +19,10 @@
 #include "components/zoom/zoom_controller.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "trusted_script_channel.h"
+#include "boaz/document_start.mojom.h"
+#include "content/public/browser/render_frame_host.h"
+#include "mojo/public/cpp/bindings/associated_remote.h"
+#include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 
 #include <limits>
 #include <cmath>
@@ -222,6 +226,27 @@ struct TabRegistry::Impl::Page : content::WebContentsObserver, find_in_page::Fin
         navigation->GetNavigationId() != latest_navigation) return;
     pending_host = navigation->GetURL().host();
     owner->Queue(*this, BOAZ_HOST_PAGE_CHANGED);
+  }
+  // The renderer gets one script for this one document. An associated message sent here arrives before Chromium's own
+  // commit message, as SubresourceFilterAgent::ActivateForNextCommittedLoad relies on.
+  void ReadyToCommitNavigation(content::NavigationHandle* navigation) override {
+    if (!owner->callbacks.document_start || closing || navigation->IsSameDocument() ||
+        navigation->IsServedFromBackForwardCache() || navigation->IsPrerenderedPageActivation() ||
+        !(navigation->IsInPrimaryMainFrame() || navigation->IsInPrerenderedMainFrame())) return;
+    const auto origin = navigation->GetOriginToCommit();
+    if (!origin || origin->opaque() || !origin->GetURL().SchemeIsHTTPOrHTTPS()) return;
+    std::string script;
+    {
+      base::AutoReset<bool> guard(&owner->in_callback, true);
+      owner->callbacks.document_start(owner->callbacks.context, id, origin->Serialize().c_str(),
+          [](void* receiver, const char* script, size_t length) {
+            if (script && length <= 128 * 1024) static_cast<std::string*>(receiver)->assign(script, length);
+          }, &script);
+    }
+    if (script.empty() || !base::IsStringUTF8(script)) return;
+    mojo::AssociatedRemote<mojom::DocumentStart> renderer;
+    navigation->GetRenderFrameHost()->GetRemoteAssociatedInterfaces()->GetInterface(&renderer);
+    renderer->RunAtNextDocumentStart(*origin, script);
   }
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
     if (!navigation->IsInPrimaryMainFrame()) return;

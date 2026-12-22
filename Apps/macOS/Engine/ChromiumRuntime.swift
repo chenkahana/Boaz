@@ -30,6 +30,8 @@ final class ChromiumRuntime {
     var devToolsDockChanged: ((BoazHostWindow, String, String) -> Void)?
     var passwordSubmission: ((ChromiumEnginePageAdapter, ChromiumCapturedDocument, URL, String, String) -> Void)?
     var passwordFocus: ((ChromiumEnginePageAdapter, UInt64, ChromiumCapturedDocument?, CGRect) -> Void)?
+    /// The script a page's next document starts with, for its origin, or nil. Synchronous: Chromium commits right after.
+    var documentStart: ((ChromiumEnginePageAdapter, URL) -> String?)?
     var protectedMedia: ((BoazHostPage, UInt64, EngineProfileIdentity, ProtectedMediaService.KeySystem) -> Void)?
     /// A download began (not one already in the profile's history), once Chromium has named its file. Returns
     /// whether a window showed it; if none did, the next update of that download asks again.
@@ -240,6 +242,15 @@ final class ChromiumRuntime {
                     owner.menuCommand?(page, command, url, title)
                 }
             }
+        }
+        callbacks.document_start = { context, page, origin, receive, receiver in
+            guard let context, let receive, let origin = origin.flatMap({ URL(string: String(cString: $0)) }) else { return }
+            let script = MainActor.assumeIsolated { () -> String? in
+                let owner = Unmanaged<ChromiumRuntime>.fromOpaque(context).takeUnretainedValue()
+                guard !owner.stopped, let adapter = owner.pages[page] else { return nil }
+                return owner.documentStart?(adapter, origin)
+            }
+            script?.withCString { receive(receiver, $0, strlen($0)) }
         }
         callbacks.reopen_requested = { context in
             guard let context else { return }

@@ -1,0 +1,11 @@
+module boaz.mojom;
+
+import "url/mojom/origin.mojom";
+
+// Per main frame, implemented in the renderer.
+interface DocumentStart {
+  // Replaces any script still waiting. It runs in Boaz's isolated world if the
+  // next document is of `origin`, and is dropped otherwise. Send it at
+  // ReadyToCommitNavigation, just before the commit.
+  RunAtNextDocumentStart(url.mojom.Origin origin, string script);
+};
