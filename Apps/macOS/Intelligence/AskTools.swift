@@ -440,12 +440,15 @@ final class AskToolContext {
     }
 
     /// Every id this conversation issued for the page `id` names: its tab, and its page, state and history rows, at
-    /// the same address in the same profile.
-    func ids(ofSamePageAs id: String) -> Set<String> {
+    /// the same address in the same profile. `asListed` goes by the page a tab showed when it was listed, for what an
+    /// answer was built from; a tab listed with more than one page is then no other id's page.
+    func ids(ofSamePageAs id: String, asListed: Bool = false) -> Set<String> {
         let tabs = Dictionary(openTabs().map { ($0.id, $0) }) { first, _ in first }
         func address(_ target: AskTarget) -> (url: URL, profileID: String?)? {
             switch target {
             case .tab(let tabID):
+                if asListed, relisted.contains(tabID) { return nil }
+                if asListed, let page = listed[tabID]?.target { return address(page) }
                 guard let tab = tabs[tabID], let url = tab.url else { return nil }
                 return (url, tab.profileID)
             case .page(let url, _): return (url, space?.profileID)

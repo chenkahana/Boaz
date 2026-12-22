@@ -112,7 +112,7 @@ struct PageText {
       collect(best);
 
       var jsonLD = Array.from(document.querySelectorAll('script[type="application/ld+json"]'), function (s) { return s.textContent; })
-        .filter(function (t) { return t.length < 200000 && /"(https?:[^"]{2,4}schema[.]org[^"]{1,2})?Recipe"/.test(t); }).slice(0, 4);
+        .filter(function (t) { return t.length < 200000 && /"(https?:\\\\?[/]\\\\?[/]schema[.]org\\\\?[/])?Recipe"/.test(t); }).slice(0, 4);
 
       return JSON.stringify({ title: title, site: site, blocks: blocks, jsonLD: jsonLD });
     """

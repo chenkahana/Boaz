@@ -224,9 +224,9 @@ final class AskConversation {
         // A question about "it" is answered from it alone, not from another tab the turn listed.
         let referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier).map(\.id)
         let sources = referred.isEmpty ? context.heard
-            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0) }))
+            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0, asListed: true) }))
         if AskGrounding.isGrounded(raw, in: sources) {
-            let cited = AskGrounding.cited(by: raw, in: sources) { context.ids(ofSamePageAs: $0) }
+            let cited = AskGrounding.cited(by: raw, in: sources) { context.ids(ofSamePageAs: $0, asListed: true) }
             turns[index].chips = chips(for: raw, builtFrom: cited)
             turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
         } else {
@@ -443,7 +443,7 @@ final class AskConversation {
         }
         let ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
         for id in ids + cited {
-            let samePage = context.ids(ofSamePageAs: id)
+            let samePage = context.ids(ofSamePageAs: id, asListed: !ids.contains(id))
             guard !chips.contains(where: { samePage.contains($0.id) }),
                   ids.contains(id) || !context.isAmbiguous(id) else { continue }
             if !ids.contains(id), let page = context.listedPage(of: id) {
