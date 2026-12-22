@@ -29,7 +29,7 @@ public final class CloudKitSync {
     /// aren't offered again until the next launch. A type is cleared by its first upload that succeeds.
     public private(set) var refusedTypes: Set<SyncRecordType> = []
     /// The types a missing schema may refuse; any other refusal is an error.
-    static let refusableTypes: Set<SyncRecordType> = [.spaceRoute, .pageSummary]
+    nonisolated static let refusableTypes: Set<SyncRecordType> = [.spaceRoute, .pageSummary]
     public var refusesSpaceRoutes: Bool { refusedTypes.contains(.spaceRoute) }
     public var refusesPageSummaries: Bool { refusedTypes.contains(.pageSummary) }
     public let containerIdentifier: String
@@ -38,6 +38,7 @@ public final class CloudKitSync {
     @ObservationIgnored public var willStartEngine: (@MainActor () async -> Void)?
 
     @ObservationIgnored private let store: BoazStore
+    @ObservationIgnored private var sendFailures = SendFailures()
     @ObservationIgnored private var engine: CKSyncEngine?
     @ObservationIgnored private var container: CKContainer?
     @ObservationIgnored private var queueTask: Task<Void, Never>?
@@ -146,6 +147,7 @@ public final class CloudKitSync {
         // Picks up changes queued by the share extension or widgets: this process's observation can't see them.
         if let queue = try? store.pendingSyncChanges() { hand(queue) }
         status = .syncing
+        sendFailures = SendFailures()
         do {
             try await engine.fetchChanges()
             guard engine === self.engine else { return }
@@ -155,9 +157,36 @@ public final class CloudKitSync {
             // An error or a sign-out reported meanwhile stands.
             if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
         } catch {
+            if sendFailures.explain(error) {
+                // Not an error: those records stay queued (`refusedTypes`) and everything else was sent.
+                if engine === self.engine, case .syncing = status { status = .upToDate(.now) }
+                return
+            }
             Self.log.error("Sync failed: \(error, privacy: .public)")
             if engine === self.engine { status = .error(error.localizedDescription) }
         }
+    }
+
+    /// What `handleSent` saw since the current pass started, to tell a refusal from any other failed send.
+    struct SendFailures {
+        /// The exact saves iCloud refused because its schema lacks their type.
+        var refusedSaves: Set<CKRecord.ID> = []
+        /// A delete failed, so something the user removed is still in iCloud.
+        var hasFailedDeletes = false
+
+        /// Whether a thrown send error is about nothing but `refusedSaves`; an error that names no items never is.
+        func explain(_ error: any Error) -> Bool {
+            guard !hasFailedDeletes, let error = error as? CKError, error.code == .partialFailure,
+                  let items = error.partialErrorsByItemID, !items.isEmpty else { return false }
+            return items.keys.allSatisfy { ($0 as? CKRecord.ID).map(refusedSaves.contains) ?? false }
+        }
+    }
+
+    /// Whether iCloud refused a save because its schema has no such record type. CloudKit has no error code of its own
+    /// for this, only the server's message (recorded in #208), so anything else counts as an unexpected error.
+    nonisolated static func isMissingSchema(_ error: CKError, for type: SyncRecordType) -> Bool {
+        refusableTypes.contains(type)
+            && "\(error)".localizedCaseInsensitiveContains("Cannot create new type \(type.rawValue) in production schema")
     }
 
     /// The engine fetches only what it already knows changed (from a push, or the app coming to the front), so its
@@ -462,9 +491,10 @@ extension CloudKitSync: CKSyncEngineDelegate {
             case .quotaExceeded:
                 status = .error("iCloud storage is full.")
             default:
-                if let type = SyncMapping.parse(id)?.type, Self.refusableTypes.contains(type) {
+                if let type = SyncMapping.parse(id)?.type, Self.isMissingSchema(failure.error, for: type) {
                     Self.log.notice("\(type.rawValue, privacy: .public) upload refused: \(failure.error, privacy: .public)")
                     refusedTypes.insert(type)
+                    sendFailures.refusedSaves.insert(id)
                 } else {
                     report(failure.error)
                 }
@@ -480,6 +510,7 @@ extension CloudKitSync: CKSyncEngineDelegate {
             }
         } catch { report(error) }
         for (id, error) in sent.failedRecordDeletes where error.code != .unknownItem {
+            sendFailures.hasFailedDeletes = true
             Self.log.error("Delete of \(id.recordName, privacy: .private) failed: \(error, privacy: .public)")
         }
         if needsZone { engine.state.add(pendingDatabaseChanges: [.saveZone(CKRecordZone(zoneID: SyncMapping.zoneID))]) }

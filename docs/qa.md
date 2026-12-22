@@ -217,6 +217,11 @@ than by hoping the isolation holds.
   Boaz has no scripting dictionary or URL scheme for, so those two still drive System Events and are skipped by
   default (`perf.py all --include-accessibility-rows` to include them once granted; reported as
   "needs Accessibility grant (Chen)" otherwise).
+- **Real-site new tab, fixed 2026-12-22 (CK-88):** the timer used to stop at the first new title, which can be the
+  address Chromium shows until the page's own title arrives. It now waits for the page's own title. Treat real-site
+  numbers from before this date (0.36 s above, 1.82 s in the hosted 0.5.0 run) as lower bounds and don't compare
+  them with later runs. Local-page and 150-tab numbers match an exact title and are unaffected. Check without
+  opening Boaz: `python3 -m unittest discover -s Tools/perf -p 'test_*.py'`.
 - **Main window AX regression (#193):** with a separate Chromium development app and fresh fixed HOME, poll
   the app PID's `AXWindows` before opening any other window (`swift Tools/perf/window-wait.swift <pid> 15 --ax-main`).
   Require an `AXWindow` with `AXIdentifier=window.browser`

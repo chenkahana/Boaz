@@ -1,0 +1,20 @@
+# The iPhone app signed with your own Apple Developer team, for running it on your device. `make project` generates from
+# this file when the git-ignored Local.mk sets BOAZ_TEAM and BOAZ_PREFIX (CONTRIBUTING.md); otherwise it uses
+# project.yml alone. Only the app itself is included: iCloud sync, the extensions, AutoFill and the default browser
+# option need App IDs, an app group and an iCloud container registered to Boaz's own team.
+include:
+  - project.yml
+targets:
+  Boaz-iOS:
+    dependencies:REPLACE:
+      - package: BoazKit
+    # Generated under build/, so the checked-in entitlements stay as they are.
+    entitlements:REPLACE:
+      path: build/local/Boaz-iOS.entitlements
+      properties: {}
+    settings:
+      base:
+        DEVELOPMENT_TEAM: ${BOAZ_TEAM}
+        PRODUCT_BUNDLE_IDENTIFIER: ${BOAZ_PREFIX}.boaz
+        OTHER_SWIFT_FLAGS: $(inherited)
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited)

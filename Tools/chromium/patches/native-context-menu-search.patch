@@ -1,6 +1,6 @@
 --- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
 +++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
-@@ -1174,6 +1174,9 @@
+@@ -1181,6 +1181,9 @@
  #if BUILDFLAG(IS_MAC)
  // Boaz's Apple Intelligence item: Explain the selection, or Ask About This Page. A free id in the content range.
  constexpr int kBoazAskCommandId = 50900;
@@ -10,10 +10,11 @@
  // Longer URLs don't fit in a QR code that a phone camera reads reliably.
  constexpr size_t kBoazMaxQRCodeURLLength = 2048;
  
-@@ -1185,6 +1188,17 @@
+@@ -1191,6 +1194,17 @@
+   }
    NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
    return entry ? entry->GetURL() : GURL();
- }
++}
 +
 +// Inserts a Boaz item right after the first of `anchors` in the menu, or nowhere without one.
 +void InsertBoazItemAfter(ui::SimpleMenuModel& menu, std::initializer_list<int> anchors, int id,
@@ -24,11 +25,10 @@
 +      return;
 +    }
 +  }
-+}
+ }
  #endif
  
- }  // namespace
-@@ -1752,6 +1766,16 @@
+@@ -1759,6 +1773,16 @@
  
    KeepBoazItems(menu_model_, source_web_contents_);
  #if BUILDFLAG(IS_MAC)
@@ -45,7 +45,7 @@
    if (boaz::PageAssistantEnabled(source_web_contents_)) {
      if (menu_model_.GetItemCount()) {
        menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
-@@ -1831,8 +1855,8 @@
+@@ -1838,8 +1862,8 @@
  
  void RenderViewContextMenu::RecordUsedItem(int id) {
  #if BUILDFLAG(IS_MAC)
@@ -56,7 +56,7 @@
      return;
    }
  #endif
-@@ -3645,7 +3669,7 @@
+@@ -3673,7 +3697,7 @@
  
  bool RenderViewContextMenu::IsCommandIdEnabled(int id) const {
  #if BUILDFLAG(IS_MAC)
@@ -65,7 +65,7 @@
      return true;
    }
    if (boaz::NativeHostEnabled()) {
-@@ -4108,6 +4132,14 @@
+@@ -4136,6 +4160,14 @@
      boaz::AskAboutPage(source_web_contents_, params_.selection_text);
      return;
    }
@@ -80,7 +80,7 @@
    if (id == IDC_CONTENT_CONTEXT_OPENLINKOFFTHERECORD &&
        boaz::RunContextMenuCommand(source_web_contents_, id, params_.link_url, params_.link_text)) {
      return;
-@@ -4813,6 +4845,12 @@
+@@ -4841,6 +4873,12 @@
  }
  
  bool RenderViewContextMenu::ShouldOpenTextQueryInLens() const {

@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "purpose": "Direct Chromium source feasibility; runtime and distribution acceptance pending",
-  "chromium_version": "159.0.8154.34",
-  "archive_url": "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-159.0.8154.34-lite.tar.xz",
-  "archive_name": "chromium-159.0.8154.34-lite.tar.xz",
-  "archive_sha256": "94f39ec2a1d30b8c63d77501c095f90fbaeb466eb889d0e1eccf0f39462a742f",
-  "archive_root": "chromium-159.0.8154.34",
+  "chromium_version": "159.0.8154.113",
+  "archive_url": "https://commondatastorage.googleapis.com/chromium-browser-official/chromium-159.0.8154.113-lite.tar.xz",
+  "archive_name": "chromium-159.0.8154.113-lite.tar.xz",
+  "archive_sha256": "6248d775156777571ae91deea670242da0027395bdf8368a52bdfc774a7d3e6d",
+  "archive_root": "chromium-159.0.8154.113",
   "storage_root": "/Volumes/BoazBuild/cef/direct",
   "python": "/opt/homebrew/bin/python3.12"
 }
