@@ -24,12 +24,12 @@ final class SuiteThemeUITests: BoazUITestCase {
         entry.click()
         let dark = element("suiteTheme.choice.preset/nightshade")
         XCTAssertTrue(dark.waitForExistence(timeout: 8))
-        dark.click()
+        choose(dark)
         if let sheet = app.sheets.allElementsBoundByIndex.first(where: { $0.exists && !$0.frame.isEmpty }) {
             capture(sheet, "02 Boaz Mac Darcula chooser preview")
         }
         element("suiteTheme.apply").click()
-        XCTAssertNotEqual(entry.value as? String, "System")
+        XCTAssertTrue(wait(for: entry, toHaveValue: "Darcula (IntelliJ)"), "Apply didn't change the theme")
         XCTAssertEqual(before.value as? String, initialTint, "App theme replaced the saved Work Space tint")
         capture(work, "03 Boaz Mac themed chrome, original Work Space")
 
@@ -42,9 +42,31 @@ final class SuiteThemeUITests: BoazUITestCase {
         relaunchedEntry.click()
         let system = element("suiteTheme.choice.system")
         XCTAssertTrue(system.waitForExistence(timeout: 8))
-        system.click()
+        choose(system)
         element("suiteTheme.apply").click()
-        XCTAssertEqual(relaunchedEntry.value as? String, "System")
+        XCTAssertTrue(wait(for: relaunchedEntry, toHaveValue: "System"), "Apply didn't return to System")
+    }
+
+    /// Scrolls the chooser until the row is inside the sheet, clicks it and checks that it became the selection.
+    private func choose(_ row: XCUIElement) {
+        let sheet = app.sheets.firstMatch
+        let apply = element("suiteTheme.apply")
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        for _ in 0..<12 {
+            let top = sheet.frame.minY + 60, bottom = apply.frame.minY - 16
+            if row.frame.minY >= top, row.frame.maxY <= bottom { break }
+            sheet.scrollViews.firstMatch.scroll(byDeltaX: 0, deltaY: row.frame.maxY > bottom ? -80 : 80)
+        }
+        row.click()
+        XCTAssertTrue(wait(NSPredicate(format: "isEnabled == true"), on: apply), "\(row.identifier) wasn't selected")
+    }
+
+    private func wait(for element: XCUIElement, toHaveValue value: String) -> Bool {
+        wait(NSPredicate(format: "value == %@", value), on: element)
+    }
+
+    private func wait(_ predicate: NSPredicate, on element: XCUIElement) -> Bool {
+        XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: 5) == .completed
     }
 
     private func capture(_ element: XCUIElement, _ name: String) {

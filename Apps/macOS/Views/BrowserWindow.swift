@@ -76,8 +76,12 @@ struct BrowserWindow: View {
             }
             if !browser.sidebarVisible { PeekingSidebar(width: sidebarWidth) }
         }
+        #if BOAZ_CHROMIUM
+        // Only the Chromium download delegate drives flights. The idle layer would obscure WebKit's
+        // sidebar rows in accessibility hit testing, so don't mount it on that engine.
         .coordinateSpace(.named(DownloadFlight.space))
         .overlay { DownloadFlightLayer() }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityLabel(browser.isIncognito ? "Incognito window" : "Boaz window")
         .accessibilityIdentifier(browser.isIncognito ? "screen.incognito" : "screen.browser")
@@ -558,8 +562,15 @@ private struct EmptyContent: View {
             if let palette {
                 palette.ink(.background, contrast)
             } else if !browser.isIncognito {
-                RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.16), .clear],
-                               center: .center, startRadius: 0, endRadius: 520)
+                // Smoothstep opacity, sampled at quarter stops, avoids an abrupt edge on wide windows.
+                let opacity = scheme == .dark ? 0.22 : 0.16
+                RadialGradient(stops: [
+                    .init(color: style.tint.opacity(opacity), location: 0),
+                    .init(color: style.tint.opacity(opacity * 0.84375), location: 0.25),
+                    .init(color: style.tint.opacity(opacity * 0.5), location: 0.5),
+                    .init(color: style.tint.opacity(opacity * 0.15625), location: 0.75),
+                    .init(color: style.tint.opacity(0), location: 1)
+                ], center: .center, startRadius: 0, endRadius: 520)
             }
         }
         .motion(.emphasized, value: browser.currentSpace?.id)

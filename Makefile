@@ -16,9 +16,20 @@ UNSIGNED := CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
 ADHOC    := CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
             DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGN_ENTITLEMENTS=$(CURDIR)/Apps/macOS/BoazUITest.entitlements \
             BOAZ_BUNDLE_ID=com.chenkahana.boaz.uitest
+# Your own signing team and bundle ID prefix, for `make device` (CONTRIBUTING.md). Without Local.mk nothing changes.
+-include Local.mk
+export BOAZ_TEAM BOAZ_PREFIX
+ifneq ($(BOAZ_TEAM)$(BOAZ_PREFIX),)
+ifeq ($(and $(BOAZ_TEAM),$(BOAZ_PREFIX)),)
+$(error Set both BOAZ_TEAM and BOAZ_PREFIX in Local.mk)
+endif
+SPEC     := --spec project-local.yml
+endif
 XCB      := xcodebuild -project $(PROJECT) -derivedDataPath $(DERIVED) -quiet
 
 .DEFAULT_GOAL := help
+# Targets share one generated project and DerivedData, so `make -j` must not overlap them.
+.NOTPARALLEL:
 .PHONY: help bootstrap project kit kit-test automation-control-test tab-snapshots-test ios mac mac-dmg mac-webkit-dmg build device archive dmg uitest acceptance-uitest clean
 
 help: ## List the available targets
@@ -30,7 +41,7 @@ bootstrap: ## Check the toolchain, install XcodeGen if missing, generate the pro
 	@$(MAKE) --no-print-directory project
 
 project: ## Generate Boaz.xcodeproj from project.yml
-	xcodegen generate --quiet
+	xcodegen generate --quiet $(SPEC)
 
 kit: ## Build the BoazKit package
 	swift build --package-path Packages/BoazKit
@@ -72,7 +83,9 @@ device: project ## Install a signed Release build on a connected iPhone, syncing
 	$(XCB) -scheme Boaz-iOS -configuration Release -destination 'generic/platform=iOS' -allowProvisioningUpdates build
 	xcrun devicectl device install app --device $(DEVICE) $(DERIVED)/Build/Products/Release-iphoneos/Boaz.app
 
-archive: project ## Signed iPhone Release archive for App Store Connect, in build/archives (Mac is DMG only, no Mac archive)
+archive: ## Signed iPhone Release archive for App Store Connect, in build/archives (Mac is DMG only, no Mac archive)
+	@# Always from project.yml: an archive never uses Local.mk, even after `make device` in the same run.
+	@$(MAKE) --no-print-directory project SPEC=
 	xcodebuild archive -project $(PROJECT) -scheme Boaz-iOS -configuration Release \
 		-destination 'generic/platform=iOS' -archivePath $(ARCHIVES)/Boaz-iOS.xcarchive -allowProvisioningUpdates
 

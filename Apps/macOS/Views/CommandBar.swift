@@ -187,7 +187,7 @@ struct CommandBar: View {
                 .fill(.background.opacity(reduceTransparency ? 1 : Self.backing)))
             .overlay(RoundedRectangle(cornerRadius: Radius.panel, style: .continuous).strokeBorder(.white.opacity(0.35)))
             .shadow(color: tint.opacity(0.25), radius: 30)
-            .shadow(color: .black.opacity(0.25), radius: 40, y: 20)
+            .shadow(color: Theme.indigo(12).opacity(0.24), radius: 40, y: 20)
             .padding(.top, 110)
         }
         .accessibilityElement(children: .contain)
@@ -707,7 +707,8 @@ private struct SuggestionRow: View {
                 Image(systemName: isSearch ? "magnifyingglass" : "globe").frame(width: 20)
                 Text(label).lineLimit(1)
                 Spacer()
-                Text(isSearch ? "Search" : url.host() ?? "").font(.caption).foregroundStyle(.secondary)
+                Text(isSearch ? "Search" : url.host() ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .truncationMode(.middle)
             case .tab(let tab, let resume):
                 SiteMonogram(url: tab.url, tint: tint, size: 20)
                 Text(tab.title ?? tab.url?.host() ?? "New Tab").lineLimit(1)
