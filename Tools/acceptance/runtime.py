@@ -220,8 +220,7 @@ def reopen(run):
     run.check(len(kept) == 3, f'the library keeps the 3 tabs ({len(kept)} found)')
     # A tab saved without its page's title shows its address after a reopen, until it loads (#270).
     titles = [library_titles().get(SITE + p) for p in paths]
-    host = SITE.split('://')[1].split(':')[0]
-    run.check(all(title and title != host for title in titles), f'the library keeps the 3 tabs\' titles ({titles})')
+    run.check(titles == [f'Boaz fixture {p}' for p in paths], f'the library keeps the 3 tabs\' titles ({titles})')
     since = time.time()
     launch()
     port_token = automation()
