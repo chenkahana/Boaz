@@ -1134,6 +1134,17 @@
           "after": "1cba108d2e64818f2f05774b500e8aca2a2450182ed57385d0f56e07934694b2"
         }
       ]
+    },
+    {
+      "file": "patches/native-document-start.patch",
+      "sha256": "e98054ddda5c4efb1908593e991328feb5c70a0a18371d4eaf1407d8e7477dcc",
+      "files": [
+        {
+          "path": "chrome/renderer/chrome_content_renderer_client.cc",
+          "before": "8d80cc51f134809c6f030f37d0fd2dff8c490eb5272dd6802ff83c365b90011d",
+          "after": "be51f0276d5c7e6da8f41d4be4945f85e16c7b709e3d5c694fde1a6b9e379bd3"
+        }
+      ]
     }
   ]
 }
