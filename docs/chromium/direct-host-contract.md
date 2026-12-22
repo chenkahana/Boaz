@@ -75,8 +75,10 @@ Swift opens a profile's host window the first time one of its spaces shows in th
 
 ABI 56 also adds `BOAZ_MENU_SUMMARIZE_PAGE` to `menu_command`: the context menu's Summarize Page, beside Explain and Ask About This Page, which stay on `ask_about_page`.
 
-## ABI 61 document start (written, not built)
+## ABI 61 document start
 
 ABI 61 adds the `document_start` callback, so a site style is in place before its page first paints. At `ReadyToCommitNavigation` of a new http(s) document in a page's main frame (prerendered ones included), the host asks Swift for that document's script by its origin to commit, redirects followed. Swift answers with the one host's CSS; the profile's other styled hosts never leave the browser process. Pages restored from the back/forward cache and activated prerenders already have theirs and aren't asked.
 
 The host sends the script with that origin over an interface associated with the frame, so it arrives before Chromium's own commit message; `SubresourceFilterAgent.ActivateForNextCommittedLoad` relies on the same order. The renderer runs it once in Boaz's isolated world when the next document's root element exists, and drops it if that document has another origin. Swift still applies the style on the page's first event, which finds it in place, and covers pages Swift didn't know yet at the commit.
+
+Built incrementally on 159.0.8154.113 (`20261222T143127.218218Z.log`, 104 steps). Measured on that build, headless, with a test client of the host ABI in place of Boaz's Swift UI: 0 white frames on reload, link, cross-site and back, local pages and Wikipedia, 10 runs each. The Swift callback behind it is compiled but hasn't run in the app yet.

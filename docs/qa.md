@@ -125,7 +125,7 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
   dark page paints; gate is at most 2 for each navigation. Compare ordinary unstyled hosts, text/form/media
   contrast, fixed headers, dialogs and full-screen video. The preset inverts the page and leaves alone pages that
   mark themselves dark (`.dark`, `data-theme="dark"` and the like); a dark site with no such mark turns light.
-  It can only be offered once Chromium applies site styles at document start.
+  Offer it once it leaves such pages alone: with the Mac in dark mode it turned GitHub and DuckDuckGo light.
 - [ ] **Quick Window**: `open -a Boaz https://example.com` from Terminal opens it, File › New Quick Window
       opens it, and "Open in Boaz" moves the page into the main window.
 - [ ] **Import**: from Arc (use a copy of an Arc data folder, not your own), and from Chrome, Brave, Edge and Safari

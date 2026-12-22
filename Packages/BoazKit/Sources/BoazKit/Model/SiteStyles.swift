@@ -89,8 +89,8 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    /// Editor buttons. Keep Dark out until Chromium applies site styles at document start (#203): applied after the
-    /// commit, a white page can still show first.
+    /// Editor buttons. Keep Dark out until it leaves every page that is already dark alone (#203). A site that follows
+    /// the Mac into dark mode without marking its page comes out light.
     public static let offered: [SiteStylePreset] = [.hideCookieBanners, .biggerText]
 
     public var title: String {
