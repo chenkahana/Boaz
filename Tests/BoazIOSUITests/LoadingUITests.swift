@@ -48,7 +48,10 @@ final class LoadingUITests: XCTestCase {
     }
 
     func testBarAfterLoadFails() throws {
-        open("http://127.0.0.1:1/")
+        // Nothing listens there any more: the connection is refused.
+        let address = server.address("/gone")
+        server.stop()
+        open(address)
         XCTAssertTrue(app.buttons["Try Again"].firstMatch.waitForExistence(timeout: 30), "The load never failed")
         try useBar(stillLoading: false)
     }
