@@ -157,6 +157,15 @@ def library_urls():
             "SELECT url FROM sidebarItem WHERE kind = 'tab' AND deletedAt IS NULL AND url IS NOT NULL")}
 
 
+def library_titles():
+    db = SUPPORT / 'boaz.sqlite'
+    if not db.exists():
+        return {}
+    with sqlite3.connect(db) as connection:
+        return dict(connection.execute(
+            "SELECT url, title FROM sidebarItem WHERE kind = 'tab' AND deletedAt IS NULL AND url IS NOT NULL"))
+
+
 def agents_check(run, since, label):
     """Every page load since `since` ran in Chromium, and no request at all told the site it was Safari (must-have
     #1). Page loads are told apart by their Fetch Metadata: Boaz's icon fetch (URLSession) requests pages too."""
@@ -209,6 +218,9 @@ def reopen(run):
     quit_app(run, 'reopen')
     kept = {SITE + p for p in paths} & library_urls()
     run.check(len(kept) == 3, f'the library keeps the 3 tabs ({len(kept)} found)')
+    # A tab saved without its page's title shows its address after a reopen, until it loads (#270).
+    titles = [library_titles().get(SITE + p) for p in paths]
+    run.check(titles == [f'Boaz fixture {p}' for p in paths], f'the library keeps the 3 tabs\' titles ({titles})')
     since = time.time()
     launch()
     port_token = automation()

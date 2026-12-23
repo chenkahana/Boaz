@@ -27,9 +27,12 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 ## EasyList
 
-- Use: ad and tracker blocking rules, converted to WebKit content-blocker format in
-  [`Apps/Browser/easylist_min_content_blocker.json`](Apps/Browser/easylist_min_content_blocker.json)
-- Source: https://easylist.to
+- Use: ad and tracker blocking rules (EasyList and EasyPrivacy). The Chromium build blocks with them directly; the
+  WebKit builds get the same pinned lists converted to WebKit content-blocker format in
+  [`Apps/Browser/content_blocker.json`](Apps/Browser/content_blocker.json) by
+  [`Tools/chromium/build-webkit-rules.py`](Tools/chromium/build-webkit-rules.py)
+- Source: https://easylist.to (pinned versions in
+  [`Tools/chromium/adblock/lists.lock.json`](Tools/chromium/adblock/lists.lock.json))
 - License: [Creative Commons Attribution-ShareAlike 3.0](https://creativecommons.org/licenses/by-sa/3.0/), by
   the EasyList authors. The converted rule list is an adaptation and is distributed under the same license.
 

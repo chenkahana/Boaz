@@ -38,10 +38,12 @@ final class AskConversation {
         let opened: Bool
         /// Its device and space ("this Mac · Work", "your iPhone").
         var place: String?
+        /// The page an answer was built from: its tab may show another one by the time the chip is clicked.
+        var page: AskTarget?
     }
 
-    private func chip(_ id: String, _ title: String, opened: Bool) -> Chip {
-        Chip(id: id, title: title, opened: opened, place: context.place(of: id))
+    private func chip(_ id: String, _ title: String, opened: Bool, page: AskTarget? = nil) -> Chip {
+        Chip(id: id, title: title, opened: opened, place: context.place(of: id), page: page)
     }
 
     enum Surface { case commandBar, panel }
@@ -222,8 +224,10 @@ final class AskConversation {
         // A question about "it" is answered from it alone, not from another tab the turn listed.
         let referred = referent == nil ? [] : AskCarryOver.referents(of: question, in: earlier).map(\.id)
         let sources = referred.isEmpty ? context.heard
-            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0) }))
+            : AskGrounding.sources(context.heard, about: Set(referred.flatMap { context.ids(ofSamePageAs: $0, asListed: true) }))
         if AskGrounding.isGrounded(raw, in: sources) {
+            let cited = AskGrounding.cited(by: raw, in: sources) { context.ids(ofSamePageAs: $0, asListed: true) }
+            turns[index].chips = chips(for: raw, builtFrom: cited)
             turns[index].answer = AskAnswerText.naming(raw) { context.title(of: $0) }
         } else {
             // A time, price or date nothing in the turn holds: made up. The chips point at where to look instead;
@@ -289,7 +293,7 @@ final class AskConversation {
     /// left over from before New Chat would resolve against the new ledger.
     func open(_ chip: Chip) {
         guard turns.contains(where: { $0.chips.contains(chip) }) else { return }
-        context.reopen(id: chip.id)
+        context.reopen(id: chip.id, page: chip.page)
     }
 
     /// Ends the turn in flight at once, on the main actor, so a tool call that lands later does nothing. The
@@ -305,6 +309,7 @@ final class AskConversation {
         notice = nil
         session = nil
         context.ledger = AskLedger()
+        context.forgetListed()
     }
 
     // MARK: Session
@@ -430,16 +435,22 @@ final class AskConversation {
         return AskAnswerText.prompt(context: parts, question: question)
     }
 
-    /// What this turn opened or explicitly named; ranking alone is not evidence for a source chip.
-    private func chips(for answer: String) -> [Chip] {
+    /// What this turn opened, explicitly named or was built from; ranking alone is not evidence for a source chip.
+    private func chips(for answer: String, builtFrom cited: [String] = []) -> [Chip] {
         var chips: [Chip] = []
         if let opened = context.opened {
             chips.append(chip(context.ledger.issue(opened.target), opened.title, opened: true))
         }
         let ids = answer.matches(of: #/\b[TP][0-9]{1,3}\b/#).map { String($0.output) }
-        for id in ids {
-            guard !chips.contains(where: { $0.id == id }), let title = context.title(of: id) else { continue }
-            chips.append(chip(id, title, opened: false))
+        for id in ids + cited {
+            let samePage = context.ids(ofSamePageAs: id, asListed: !ids.contains(id))
+            guard !chips.contains(where: { samePage.contains($0.id) }),
+                  ids.contains(id) || !context.isAmbiguous(id) else { continue }
+            if !ids.contains(id), let page = context.listedPage(of: id) {
+                chips.append(chip(id, page.title, opened: false, page: page.target))
+            } else if let title = context.title(of: id) {
+                chips.append(chip(id, title, opened: false))
+            }
         }
         return Array(chips.prefix(4))
     }

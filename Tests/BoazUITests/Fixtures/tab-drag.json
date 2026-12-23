@@ -1,0 +1,69 @@
+{
+  "spaces": [
+    {
+      "id": "space-work",
+      "name": "Work",
+      "icon": "💼",
+      "palette": "sky",
+      "folders": [
+        {
+          "id": "folder-reading",
+          "title": "Reading List",
+          "children": [
+            {
+              "id": "folder-tab-1",
+              "title": "Article One",
+              "url": "data:text/html,<title>Article One</title><h1>Article One</h1>"
+            },
+            {
+              "id": "folder-tab-2",
+              "title": "Article Two",
+              "url": "data:text/html,<title>Article Two</title><h1>Article Two</h1>"
+            }
+          ]
+        }
+      ],
+      "pinned": [
+        {
+          "id": "pinned-docs",
+          "title": "Docs",
+          "url": "data:text/html,<title>Docs</title><h1>Docs</h1>"
+        },
+        {
+          "id": "pinned-playground",
+          "title": "Playground",
+          "url": "data:text/html,<title>Playground</title><h1>Playground</h1>"
+        }
+      ],
+      "today": [
+        {
+          "id": "today-a",
+          "title": "Tab A",
+          "url": "data:text/html,<title>Tab A</title><h1>Tab A</h1>"
+        },
+        {
+          "id": "today-b",
+          "title": "Tab B",
+          "url": "data:text/html,<title>Tab B</title><h1>Tab B</h1>"
+        },
+        {
+          "id": "today-c",
+          "title": "Tab C",
+          "url": "data:text/html,<title>Tab C</title><h1>Tab C</h1>"
+        },
+        {
+          "id": "today-d",
+          "title": "Tab D",
+          "url": "data:text/html,<title>Tab D</title><h1>Tab D</h1>"
+        }
+      ]
+    }
+  ],
+  "favorites": [
+    {
+      "id": "fav-1",
+      "title": "Fav A",
+      "url": "data:text/html,<title>Fav A</title><h1>Fav A</h1>"
+    }
+  ]
+}

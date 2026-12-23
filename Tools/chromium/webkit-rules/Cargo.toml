@@ -1,0 +1,20 @@
+[package]
+name = "boaz-webkit-rules"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Converts Boaz's pinned content-blocking rules.txt into WebKit content-blocker JSON for the WebKit builds."
+
+[[bin]]
+name = "boaz-webkit-rules"
+path = "src/main.rs"
+
+[dependencies]
+# Same pinned, patched source as the Mac engine (../vendor/adblock is staged by build-webkit-rules.py, exactly as
+# build-adblock.py stages it), so both platforms parse every rule the same way.
+adblock = { path = "../vendor/adblock", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "content-blocking"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[profile.release]
+panic = "abort"

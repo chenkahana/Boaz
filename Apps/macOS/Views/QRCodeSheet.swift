@@ -21,6 +21,7 @@ struct QRCodeSheet: View {
         VStack(spacing: 14) {
             if let image {
                 Image(nsImage: image).interpolation(.none).resizable().frame(width: 240, height: 240)
+                    .accessibilityLabel("QR code")
             } else {
                 ContentUnavailableView("Too Long for a QR Code", systemImage: "qrcode",
                     description: Text("This address has too many characters to fit in a QR code."))

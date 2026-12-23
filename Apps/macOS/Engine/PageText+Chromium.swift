@@ -1,4 +1,5 @@
 #if BOAZ_CHROMIUM
+import BoazKit
 import Foundation
 
 extension PageText {
@@ -6,6 +7,7 @@ extension PageText {
         struct Block: Decodable { let text: String? }
         let title: String
         let blocks: [Block]
+        let jsonLD: [String]
     }
 
     @MainActor
@@ -29,10 +31,12 @@ extension PageText {
             }
             var title = original.title
             var text = ""
+            var jsonLD: [String] = []
             let raw = try await ChromiumTextTransfer.read(from: page, body: extractionScript)
             guard unchanged() else { return nil }
             if let payload = try? JSONDecoder().decode(ChromiumPayload.self, from: Data(raw.utf8)) {
                 text = payload.blocks.compactMap(\.text).joined(separator: "\n")
+                jsonLD = payload.jsonLD
                 if title.isEmpty { title = payload.title }
             }
             if text.count < 400 {
@@ -46,7 +50,8 @@ extension PageText {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard unchanged(), !text.isEmpty else { return nil }
             let host = original.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? ""
-            return PageText(title: title.trimmingCharacters(in: .whitespacesAndNewlines), host: host, text: text)
+            return PageText(title: title.trimmingCharacters(in: .whitespacesAndNewlines), host: host,
+                            text: PageStructuredData.text(text, jsonLD: jsonLD))
     }
 }
 #endif

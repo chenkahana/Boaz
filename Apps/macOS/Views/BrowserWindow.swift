@@ -283,17 +283,27 @@ private struct AlternateShortcuts: View {
     }
 }
 
+/// The app theme may draw a plain Space, but never overwrites a saved background or a pinned appearance.
+@MainActor func suitePaletteForPlainSpace(_ space: Space?) -> SuitePalette? {
+    if let space, space.themeJSON != nil, !StarterLibrary.hasUntouchedAppearance(space) { return nil }
+    return SuiteThemeStore.shared.activePalette
+}
+
 /// Space gradient behind everything; incognito gets a dark violet wash.
 struct WindowBackdrop: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
     /// What the translucent gradient blurs: other windows, or for the peeking sidebar the page beneath it.
     var blending: NSVisualEffectView.BlendingMode = .behindWindow
 
     var body: some View {
         let style = SpaceStyle(browser.currentSpace, scheme: scheme)
-        Group {
-            if browser.isIncognito {
+        let palette = browser.isIncognito ? nil : suitePaletteForPlainSpace(browser.currentSpace)
+        return Group {
+            if let palette {
+                palette.ink(.background, contrast)
+            } else if browser.isIncognito {
                 LinearGradient(colors: [Color(white: 0.09), Color(red: 0.16, green: 0.12, blue: 0.3)],
                                startPoint: .top, endPoint: .bottom)
             } else {
@@ -301,9 +311,13 @@ struct WindowBackdrop: View {
             }
         }
         // A translucent theme lets the desktop's colors through: the lighter blur shows more of them.
-        .background(BlurredBackdrop(blending: blending,
-                                    material: !browser.isIncognito && style.opacity < 1 ? .fullScreenUI : .underWindowBackground,
-                                    dark: browser.isIncognito ? nil : style.dark))
+        .background {
+            if palette == nil {
+                BlurredBackdrop(blending: blending,
+                                material: !browser.isIncognito && style.opacity < 1 ? .fullScreenUI : .underWindowBackground,
+                                dark: browser.isIncognito ? nil : style.dark)
+            }
+        }
         .motion(.emphasized, value: browser.currentSpace)
     }
 }
@@ -502,11 +516,13 @@ private struct EmptyContent: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var hovering = false
 
     var body: some View {
         let style = SpaceStyle(browser.currentSpace, scheme: scheme)
-        VStack(spacing: 18) {
+        let palette = browser.isIncognito ? nil : suitePaletteForPlainSpace(browser.currentSpace)
+        return VStack(spacing: 18) {
             Group {
                 if browser.isIncognito {
                     Image(systemName: "eyeglasses").font(.system(size: 54, weight: .light))
@@ -515,6 +531,7 @@ private struct EmptyContent: View {
                 } else if let space = browser.currentSpace {
                     SpaceIcon(space: space, size: 54)
                     Text(space.title).font(.system(.title, design: .rounded, weight: .bold))
+                        .foregroundStyle(palette?.ink(.text, contrast) ?? .primary)
                 }
             }
             .id(browser.isIncognito ? "incognito" : browser.currentSpace?.id)
@@ -531,7 +548,7 @@ private struct EmptyContent: View {
                 }
                 .padding(.horizontal, 16).padding(.vertical, 11)
                 .frame(width: 340)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .modifier(EmptySearchChrome(palette: palette))
                 .scaleEffect(hovering && !reduceMotion ? 1.02 : 1)
             }
             .buttonStyle(.plain)
@@ -542,7 +559,9 @@ private struct EmptyContent: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             // A wash of the space's colour so an empty window still feels like that space.
-            if !browser.isIncognito {
+            if let palette {
+                palette.ink(.background, contrast)
+            } else if !browser.isIncognito {
                 // Smoothstep opacity, sampled at quarter stops, avoids an abrupt edge on wide windows.
                 let opacity = scheme == .dark ? 0.22 : 0.16
                 RadialGradient(stops: [
@@ -555,6 +574,15 @@ private struct EmptyContent: View {
             }
         }
         .motion(.emphasized, value: browser.currentSpace?.id)
+    }
+}
+
+private struct EmptySearchChrome: ViewModifier {
+    let palette: SuitePalette?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let palette { content.modifier(SuiteChromeSurface(palette: palette, shape: Capsule())) }
+        else { content.glassEffect(.regular.interactive(), in: .capsule) }
     }
 }
 

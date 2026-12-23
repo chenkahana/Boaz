@@ -101,7 +101,7 @@ Both apps render pages with WebKit. Shared glue in `Apps/Browser` handles:
   process ended, or after a relaunch) is put back there, retrying while the site renders. Kept per tab for a week in
   `Page States.json` in Application Support; private tabs' only in memory.
 
-Platform specifics live in each app: on iPhone, cookie-banner declining, the reader view, pull to refresh and the
+Platform specifics live in each app: on iPhone, declining or hiding cookie banners, the reader view, pull to refresh and the
 navigation policy; on Mac, the sidebar window, split view, command bar, rebindable shortcuts and Chrome extensions
 ([extensions.md](extensions.md)).
 

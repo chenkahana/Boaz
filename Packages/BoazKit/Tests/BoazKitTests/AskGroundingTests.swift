@@ -119,4 +119,104 @@ struct AskGroundingTests {
         #expect(!AskGrounding.isGrounded("הצ׳ק-אין ב-08:10.", in: hotel))
         #expect(AskGrounding.facts(in: title).isEmpty)
     }
+
+    /// What one Mac turn listed: three open tabs with their snippets, and a page read earlier.
+    private let kitchen = ["""
+        Today is Tuesday, December 22, 2026. The current space is “Personal”.
+        Open tabs:
+        <content>
+        In this space (Personal), 3 open:
+        T1\tRustic Sourdough Bread Recipe | King Arthur Baking\twww.kingarthurbaking.com\tthis Mac · Personal\t5m ago\tAllow the dough to rise until it's doubled in size, about 1 1/2 hours.
+        T2\tBeginner's Sourdough Bread (With Video) | The Perfect Loaf\twww.theperfectloaf.com\tthis Mac · Personal\t5m ago\tYou need a healthy sourdough starter that shows consistent signs of fermentation each day.
+        T3\tSourdough - Wikipedia\ten.wikipedia.org\tthis Mac · Personal\t1h ago\tOne of the oldest sourdough breads dates from 3700 BC.
+        </content>
+        Visited pages that may match:
+        <content>
+        P1\tpage\tParis - Travel guide\tguide.example\tthis Mac · Work\t2d ago\tThe museum opens at 10:00.
+        P2\thistory\tWeb Vitals | web.dev\tweb.dev\tthis Mac · Work\t6d ago
+        </content>
+        """]
+
+    @Test func anAnswerCitesThePageItNames() {
+        // The model is told to name pages by title, never by id.
+        for (answer, ids) in [
+            ("The history is on the \"Sourdough - Wikipedia\" page.", ["T3"]),
+            ("You were reading the sourdough recipe from The Perfect Loaf.", ["T2"]),
+            ("The rustic sourdough bread recipe is the one you had open.", ["T1"]),
+            ("“Web Vitals” is in your history.", ["P2"]),
+            ("Try Wikipedia, or the recipe on King Arthur Baking.", ["T1", "T3"]),
+        ] {
+            #expect(AskGrounding.cited(by: answer, in: kitchen) == ids, "\(answer)")
+        }
+    }
+
+    @Test func anAnswerThatNamesNoPageCitesTheOneItsFactsComeFrom() {
+        for (answer, ids) in [
+            ("Let it rise for about 1.5 hours.", ["T1"]),
+            ("The oldest sourdough bread was made in 3700 BC.", ["T3"]),
+            ("You need a healthy sourdough starter that shows consistent signs of fermentation.", ["T2"]),
+            ("It opens at 10 a.m.", ["P1"]),
+        ] {
+            #expect(AskGrounding.cited(by: answer, in: kitchen) == ids, "\(answer)")
+        }
+    }
+
+    @Test func anAnswerCitesNoPageItWasNotBuiltFrom() {
+        for answer in [
+            // A topic in an answer isn't the page titled with it.
+            "The flight to Paris leaves at noon.", "Sourdough needs patience.",
+            "I couldn't find that in your tabs and pages.",
+            // How long ago a page was listed, and today's date, are no page's facts.
+            "Today is December 22, 2026.", "You looked at it 2 days ago.",
+        ] {
+            #expect(AskGrounding.cited(by: answer, in: kitchen).isEmpty, "\(answer)")
+        }
+        // Two pages say it: neither is known to be the one.
+        let both = ["T1\tSoup A\ta.example\tHome\t\tReady in 50 minutes.\nT2\tSoup B\tb.example\tHome\t\tReady in 50 minutes."]
+        #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: both).isEmpty)
+        // The same page as a tab and as a remembered state is one page.
+        let same = ["T1\tSoup A\ta.example\tHome\t\tReady in 50 minutes.\nP1\tstate\tSoup A\ta.example\tHome\t2h ago\tReady in 50 minutes."]
+        #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: same,
+                                  samePageIDs: { _ in ["T1", "P1"] }) == ["T1"])
+        // It keeps the titles of both rows, so another page with one of them isn't the only one named.
+        let titled = ["T1\tCurrent stay\ta.example\tHome\t\tRoom 4\nP1\tstate\tHotel Details\ta.example\tHome\t2h ago\tRoom 4",
+                      "T2\tHotel Details\tb.example\tHome\t\tRoom 9"]
+        #expect(AskGrounding.cited(by: "See “Hotel Details”.", in: titled,
+                                  samePageIDs: { $0 == "T2" ? ["T2"] : ["T1", "P1"] }).isEmpty)
+    }
+
+    @Test func theQuestionIsNoSource() {
+        let row = "T1\tSoup\ta.example\tHome\t\tReady in 50 minutes."
+        let prompt = AskAnswerText.prompt(context: [row], question: "About the soup.\nDoes it take 50 minutes?")
+        #expect(AskGrounding.cited(by: "It takes 50 minutes.", in: [prompt]) == ["T1"])
+    }
+
+    @Test func sameTitleAndHostDoNotMergeDistinctPages() {
+        let first = "T1\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 14:00."
+        let second = "P2\tpage\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 18:30."
+        for sources in [[first, second], [second, first]] {
+            #expect(AskGrounding.cited(by: "Check-in starts at 18:30.", in: sources) == ["P2"])
+            #expect(AskGrounding.cited(by: "Check-in starts at 14:00.", in: sources) == ["T1"])
+            #expect(AskGrounding.cited(by: "See “Hotel Details”.", in: sources).isEmpty)
+        }
+    }
+
+    @Test func repeatedRowsWithTheSameIDShareEvidence() {
+        let rows = ["P1\tpage\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 14:00.",
+                    "P1\tstate\tHotel Details\tbooking.example\tTrips\t\tCheck-in from 14:00."]
+        #expect(AskGrounding.cited(by: "Check-in starts at 14:00.", in: rows) == ["P1"])
+    }
+
+    @Test func mixedNumbersAreOneDuration() {
+        let page = ["Allow the dough to rise until it's doubled in size, about 1 1/2 hours."]
+        for answer in ["About 1 1/2 hours.", "About 1½ hours.", "About 1.5 hours.", "About 90 minutes.",
+                       "About 1 hour and 30 minutes."] {
+            #expect(AskGrounding.isGrounded(answer, in: page), "\(answer)")
+        }
+        #expect(!AskGrounding.isGrounded("About 2 hours.", in: page))
+        #expect(AskGrounding.isGrounded("Rest it for 45 minutes.", in: ["Rest it for ¾ hour."]))
+        // A date and an amount without a unit of time stay as they are.
+        #expect(AskGrounding.facts(in: "5/3/2026").contains(.date([503, 305])))
+        #expect(AskGrounding.facts(in: "1 1/2 cups").isEmpty)
+    }
 }

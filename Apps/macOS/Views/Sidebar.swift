@@ -15,26 +15,6 @@ nonisolated enum SidebarDrag {
     /// Boaz's own drag type: only Boaz reads it, so another app never sees the item's id.
     static let itemType = UTType(exportedAs: "com.chenkahana.boaz.sidebar-item")
 
-    /// A dragged row or tile: the item for drops inside Boaz, and its page's address for Notes, Mail, Finder or
-    /// another browser.
-    struct Item: Transferable {
-        let payload: String
-        let url: URL?
-
-        init(_ item: SidebarItem) {
-            payload = SidebarDrag.payload(item)
-            url = item.url
-        }
-
-        static var transferRepresentation: some TransferRepresentation {
-            DataRepresentation(exportedContentType: SidebarDrag.itemType) { Data($0.payload.utf8) }
-            ProxyRepresentation { $0.url ?? URL(string: "about:blank")! }
-                .exportingCondition { $0.url != nil }
-            ProxyRepresentation { $0.url?.absoluteString ?? "" }
-                .exportingCondition { $0.url != nil }
-        }
-    }
-
     /// Reads a drop's provider: Boaz's own item when it carries one, else its text (a link from another app).
     /// `loadTransferable` takes the first type the provider lists, which for a sidebar row is its address, so a
     /// dragged tab would open again as a link instead of moving.
@@ -134,7 +114,8 @@ struct SidebarView: View {
 
     var body: some View {
         // The space's own appearance (`SpaceStyle.colorScheme(of:)`), whatever the system's.
-        let appearance = browser.isIncognito ? scheme : SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
+        let appPalette = browser.isIncognito ? nil : suitePaletteForPlainSpace(browser.currentSpace)
+        let appearance = browser.isIncognito ? scheme : appPalette?.colorScheme ?? SpaceStyle.colorScheme(of: browser.currentSpace) ?? scheme
         let style = SpaceStyle(browser.currentSpace, scheme: browser.isIncognito ? .dark : appearance,
                                solid: reduceTransparency)
         VStack(alignment: .leading, spacing: 8) {
@@ -170,6 +151,7 @@ struct SidebarView: View {
             SidebarBottomBar()
         }
         .coordinateSpace(.named(TileDrag.space))
+        .background { RowDragReader(drag: tileDrag) }
         .overlay(alignment: .topLeading) { TileGhost(tint: style.tint) }
         .environment(tileDrag)
         .accessibilityElement(children: .contain)
@@ -183,12 +165,13 @@ struct SidebarView: View {
         .environment(\.colorScheme, appearance)
         .environment(\.pageColorScheme, scheme)
         // Incognito's text is always white on its violet, whatever space it falls back to.
-        .environment(\.glassBeadsOnDark, browser.isIncognito || style.lightInk)
+        .environment(\.glassBeadsOnDark, browser.isIncognito || (appPalette.map { $0.scheme == .dark } ?? style.lightInk))
         .environment(\.sidebarTextSize, textSize)
         // `.secondary` below is the second style: dimmer text and icons that still read at 4.5:1. Increase Contrast
         // takes the system's label color.
-        .foregroundStyle(browser.isIncognito ? .white : contrast == .increased ? style.highContrastForeground : style.foreground,
-                         browser.isIncognito ? Color(white: 0.78) : style.secondaryOnFills)
+        .foregroundStyle(browser.isIncognito ? .white : appPalette?.ink(.text, contrast) ??
+                         (contrast == .increased ? style.highContrastForeground : style.foreground),
+                         browser.isIncognito ? Color(white: 0.78) : appPalette?.ink(.muted, contrast) ?? style.secondaryOnFills)
         .glassPanel(glassPanelShape, space: browser.currentSpace, incognito: browser.isIncognito)
         .background {
             HorizontalSwipeReader { dx in
@@ -313,6 +296,7 @@ private struct HistoryButton: View {
 private struct AddressPill: View {
     @Environment(BrowserState.self) private var browser
     @Environment(\.sidebarTextSize) private var textSize
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var hovering = false
     @State private var showsProgress = false
 
@@ -324,14 +308,19 @@ private struct AddressPill: View {
 
     var body: some View {
         let url = browser.activeURL
-        Button { browser.commandMode = browser.activeTab == nil ? .newTab : .currentTab } label: {
+        let palette = browser.isIncognito ? nil : SuiteThemeStore.shared.activePalette
+        return Button { browser.commandMode = browser.activeTab == nil ? .newTab : .currentTab } label: {
             HStack(spacing: 6) {
                 if browser.activeIsSecure {
                     Image(systemName: "lock.fill").font(.system(size: ChromeType(base: textSize).scaled(10))).foregroundStyle(.secondary)
+                } else if url == nil, let palette {
+                    Image(systemName: "magnifyingglass").font(.system(size: ChromeType(base: textSize).scaled(11)))
+                        .foregroundStyle(palette.ink(.accent, contrast))
+                        .accessibilityHidden(true)
                 }
                 Text(url?.host()?.replacingOccurrences(of: "www.", with: "") ?? "Search or enter address")
                     .font(SidebarStyle.rowFont(size: textSize))
-                    .foregroundStyle(url == nil ? .secondary : .primary)
+                    .foregroundStyle(palette?.ink(url == nil ? .muted : .accent, contrast) ?? (url == nil ? .secondary : .primary))
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if hovering, url != nil {
@@ -348,9 +337,12 @@ private struct AddressPill: View {
                 }
             }
             .padding(.horizontal, 12).frame(height: SidebarStyle.rowHeight)
-            .background { GlassBead(shape: Capsule(), raised: false).brightness(hovering ? 0.03 : 0) }
+            .background {
+                if palette == nil { GlassBead(shape: Capsule(), raised: false).brightness(hovering ? 0.03 : 0) }
+            }
+            .modifier(SuiteChromeSurface(palette: palette, shape: Capsule()))
             .overlay(alignment: .bottom) {
-                if showsProgress { PillProgress().padding(.horizontal, 10).transition(.opacity) }
+                if showsProgress { PillProgress(palette: palette).padding(.horizontal, 10).transition(.opacity) }
             }
             .clipShape(Capsule())
             .contentShape(Rectangle())
@@ -373,16 +365,19 @@ private struct AddressPill: View {
 /// the line stays still.
 private struct PillProgress: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+    let palette: SuitePalette?
 
     var body: some View {
-        GeometryReader { proxy in
+        let fill = palette.map { AnyShapeStyle($0.ink(.accent, contrast)) } ?? AnyShapeStyle(Theme.glow)
+        return GeometryReader { proxy in
             let width = proxy.size.width
             if reduceMotion {
-                Capsule().fill(Theme.glow).opacity(0.6)
+                Capsule().fill(fill).opacity(palette == nil ? 0.6 : 1)
             } else {
                 TimelineView(.animation) { context in
                     let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
-                    Capsule().fill(Theme.glow)
+                    Capsule().fill(fill)
                         .frame(width: width * 0.35)
                         .offset(x: width * 1.35 * phase - width * 0.35)
                 }
@@ -400,20 +395,28 @@ private struct PillProgress: View {
 /// lane under the pointer (Favorites, the space's Pinned or its Today) opens a slot: in Favorites where the pointer
 /// is, so the other tiles make room; in Pinned and Today at the top. On release the copy flies into the slot and
 /// settles flat, and the tab takes its place. Over nothing, the slot is the tile's own cell again.
+///
+/// A row of the list is held the same way (`RowDragReader` picks it up): its slot opens between the rows
+/// (`SidebarRows`). Past the sidebar's edge a held row becomes a system drag, for other windows and apps.
 @MainActor @Observable private final class TileDrag {
-    enum Lane: Equatable { case favorites(Int), pinned, today }
-    static let space = "sidebar.tileDrag"
+    enum Lane: Equatable {
+        case favorites(Int), pinned, today
+        case rows(SidebarRows.Aim)
+    }
+    nonisolated static let space = "sidebar.tileDrag"
     /// Team-board's slot and flight curves.
     static let slotMotion = Animation.timingCurve(0.45, 0, 0.2, 1, duration: 0.3)
     static let flight = Animation.timingCurve(0.45, 0, 0.1, 1, duration: 0.32)
 
     struct Held {
         let tab: SidebarItem
-        /// Its cell when it was lifted.
-        let home: Int
+        /// Its cell, or its place in the list, when it was lifted.
+        let home: Lane
         /// Where the pointer took it, from the tile's top left.
         let grip: CGSize
         let size: CGSize
+
+        var isRow: Bool { if case .rows = home { true } else { false } }
     }
 
     private(set) var held: Held?
@@ -421,6 +424,10 @@ private struct PillProgress: View {
     private(set) var pointer: CGPoint = .zero
     private(set) var target: Lane?
     private(set) var flying = false
+    /// A held row carried past the sidebar's edge, as a system drag.
+    private(set) var away = false
+    /// How far the list scrolls each frame, while a row is held near its top or bottom.
+    private(set) var scrollStep: Double = 0
     /// The hand's sideways speed (pt a frame) and when it last moved, for the copy's tilt.
     private(set) var speed: CGFloat = 0
     private(set) var moved = Date.distantPast
@@ -434,6 +441,11 @@ private struct PillProgress: View {
     /// Each favorite's tile, by tab id: where a press picks one up. The gesture lives on the grid, which stays while
     /// the held tile's cell closes; on the tile it would end with it.
     @ObservationIgnored var tiles: [String: CGRect] = [:]
+    /// Each row of the list, by item id, and the tops of the first pinned and the first Today row.
+    @ObservationIgnored var rows: [String: CGRect] = [:]
+    @ObservationIgnored var pinnedTop: CGFloat = 0
+    @ObservationIgnored var todayTop: CGFloat = 0
+    @ObservationIgnored weak var browser: BrowserState?
     /// Favorites less the held one, for the grid's slots.
     @ObservationIgnored private var others = 0
     /// When the last one landed: the release that dropped it is no click.
@@ -442,10 +454,16 @@ private struct PillProgress: View {
     /// A click on a tile, unless it ends a drag.
     var acceptsClicks: Bool { held == nil && Date.now.timeIntervalSince(dropped) > 0.25 }
 
-    /// Where the held tile would land now; its own cell while the pointer is over no lane.
-    var lane: Lane? { held.map { target ?? .favorites($0.home) } }
+    /// Where the held tile would land now; its own cell while the pointer is over no lane. Or where a system drag
+    /// over the list would.
+    var lane: Lane? { target ?? held?.home }
+    /// The gap open in the list, and the closed or empty folder a drop would go in instead.
+    var gap: SidebarRows.Gap? { if case .rows(let aim) = lane { aim.gap } else { nil } }
+    var into: String? { if case .rows(let aim) = lane { aim.into } else { nil } }
+    /// How the slots move. With Reduce Motion the list's gap just appears.
+    var motion: Animation? { held?.isRow != false && Motion.reduceMotion ? nil : Self.slotMotion }
 
-    func lift(_ tab: SidebarItem, home: Int, of count: Int, frame: CGRect, at start: CGPoint) {
+    func lift(_ tab: SidebarItem, home: Lane, of count: Int, frame: CGRect, at start: CGPoint) {
         guard held == nil else { return }
         held = Held(tab: tab, home: home, grip: CGSize(width: start.x - frame.minX, height: start.y - frame.minY),
                     size: frame.size)
@@ -463,28 +481,53 @@ private struct PillProgress: View {
         speed = speed * 0.6 + (point.x - pointer.x) / frames * 0.4
         pointer = point
         moved = now
+        aim(at: point)
+    }
+
+    /// Opens the slot for a pointer at `point`: a held one's, or a system drag's over the list.
+    func aim(at point: CGPoint) {
+        guard !flying else { return }
+        pointer = point
+        if held?.isRow != false, case let step = SidebarRows.scrollStep(at: point.y, top: list.minY, bottom: list.maxY),
+           step != scrollStep { scrollStep = step }
         let lane = lane(at: point)
         if lane != target {
-            withAnimation(Self.slotMotion) { target = lane }
+            withAnimation(motion) { target = lane }
             Haptics.slotChanged.play()
+        }
+    }
+
+    /// The pointer left the list, or a system drag landed there: `landing` puts its row in the gap's place.
+    func leave(landing: (() -> Void)? = nil) {
+        scrollStep = 0
+        var transaction = Transaction(animation: motion)
+        transaction.disablesAnimations = landing != nil
+        withTransaction(transaction) {
+            landing?()
+            target = nil
+            if landing != nil { settle() }
         }
     }
 
     /// The copy flies into the open slot; `land` then moves the tab there, in the same frame the copy goes away.
     func drop(reduceMotion: Bool, land: @escaping (SidebarItem, Lane) -> Void) {
-        guard let held, let lane, !flying else { return }
+        guard let held, let lane, !flying, !away else { return }
         flying = true
+        scrollStep = 0
         // A row is shorter than a tile: the copy lands on the row's leading end, centered on it.
+        let landing = into.flatMap { rows[$0] } ?? slot
         let origin = switch lane {
-        case .favorites: slot.origin
-        case .pinned, .today: CGPoint(x: slot.minX, y: slot.midY - held.size.height / 2)
+        case .favorites where !held.isRow: slot.origin
+        default: CGPoint(x: landing.minX, y: landing.midY - held.size.height / 2)
         }
         dropped = .now
         let finish = { [self] in
-            var quiet = Transaction()
-            quiet.disablesAnimations = true
+            // In a folder, the gap left open closes.
+            var quiet = Transaction(animation: motion)
+            quiet.disablesAnimations = into == nil
             withTransaction(quiet) {
-                land(held.tab, lane)
+                // Back where it was: nothing to save.
+                if lane != held.home { land(held.tab, lane) }
                 self.held = nil
                 target = nil
                 flying = false
@@ -506,7 +549,86 @@ private struct PillProgress: View {
         }
     }
 
+    // MARK: Rows
+
+    /// Lifts the row at `start`, if there is one.
+    func liftRow(at start: CGPoint) {
+        guard let browser, var row = row(at: start), var frame = rows[row.id] else { return }
+        // A private tab's title stays off its card, as off its row.
+        if browser.isPrivate(row) { row.title = nil }
+        // The whole row, its buttons too.
+        frame.size.width = list.maxX - frame.minX
+        let count = browser.model.favorites(profileID: browser.currentSpace?.profileID).count
+        lift(row, home: .rows(.init(gap: lists.lazy.compactMap { $0.lifting(row.id).home }.first)), of: count + 1,
+             frame: frame, at: start)
+    }
+
+    func row(at point: CGPoint) -> SidebarItem? {
+        guard let browser, list.contains(point),
+              let id = lists.lazy.flatMap(\.ids).first(where: { id in
+                  rows[id].map { $0.minY <= point.y && point.y < $0.maxY && point.x < $0.maxX } == true
+              }) else { return nil }
+        return browser.model.item(id) ?? browser.incognitoTabs.first { $0.id == id }
+    }
+
+    /// Escape: the row flies back to where it was, once its gap has opened there again.
+    func putBack() {
+        guard held != nil, !flying, !away else { return }
+        leave()
+        Task {
+            try? await Task.sleep(for: .milliseconds(30))
+            drop(reduceMotion: Motion.reduceMotion) { _, _ in }
+        }
+    }
+
+    /// The held row goes on as a system drag, its gap still open where it was, until `settle`.
+    func carryOut() {
+        away = true
+        leave()
+    }
+
+    /// The system drag of a held row is over.
+    func settle() {
+        guard away else { return }
+        withAnimation(motion) {
+            held = nil
+            target = nil
+            away = false
+        }
+    }
+
+    /// The lists on screen: Pinned and Today, or an Incognito window's tabs.
+    private var lists: [SidebarRows] {
+        guard let browser else { return [] }
+        guard !browser.isIncognito else { return [SidebarRows(browser.incognitoTabs, in: "", of: Sidebar())] }
+        guard let space = browser.currentSpace else { return [] }
+        let model = browser.model
+        return [(SidebarItem.ContainerKind.pinned, model.pinnedItems(in: space)),
+                (.unpinned, model.sidebar.today(in: space.id, onDevice: model.deviceID))].compactMap { kind, items in
+            model.sidebar.container(kind, in: space.id).map {
+                SidebarRows(items, in: $0.id, of: model.sidebar, groups: kind == .unpinned)
+            }
+        }
+    }
+
+    /// Where a row would land: Favorites, or a gap in Pinned or Today, whichever side of the divider the pointer is on.
+    private func rowLane(at point: CGPoint) -> Lane? {
+        guard let browser, !browser.isIncognito else { return nil }
+        let folder = held?.tab.kind == .folder
+        if held != nil, !folder, grid.insetBy(dx: -6, dy: -8).contains(point) { return .favorites(cell(at: point)) }
+        let lists = lists
+        guard lists.count == 2, list.minY <= point.y, point.y <= list.maxY else { return nil }
+        let inToday = point.y >= today.minY
+        var rows = lists[inToday ? 1 : 0]
+        if let held { rows = rows.lifting(held.tab.id) }
+        var current: SidebarRows.Aim?
+        if case .rows(let aim) = lane { current = aim }
+        let offset = (point.y - (inToday ? todayTop : pinnedTop)) / (SidebarStyle.rowHeight + SidebarStyle.rowSpacing)
+        return .rows(rows.aim(at: offset, from: current, nests: !(folder && inToday)))
+    }
+
     private func lane(at point: CGPoint) -> Lane? {
+        guard held?.isRow == false else { return rowLane(at: point) }
         if grid.insetBy(dx: -6, dy: -8).contains(point) { return .favorites(cell(at: point)) }
         if pinned.intersection(list).contains(point) { return .pinned }
         if today.intersection(list).contains(point) { return .today }
@@ -530,18 +652,25 @@ private struct TileGhost: View {
     let tint: Color
 
     var body: some View {
-        if let held = drag.held {
-            TimelineView(.animation(paused: drag.flying || reduceMotion)) { context in
+        if let held = drag.held, !drag.away {
+            TimelineView(.animation(paused: drag.flying || held.isRow || reduceMotion)) { context in
                 let origin = CGPoint(x: drag.pointer.x - held.grip.width, y: drag.pointer.y - held.grip.height)
                 // Solid, as a held card is: the rows it passes over don't show through.
-                FavoriteFace(tab: held.tab, tint: tint, active: false)
-                    .frame(width: held.size.width, height: held.size.height)
-                    .background(Color(nsColor: .windowBackgroundColor),
-                                in: RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous))
+                Group {
+                    if held.isRow {
+                        RowCard(item: held.tab, tint: tint, size: held.size)
+                    } else {
+                        FavoriteFace(tab: held.tab, tint: tint, active: false)
+                            .frame(width: held.size.width, height: held.size.height)
+                            .background(Color(nsColor: .windowBackgroundColor),
+                                        in: RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous))
+                    }
+                }
                     .shadow(color: .black.opacity(drag.flying ? 0.12 : 0.28), radius: drag.flying ? 4 : 14, y: drag.flying ? 2 : 9)
-                    .scaleEffect(drag.flying ? 1 : 1.06, anchor: UnitPoint(x: held.grip.width / held.size.width,
+                    // A row is nearly as wide as the sidebar: it lifts a little and stays level.
+                    .scaleEffect(drag.flying ? 1 : held.isRow ? 1.02 : 1.06, anchor: UnitPoint(x: held.grip.width / held.size.width,
                                                                          y: held.grip.height / held.size.height))
-                    .rotationEffect(.degrees(drag.flying ? 0 : tilt(at: context.date)))
+                    .rotationEffect(.degrees(drag.flying || held.isRow ? 0 : tilt(at: context.date)))
                     .offset(x: origin.x, y: origin.y)
             }
             .allowsHitTesting(false)
@@ -555,6 +684,32 @@ private struct TileGhost: View {
         guard !reduceMotion else { return 0 }
         let decay = pow(0.85, max(date.timeIntervalSince(drag.moved) * 60, 0))
         return Double(max(-3, min(3, 1.2 + drag.speed * decay * 0.35)))
+    }
+}
+
+/// A held row's copy: its icon and title on a card.
+private struct RowCard: View {
+    @Environment(\.sidebarTextSize) private var textSize
+    let item: SidebarItem
+    let tint: Color
+    let size: CGSize
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if item.kind == .folder {
+                FolderGlyph(folder: item).frame(width: 18)
+            } else {
+                SiteMonogram(url: item.url, tint: tint, size: 18)
+            }
+            Text(item.title ?? (item.kind == .folder ? "Folder" : item.url?.host() ?? "New Tab"))
+                .font(SidebarStyle.rowFont(size: textSize)).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 8)
+        .frame(width: size.width, height: size.height)
+        .background(Color(nsColor: .windowBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous))
     }
 }
 
@@ -617,7 +772,7 @@ private struct FavoritesGrid: View {
                     if drag.held == nil, drag.acceptsClicks,
                        let home = favorites.firstIndex(where: { drag.tiles[$0.id]?.contains(value.startLocation) == true }),
                        let frame = drag.tiles[favorites[home].id] {
-                        drag.lift(favorites[home], home: home, of: favorites.count, frame: frame, at: value.startLocation)
+                        drag.lift(favorites[home], home: .favorites(home), of: favorites.count, frame: frame, at: value.startLocation)
                     }
                     drag.follow(value.location)
                 }
@@ -654,6 +809,9 @@ private struct FavoritesGrid: View {
             return cells
         }
         var cells = favorites.map(Cell.tile)
+        // A row held over the grid, or a system drag.
+        var incoming = incoming
+        if case .favorites(let index) = drag.lane { incoming = index }
         if let incoming { cells.insert(.slot, at: min(incoming, cells.count)) }
         return cells
     }
@@ -803,21 +961,96 @@ private struct LaneSlot: View {
     }
 }
 
-/// Moves a dropped favorite into the lane it landed in: a cell of Favorites, or the top of the space's Pinned or Today.
+/// Moves a dropped favorite into the lane it landed in: a cell of Favorites, or the top of the space's Pinned or
+/// Today. A dropped row goes in its gap, or in the folder under it.
 @MainActor
 private func land(_ tab: SidebarItem, in lane: TileDrag.Lane, of space: Space?, model: MacModel) {
     switch lane {
     case .favorites(let cell):
-        let favorites = model.favorites(profileID: tab.profileID)
-        guard let box = tab.parentID, favorites.firstIndex(where: { $0.id == tab.id }) != cell else { return }
+        let profileID = space?.profileID ?? tab.profileID
+        let favorites = model.favorites(profileID: profileID)
+        guard let box = model.sidebar.favoritesContainer(profileID: profileID),
+              favorites.firstIndex(where: { $0.id == tab.id }) != cell else { return }
         let others = favorites.filter { $0.id != tab.id }
-        model.move(tab.id, into: box, before: cell < others.count ? others[cell].id : nil)
+        model.move(tab.id, into: box.id, before: cell < others.count ? others[cell].id : nil)
     case .pinned, .today:
         guard let space,
               let box = model.sidebar.container(lane == .pinned ? .pinned : .unpinned, in: space.id) else { return }
         let first = lane == .pinned ? model.pinnedItems(in: space).first
             : model.sidebar.today(in: space.id, onDevice: model.deviceID).first
         model.move(tab.id, into: box.id, before: first?.id)
+    case .rows(let aim):
+        guard let place = place(of: aim, model: model) else { return }
+        model.move(tab.id, into: place.parent, before: place.before)
+    }
+}
+
+/// Where a drop in the list goes: the gap, or last in the folder under the pointer, which opens.
+@MainActor
+private func place(of aim: SidebarRows.Aim, model: MacModel) -> SidebarRows.Gap? {
+    guard let id = aim.into else { return aim.gap }
+    if let folder = model.item(id), !folder.isExpanded { model.toggleExpanded(folder) }
+    return .init(parent: id, before: nil)
+}
+
+/// A level of the list, with the held row taken out and the gap open where it would land.
+private struct RowList: View {
+    @Environment(TileDrag.self) private var drag
+    let items: [SidebarItem]
+    let parent: String
+    let depth: Int
+    let tint: Color
+
+    private enum Cell: Identifiable {
+        case row(SidebarItem), gap
+        var id: String { if case .row(let item) = self { item.id } else { "sidebar.gap" } }
+    }
+
+    private var cells: [Cell] {
+        var cells = items.filter { $0.id != drag.held?.tab.id }.map(Cell.row)
+        if let gap = drag.gap, gap.parent == parent {
+            cells.insert(.gap, at: cells.firstIndex { $0.id == gap.before } ?? cells.count)
+        }
+        return cells
+    }
+
+    var body: some View {
+        ForEach(cells) { cell in
+            switch cell {
+            case .row(let item): ItemRow(item: item, depth: depth, tint: tint)
+            case .gap:
+                RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
+                    // Only room, while the drop would go in a folder.
+                    .fill(tint.opacity(drag.into == nil ? 0.14 : 0))
+                    .strokeBorder(tint.opacity(drag.into == nil ? 0.55 : 0), lineWidth: 1.5)
+                    .frame(height: SidebarStyle.rowHeight)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.slot = $0 }
+                    .padding(.leading, CGFloat(depth) * 14)
+                    .transition(.identity)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+/// A system drag over the list: a link from another app, a tab from another window, or a row carried out of this one
+/// and back. The gap follows it as it does a held row.
+private struct IncomingRow: DropDelegate {
+    let drag: TileDrag
+    let perform: ([NSItemProvider], SidebarRows.Aim) -> Bool
+
+    func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [SidebarDrag.itemType, .plainText, .url]) }
+    /// A sidebar tab moves; a link from another app is copied, so its source keeps it.
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        drag.aim(at: CGPoint(x: info.location.x + drag.list.minX, y: info.location.y + drag.list.minY))
+        guard drag.target != nil else { return DropProposal(operation: .cancel) }
+        return DropProposal(operation: info.hasItemsConforming(to: [SidebarDrag.itemType]) ? .move : .copy)
+    }
+    func dropExited(info: DropInfo) { drag.leave() }
+
+    func performDrop(info: DropInfo) -> Bool {
+        guard case .rows(let aim) = drag.target else { return false }
+        return perform(info.itemProviders(for: [SidebarDrag.itemType, .plainText, .url]), aim)
     }
 }
 
@@ -831,10 +1064,13 @@ private struct SpaceColumn: View {
     let tint: Color
     // Unused directly; held only so a Live Folders toggle in Settings redraws this space right away.
     @AppStorage private var liveFoldersEnabled: Bool
-    @State private var pinnedTargeted = false
-    @State private var todayTargeted = false
+    @State private var scroll = ScrollPosition()
+    /// How far the list is scrolled, and how far it can be.
+    @State private var scrolled = Scrolled()
     /// Rows continue below the visible list (a short window): the last one fades so the list reads as scrollable.
     @State private var moreBelow = false
+    /// Kept out of the view's updates: it changes with every frame of a scroll.
+    private final class Scrolled { var y: CGFloat = 0, end: CGFloat = 0 }
     private static let laneInset = EdgeInsets(top: 0, leading: -4, bottom: 0, trailing: -4)
 
     init(space: Space, tint: Color) {
@@ -855,13 +1091,11 @@ private struct SpaceColumn: View {
                 // Pinned and Today are the lanes a held favorite can land in (`TileDrag`).
                 VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
                     SpaceHeader(space: space)
-                        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                            guard let pinnedBox else { return false }
-                            return dropItems(payloads, into: pinnedBox.id, before: pinned.first?.id, model: model, browser: browser)
-                        } isTargeted: { pinnedTargeted = $0; if $0 { Haptics.slotChanged.play() } }
-                        .overlay(alignment: .bottom) { if pinnedTargeted { InsertionLine(tint: tint) } }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TileDrag.space)).maxY } action: {
+                            drag.pinnedTop = $0 + SidebarStyle.rowSpacing
+                        }
                     LaneSlot(lane: .pinned)
-                    ForEach(pinned) { ItemRow(item: $0, depth: 0, tint: tint) }
+                    RowList(items: pinned, parent: pinnedBox?.id ?? "", depth: 0, tint: tint)
                 }
                 .background { LaneHighlight(tint: tint, on: drag.lane == .pinned, inset: Self.laneInset) }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.pinned = $0 }
@@ -870,29 +1104,56 @@ private struct SpaceColumn: View {
                     // Clear shows while there's a tab to archive, not for empty groups alone.
                     TodayDivider(space: space,
                                  hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)
-                        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                            guard let todayBox else { return false }
-                            return dropItems(payloads, into: todayBox.id, before: today.first?.id, model: model, browser: browser)
-                        } isTargeted: { todayTargeted = $0; if $0 { Haptics.slotChanged.play() } }
-                        .overlay(alignment: .bottom) { if todayTargeted { InsertionLine(tint: tint) } }
                     NewTabRow()
-                    LaneSlot(lane: .today)
-                    ForEach(today) { ItemRow(item: $0, depth: 0, tint: tint) }
-                    Color.clear
-                        .frame(height: 80)
-                        .contentShape(Rectangle())
-                        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                            guard let todayBox else { return false }
-                            return dropItems(payloads, into: todayBox.id, before: nil, model: model, browser: browser)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TileDrag.space)).maxY } action: {
+                            drag.todayTop = $0 + SidebarStyle.rowSpacing
                         }
+                    LaneSlot(lane: .today)
+                    RowList(items: today, parent: todayBox?.id ?? "", depth: 0, tint: tint)
+                    // Room to drop a tab last.
+                    Color.clear.frame(height: 80)
                 }
                 .background { LaneHighlight(tint: tint, on: drag.lane == .today, inset: Self.laneInset) }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.today = $0 }
             }
             .animation(SidebarStyle.motion, value: pinned.map(\.id) + today.map(\.id))
-            .animation(TileDrag.slotMotion, value: drag.lane)
+            .animation(drag.motion, value: drag.lane)
         }
+        .scrollPosition($scroll)
         .scrollIndicators(.never)
+        .onDrop(of: [SidebarDrag.itemType, .plainText, .url], delegate: IncomingRow(drag: drag) { providers, aim in
+            if let held = drag.held {
+                drag.leave { if .rows(aim) != held.home { land(held.tab, in: .rows(aim), of: space, model: model) } }
+                Haptics.dropAccepted.play()
+                return true
+            }
+            drag.leave {}
+            guard let place = place(of: aim, model: model) else { return false }
+            for provider in providers {
+                SidebarDrag.load(provider) { drop in
+                    dropItems([drop], into: place.parent, before: place.before, inSpace: space.id, model: model, browser: browser)
+                }
+            }
+            return !providers.isEmpty
+        })
+        // Held near the top or bottom, the list scrolls under the pointer.
+        .task(id: drag.scrollStep) {
+            while drag.scrollStep != 0, !Task.isCancelled {
+                let y = min(max(scrolled.y + drag.scrollStep, 0), scrolled.end)
+                if y != scrolled.y {
+                    scroll.scrollTo(y: y)
+                    drag.aim(at: drag.pointer)
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        .onScrollGeometryChange(for: CGRect.self) { geometry in
+            CGRect(x: 0, y: geometry.contentOffset.y, width: 0,
+                   height: max(geometry.contentSize.height - geometry.containerSize.height, 0))
+        } action: { _, now in
+            scrolled.y = now.minY
+            scrolled.end = now.height
+        }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.list = $0 }
         // The 80 pt drop area under the last row doesn't count as more.
         .onScrollGeometryChange(for: Bool.self) { geometry in
@@ -1059,22 +1320,10 @@ private struct NewTabRow: View {
     }
 }
 
-private struct InsertionLine: View {
-    let tint: Color
-    var body: some View {
-        Capsule().fill(tint).frame(height: 2).padding(.horizontal, 8)
-    }
-}
-
 /// An expanded empty group's one dim row, a place to drop tabs. VoiceOver skips it: the group says it's empty.
 private struct EmptyGroupRow: View {
-    @Environment(MacModel.self) private var model
-    @Environment(BrowserState.self) private var browser
     @Environment(\.sidebarTextSize) private var textSize
-    let group: SidebarItem
     let depth: Int
-    let tint: Color
-    @State private var targeted = false
     /// Lines the text up with a row's title: the icon column (18) and the gap after it (8).
     private static let titleInset: CGFloat = 18 + 8
 
@@ -1085,23 +1334,17 @@ private struct EmptyGroupRow: View {
             .lineLimit(1)
             .padding(.leading, 8 + Self.titleInset + CGFloat(depth) * 14)
             .frame(maxWidth: .infinity, minHeight: SidebarStyle.rowHeight, alignment: .leading)
-            .overlay {
-                if targeted { RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(tint, lineWidth: 2) }
-            }
-            .contentShape(Rectangle())
-            .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-                dropItems(payloads, into: group.id, before: nil, model: model, browser: browser)
-            } isTargeted: { targeted = $0; if $0 { Haptics.slotChanged.play() } }
             .accessibilityHidden(true)
     }
 }
 
 // MARK: Rows
 
-/// A pinned or Today row; folders expand in place. Drop on a tab inserts above it, on a folder moves inside.
+/// A pinned or Today row; folders expand in place. Drop between rows inserts there, on a folder moves inside.
 struct ItemRow: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
+    @Environment(TileDrag.self) private var drag
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sidebarTextSize) private var textSize
@@ -1113,8 +1356,10 @@ struct ItemRow: View {
     @State private var hovering = false
     /// The selection is on its way to this row: its ink waits for it, then crossfades.
     @State private var awaitingSelection = false
-    @State private var targeted = false
     @State private var choosingIcon = false
+
+    /// A folder under the pointer that a drop would go in.
+    private var targeted: Bool { drag.into == item.id }
 
     /// This tab's status in its live folder, if it is one of a live folder's tabs.
     private var liveStatus: LiveFolderState.ItemStatus?? {
@@ -1131,8 +1376,8 @@ struct ItemRow: View {
             row
             if item.kind == .folder && item.isExpanded {
                 let children = model.sidebar.children(of: item.id)
-                ForEach(children) { ItemRow(item: $0, depth: depth + 1, tint: tint) }
-                if isGroup && children.isEmpty { EmptyGroupRow(group: item, depth: depth + 1, tint: tint) }
+                RowList(items: children, parent: item.id, depth: depth + 1, tint: tint)
+                if isGroup && children.isEmpty { EmptyGroupRow(depth: depth + 1) }
             }
         }
     }
@@ -1171,6 +1416,11 @@ struct ItemRow: View {
             .opacity(liveStatus??.isDraft == true && !active ? 0.55 : 1)
             .padding(.leading, 8 + CGFloat(depth) * 14)
             .frame(maxHeight: .infinity)
+            // Where a press can pick the row up: not on its buttons.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { frame in
+                let indent = CGFloat(depth) * 14
+                drag.rows[item.id] = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
+            }
             .sidebarPress(onMouseDown: item.kind == .tab && browser.commandMode == nil, action: open)
             .accessibilityLabel(spokenTitle)
             .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
@@ -1244,32 +1494,15 @@ struct ItemRow: View {
         // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one already
         // unloaded leaves Pinned.
         .onMiddleClick(item.kind == .tab && browser.commandMode == nil ? { browser.middleClick(item) } : nil)
-        .overlay(alignment: item.kind == .folder ? .center : .top) {
-            if targeted {
-                if item.kind == .folder {
-                    RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(tint, lineWidth: 2)
-                } else {
-                    InsertionLine(tint: tint).offset(y: -1)
-                }
-            }
+        .overlay {
+            if targeted { RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(tint, lineWidth: 2) }
         }
         .contentShape(Rectangle())
         #if BOAZ_CHROMIUM
-        .modifier(ChromiumTabPreview(tabID: item.id, title: item.title, url: item.url, enabled: item.kind == .tab))
+        .modifier(ChromiumTabPreview(tabID: item.id, title: item.title, url: item.url, enabled: item.kind == .tab && drag.held == nil))
         #endif
         .onHover { inside in withAnimation(SidebarStyle.motion) { hovering = inside } }
         .animation(SidebarStyle.motion, value: active)
-        .draggable(SidebarDrag.Item(item)) {
-            Label(title, systemImage: item.kind == .folder ? "folder" : "globe")
-                .padding(6).background(.regularMaterial, in: .rect(cornerRadius: Radius.icon))
-        }
-        .dropDestination(for: SidebarDrag.Drop.self) { payloads, _ in
-            if item.kind == .folder {
-                if !item.isExpanded { model.toggleExpanded(item) }
-                return dropItems(payloads, into: item.id, before: nil, model: model, browser: browser)
-            }
-            return dropItems(payloads, into: item.parentID ?? "", before: item.id, model: model, browser: browser)
-        } isTargeted: { targeted = $0; if $0 { Haptics.slotChanged.play() } }
         // Spring-loaded, as in Finder: a dragged tab held over a closed folder opens it.
         .task(id: targeted) {
             guard targeted, item.kind == .folder, !item.isExpanded else { return }
@@ -1289,6 +1522,8 @@ struct ItemRow: View {
 
     private func open() {
         if item.kind == .folder {
+            // Not the release that dropped it.
+            guard drag.acceptsClicks else { return }
             withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) }
         } else if NSEvent.modifierFlags.contains(.shift) {
             browser.openInSplit(item)
@@ -1477,6 +1712,7 @@ struct TabMenu: View {
 
 private struct IncognitoColumn: View {
     @Environment(BrowserState.self) private var browser
+    @Environment(TileDrag.self) private var drag
     @Environment(\.sidebarTextSize) private var textSize
 
     var body: some View {
@@ -1488,10 +1724,11 @@ private struct IncognitoColumn: View {
                 }
                 .padding(.horizontal, 8).frame(height: SidebarStyle.rowHeight)
                 NewTabRow()
-                ForEach(browser.incognitoTabs) { ItemRow(item: $0, depth: 0, tint: Theme.violet) }
+                RowList(items: browser.incognitoTabs, parent: "", depth: 0, tint: Theme.violet)
             }
         }
         .scrollIndicators(.never)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.list = $0 }
     }
 }
 
@@ -1686,8 +1923,8 @@ extension View {
 }
 
 extension View {
-    /// A sidebar row or tile's click. Not a `Button`: a button inside a `draggable` view claims the mouse-down, so
-    /// drags started on it failed and a click that moved a pixel was lost. A tap gesture leaves the drag to `draggable`.
+    /// A sidebar row or tile's click. Not a `Button`, which claims the mouse-down: drags started on it failed and a
+    /// click that moved a pixel was lost.
     /// `onMouseDown` acts as the button goes down, as Chrome and Arc switch tabs, instead of on release; the drag
     /// still starts from the same press.
     func sidebarPress(onMouseDown: Bool = false, action: @escaping () -> Void) -> some View {
@@ -1733,6 +1970,125 @@ private struct MouseDownReader: NSViewRepresentable {
                 action()
                 return event
             }
+        }
+    }
+}
+
+/// Picks up a row of the list and carries it (`TileDrag`): a press that travels 4 pt lifts it, Escape puts it back, and
+/// past the sidebar's edge it goes on as a system drag, for other windows and apps. It reads the window's events rather
+/// than a gesture's: a system drag starts from one, and the row that was pressed is gone while it's held.
+private struct RowDragReader: NSViewRepresentable {
+    @Environment(BrowserState.self) private var browser
+    let drag: TileDrag
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView(drag: drag)
+        updateNSView(view, context: context)
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {
+        drag.browser = browser
+        view.enabled = context.environment.sidebarAcceptsClicks
+        view.textSize = context.environment.sidebarTextSize
+    }
+
+    final class ReaderView: NSView, NSDraggingSource {
+        let drag: TileDrag
+        var enabled = true
+        var textSize = SidebarStyle.defaultTextSize
+        private var pressed: CGPoint?
+        private var monitor: Any?
+        /// Itself, for as long as its system drag lasts: the sidebar can close meanwhile.
+        private var carrying: ReaderView?
+
+        init(drag: TileDrag) {
+            self.drag = drag
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        /// As SwiftUI's coordinates, which the rows' frames are in.
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+            pressed = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown]) {
+                [weak self] event in self?.handle(event) == true ? nil : event
+            }
+        }
+
+        /// True to keep the event from everything else.
+        private func handle(_ event: NSEvent) -> Bool {
+            guard let window, event.window === window else { return false }
+            let point = convert(event.locationInWindow, from: nil)
+            switch event.type {
+            case .leftMouseDown:
+                // Control-click is the context menu.
+                let ready = enabled && drag.browser?.commandMode == nil && drag.held == nil && !event.modifierFlags.contains(.control)
+                    && window.attachedSheet == nil
+                pressed = ready && drag.row(at: point) != nil ? point : nil
+            case .leftMouseDragged:
+                guard let pressed else { return false }
+                if drag.held == nil {
+                    guard hypot(point.x - pressed.x, point.y - pressed.y) >= 4 else { return false }
+                    drag.liftRow(at: pressed)
+                }
+                if bounds.insetBy(dx: -12, dy: -12).contains(point) { drag.follow(point) } else { carryOut(event) }
+            case .leftMouseUp:
+                guard pressed != nil else { return false }
+                pressed = nil
+                let browser = drag.browser
+                let space = browser?.currentSpace
+                drag.drop(reduceMotion: Motion.reduceMotion) { tab, lane in
+                    if let browser { land(tab, in: lane, of: space, model: browser.model) }
+                }
+            case .keyDown:
+                guard event.keyCode == 53, pressed != nil, drag.held != nil else { return false }
+                pressed = nil
+                drag.putBack()
+                return true
+            default: break
+            }
+            return false
+        }
+
+        /// The row as a system drag: the item for Boaz's other windows, its page's address for everything else.
+        private func carryOut(_ event: NSEvent) {
+            pressed = nil
+            guard let held = drag.held, let browser = drag.browser else { return }
+            let item = NSPasteboardItem()
+            item.setData(Data(SidebarDrag.payload(held.tab).utf8), forType: .init(SidebarDrag.itemType.identifier))
+            if let url = held.tab.url {
+                item.setString(url.absoluteString, forType: url.isFileURL ? .fileURL : .URL)
+                item.setString(url.absoluteString, forType: .string)
+            }
+            let tint = SpaceStyle(browser.currentSpace, scheme: .light).tint
+            let card = ImageRenderer(content: RowCard(item: held.tab, tint: tint, size: held.size)
+                .environment(\.sidebarTextSize, textSize)
+                .environment(\.colorScheme, effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light))
+            card.scale = window?.backingScaleFactor ?? 2
+            let point = convert(event.locationInWindow, from: nil)
+            let dragged = NSDraggingItem(pasteboardWriter: item)
+            dragged.setDraggingFrame(CGRect(origin: CGPoint(x: point.x - held.grip.width, y: point.y - held.grip.height),
+                                            size: held.size), contents: card.nsImage)
+            carrying = self
+            drag.carryOut()
+            beginDraggingSession(with: [dragged], event: event, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication ? [.copy, .link, .generic, .move] : [.copy, .link]
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            drag.settle()
+            carrying = nil
         }
     }
 }

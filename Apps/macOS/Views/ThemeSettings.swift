@@ -13,6 +13,14 @@ struct ThemeSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                SuiteThemeSettingsRow()
+            } header: {
+                Text("Appearance")
+            } footer: {
+                Text("App themes leave saved Space backgrounds and websites unchanged.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("App Icon") { AppIconSettings() }
             Section {
                 if model.sidebar.spaces.isEmpty {

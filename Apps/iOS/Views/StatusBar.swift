@@ -74,20 +74,20 @@ final class DeviceStatus {
 }
 
 /// The unfolded inner screen held upright: the system squeezes its status into a ring in the top corner there, so
-/// Boaz draws a bar across the top as other iPhones have, in the page's top edge color: time and network on the
-/// left, the battery on the right.
+/// Boaz draws the bar other iPhones have across the top, in the page's top edge color: the time on the left; signal,
+/// network and battery on the right.
 struct PortraitStatusBar: View {
     let site: SiteColor?
 
     var body: some View {
-        HStack(spacing: 6) {
-            StatusClock().padding(.trailing, 2)
-            NetworkIndicator()
+        HStack(spacing: 7) {
+            StatusClock()
             Spacer(minLength: 8)
+            NetworkIndicator()
             BatteryIndicator()
         }
-        .font(.system(size: 15, weight: .semibold))
-        .padding(.horizontal, 26)
+        .font(.system(size: 17, weight: .semibold))
+        .padding(.horizontal, 30)
         .frame(height: 34)
         .padding(.top, 14)
         .frame(maxWidth: .infinity)
@@ -135,46 +135,53 @@ struct NetworkIndicator: View {
     }
 }
 
-/// The battery as iOS draws it: a body filled to the charge, green while charging, yellow in Low Power Mode, red
-/// when low, with a bolt while plugged in and the percentage beside it.
+/// The battery as iOS draws it: a body filled to the charge with the percentage inside, green while charging, yellow in
+/// Low Power Mode, red when low, with a bolt after the number while plugged in.
 struct BatteryIndicator: View {
+    @Environment(\.colorScheme) private var colorScheme
     private let status = DeviceStatus.shared
 
     var body: some View {
         let level = status.batteryLevel ?? 1
         let plugged = status.batteryState == .charging || status.batteryState == .full
-        HStack(spacing: 4) {
-            if let percent = status.batteryLevel {
-                Text(Double(percent), format: .percent.precision(.fractionLength(0))).monospacedDigit()
-            }
-            HStack(spacing: 1.5) {
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(.primary.opacity(0.35))
-                    GeometryReader { proxy in
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(fill(level: level, plugged: plugged))
-                            .frame(width: max(3, proxy.size.width * CGFloat(level)))
-                    }
-                    if plugged {
-                        Image(systemName: "bolt.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.25), radius: 0.5)
-                            .frame(maxWidth: .infinity)
-                    }
+        HStack(spacing: 1) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(.primary.opacity(0.35))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(fill(level: level, plugged: plugged)).frame(width: 25 * CGFloat(level))
                 }
-                .frame(width: 25, height: 12)
-                UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 1.5,
-                                       topTrailingRadius: 1.5)
-                    .fill(.primary.opacity(0.35))
-                    .frame(width: 1.5, height: 4)
-            }
+                .clipShape(.rect(cornerRadius: 4, style: .continuous))
+                .overlay {
+                    HStack(spacing: 0) {
+                        if let percent = status.batteryLevel {
+                            Text(Int((percent * 100).rounded()), format: .number.grouping(.never))
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        if plugged { Image(systemName: "bolt.fill").font(.system(size: 7, weight: .bold)) }
+                    }
+                    .foregroundStyle(numberColor(plugged: plugged, level: level))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                }
+                .frame(width: 25, height: 13)
+            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 1.5,
+                                   topTrailingRadius: 1.5)
+                .fill(.primary.opacity(0.35))
+                .frame(width: 1.5, height: 4)
         }
         .animation(.smooth(duration: 0.3), value: level)
         .animation(.smooth(duration: 0.2), value: plugged)
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(plugged: plugged))
+    }
+
+    /// Legible on the fill: white on green and red, black on yellow, and the page's own color cut out of the plain fill.
+    private func numberColor(plugged: Bool, level: Float) -> Color {
+        if plugged { return .white }
+        if status.lowPower { return .black }
+        if level <= 0.2 { return .white }
+        return colorScheme == .dark ? .black : .white
     }
 
     private func fill(level: Float, plugged: Bool) -> AnyShapeStyle {

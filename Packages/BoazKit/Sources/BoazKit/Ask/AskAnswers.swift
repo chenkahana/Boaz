@@ -181,8 +181,7 @@ public enum AskClearMatch {
     }
 
     static func shortTitle(_ title: String) -> String {
-        let flat = title.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        return flat.count > 80 ? String(flat.prefix(79)) + "…" : flat
+        title.split(whereSeparator: \.isWhitespace).joined(separator: " ").clipped(to: 80)
     }
 
     static func words(_ text: String) -> [String] {
@@ -249,7 +248,7 @@ public enum AskAnswerText {
     /// The prompt of one turn: the context, fenced, then the question. The fence opens with an English line, so a
     /// prompt made of little but page text still passes Apple Intelligence's language check on English questions.
     public static func prompt(context: [String], question: String) -> String {
-        "\(contextLead)\n\(contextStart)\n\(context.joined(separator: "\n\n"))\n\(contextEnd)\n\n\(questionLead) \(question)"
+        "\(contextLead)\n\(contextStart)\n\(context.joined(separator: "\n\n"))\n\(questionStart) \(question)"
     }
 
     /// How every prompt starts, for `prewarm(promptPrefix:)`: the next turn starts with its tokens cached.
@@ -259,6 +258,8 @@ public enum AskAnswerText {
     static let contextStart = "<context>"
     static let contextEnd = "</context>"
     static let questionLead = "Question:"
+    /// Where a prompt's context ends and its question starts.
+    static let questionStart = "\(contextEnd)\n\n\(questionLead)"
 
     /// The answer without any part of the prompt the model repeated: the fenced context, any `<content>` block, and
     /// leading lines of the prompt (the date, the space, the listings, the question), when they hold at least one

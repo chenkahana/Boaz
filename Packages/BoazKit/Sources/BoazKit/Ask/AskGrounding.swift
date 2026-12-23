@@ -11,22 +11,96 @@ public enum AskGrounding {
     public static func isGrounded(_ answer: String, in sources: [String]) -> Bool {
         let wanted = facts(in: answer)
         guard !wanted.isEmpty else { return true }
-        let source = sources.joined(separator: "\n")
-        let known = facts(in: source)
-        let numbers = Set(source.matches(of: number).compactMap { value(String($0.output.1)) })
-        return wanted.allSatisfy { fact in
+        return wanted.allSatisfy(Known(sources.joined(separator: "\n")).holds)
+    }
+
+    /// The facts a text holds.
+    private struct Known {
+        let facts: [Fact]
+        let numbers: Set<Double>
+
+        init(_ text: String) {
+            facts = AskGrounding.facts(in: text)
+            numbers = Set(text.matches(of: number).compactMap { value(String($0.output.1)) })
+        }
+
+        func holds(_ fact: Fact) -> Bool {
             switch fact {
             case .time(let times):
-                return known.contains { if case .time(let other) = $0 { !times.isDisjoint(with: other) } else { false } }
+                facts.contains { if case .time(let other) = $0 { !times.isDisjoint(with: other) } else { false } }
             case .money(let amount):
                 // A price is found wherever its number is: "$218", "218 USD" and "USD 218" are the same fact.
-                return numbers.contains(amount)
+                numbers.contains(amount)
             case .quantity(let unit, let amount):
-                return known.contains(.quantity(unit: unit, value: amount))
+                facts.contains(.quantity(unit: unit, value: amount))
             case .date(let days):
-                return known.contains { if case .date(let other) = $0 { !days.isDisjoint(with: other) } else { false } }
+                facts.contains { if case .date(let other) = $0 { !days.isDisjoint(with: other) } else { false } }
             }
         }
+    }
+
+    // MARK: Sources of an answer
+
+    /// The ids of the listed tabs and pages `answer` was built from: those it names, then those that alone hold
+    /// something it says (a time, a price, a long number, five words in a row). The model is told not to write ids, so
+    /// this is what an answer's source chips come from. Ranking high for the question is never enough.
+    /// `samePageIDs` may group aliases verified by the ledger, never by display title or host alone.
+    public static func cited(by answer: String, in sources: [String],
+                             samePageIDs: (String) -> Set<String> = { [$0] }) -> [String] {
+        var pages: [(id: String, titles: [String], host: String, text: String)] = []
+        var rest = ""
+        // What was asked is no source: "Does it take 50 minutes?" doesn't make 50 minutes known from elsewhere.
+        let given = sources.map { $0.components(separatedBy: AskAnswerText.questionStart)[0] }
+        for line in given.joined(separator: "\n").split(separator: "\n") {
+            var columns = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard line.prefixMatch(of: listedID) != nil, columns.count > 3 else { rest += line + "\n"; continue }
+            let id = columns.removeFirst()
+            if id.hasPrefix("P") { columns.removeFirst() } // "page", "state" or "history"
+            let title = columns[0], host = columns[1]
+            // The last column is the page's text, unless the row has none and ends with its age.
+            let text = columns.last!.wholeMatch(of: #/(?:just now|\d+[mhd] ago)?/#) == nil ? columns.last! : ""
+            let aliases = samePageIDs(id)
+            if let index = pages.firstIndex(where: { $0.id == id || aliases.contains($0.id) }) {
+                pages[index].titles.append(title)
+                pages[index].text += "\n\(title)\n\(text)"
+            } else {
+                pages.append((id, [title], host, "\(title)\n\(text)"))
+            }
+        }
+        /// The one page that holds a thing, when nothing else in the prompt does.
+        func only(_ isHeld: (Int) -> Bool) -> Int? {
+            let holders = pages.indices.filter(isHeld)
+            return holders.count == 1 ? holders[0] : nil
+        }
+        func spaced(_ text: String) -> String { " \(AskClearMatch.words(text).joined(separator: " ")) " }
+
+        let said = spaced(answer)
+        let quotes = Set(answer.matches(of: #/["“]([^"“”]+)["”]/#).map { spaced(String($0.output.1)) })
+        // A title is named whole or by a part ("Red Lentil Soup Recipe - Love and Lemons"): in quotes, or three words
+        // long, or the site's own name. "Paris" alone in an answer doesn't name "Paris - Wikipedia".
+        let names = pages.map { page in
+            Set(page.titles.flatMap { [$0] + $0.split(separator: #/\s+[|\-–—·]\s+/#).map(String.init) }.filter { name in
+                let words = AskClearMatch.words(name)
+                guard !words.isEmpty else { return false }
+                return quotes.contains(spaced(name)) || said.contains(spaced(name))
+                    && (words.count > 2 || page.host.lowercased().contains(words.joined()))
+            }.map(spaced))
+        }
+        var cited = pages.indices.filter { index in
+            names[index].contains { name in only { pages[$0].titles.contains { spaced($0).contains(name) } } == index }
+        }
+
+        let known = pages.map { Known($0.text) }, elsewhere = Known(rest)
+        cited += facts(in: answer).filter { !elsewhere.holds($0) }.compactMap { fact in only { known[$0].holds(fact) } }
+        let texts = pages.map { spaced($0.text) }, others = spaced(rest)
+        let words = AskClearMatch.words(answer)
+        let runs = words.indices.dropLast(4).map { words[$0..<($0 + 5)] }
+            .filter { run in run.filter { !AskClearMatch.stopwords.contains($0) }.count > 1 }.map { " \($0.joined(separator: " ")) " }
+        let numbers = words.filter { $0.count > 2 && $0.allSatisfy(\.isNumber) }.map { " \($0) " }
+        cited += (numbers + runs).filter { !others.contains($0) }.compactMap { run in only { texts[$0].contains(run) } }
+
+        var seen = Set<Int>()
+        return cited.filter { seen.insert($0).inserted }.map { pages[$0].id }
     }
 
     /// A current-page answer needs actual text from that read, never titles, prior turns, or the question.
@@ -65,6 +139,11 @@ public enum AskGrounding {
     }
 
     static func facts(in text: String) -> [Fact] {
+        // "1 1/2 hours" and "1½ hours" are 1.5 hours, not 2.
+        let text = text.replacing(mixedNumber) { match -> String in
+            let whole = match.output.1.flatMap { Double($0) } ?? 0
+            return "\(whole + (fractions[String(match.output.2)] ?? 0))"
+        }
         var facts: [Fact] = []
         var taken: [Range<String.Index>] = []
         func add(_ range: Range<String.Index>, _ fact: Fact?) {
@@ -160,6 +239,12 @@ public enum AskGrounding {
 
     /// A number not glued to a word or to another number: "218" in "$218" and "218 USD", never the "2" of "T2".
     nonisolated(unsafe) private static let number = #/(?:^|[^\p{L}\p{N}.,])(\d[\d,]*(?:\.\d+)?)(?!\p{N})/#
+
+    /// "1 1/2", "1½", "3/4", before a unit of time.
+    nonisolated(unsafe) private static let mixedNumber =
+        #/(?i)(?:\b(\d{1,3})[\s\-]?)?(\b1\/2|\b1\/4|\b3\/4|[½¼¾])(?=[\s\-]*(?:h|hrs?|hours?|m|min(?:ute)?s?|days?|weeks?)\b)/#
+
+    private static let fractions = ["1/2": 0.5, "1/4": 0.25, "3/4": 0.75, "½": 0.5, "¼": 0.25, "¾": 0.75]
 
     /// "15:00", "3:00 p.m.", "3.00 pm" (a dot only with a.m./p.m., so "3.50" stays a number).
     nonisolated(unsafe) private static let clockTime = #/(?i)(?:^|[^\p{N}:.])(\d{1,2})(?::|\.(?=\d{2}\s*[ap]\.?\s?m))(\d{2})(?![\p{N}:])(?:\s*([ap])\.?\s?m\b\.?)?/#

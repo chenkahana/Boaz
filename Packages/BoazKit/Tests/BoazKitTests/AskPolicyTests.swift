@@ -240,8 +240,12 @@ struct AskPolicyTests {
         let row = tabs.components(separatedBy: "\n").first { $0.hasPrefix("T") } ?? ""
         let columns = row.components(separatedBy: "\t")
         #expect(columns.first?.hasPrefix("T") == true)
-        #expect(columns[1].count == AskToolOutput.maxFieldLength)
-        #expect(columns.last?.count == AskToolOutput.maxSnippetLength)
+        // Cut between words, never past the cap.
+        #expect(columns[1].count <= AskToolOutput.maxFieldLength && columns[1].count > AskToolOutput.maxFieldLength - 12)
+        #expect(columns[1].hasSuffix(" 15:00.…") || columns[1].hasSuffix(" from…") || columns[1].hasSuffix("Check-in…"))
+        let snippet = columns.last ?? ""
+        #expect(snippet.count <= AskToolOutput.maxSnippetLength && snippet.count > AskToolOutput.maxSnippetLength - 12)
+        #expect(snippet.hasSuffix(" 15:00.…") || snippet.hasSuffix(" from…") || snippet.hasSuffix("Check-in…"))
         #expect(columns.last?.hasPrefix("Check-in from 15:00.") == true)
 
         // No snippet: the row has no extra column.

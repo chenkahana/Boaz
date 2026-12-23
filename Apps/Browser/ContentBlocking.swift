@@ -2,12 +2,14 @@ import WebKit
 
 /// Ad and tracker blocking, on by default. Two bundled `WKContentRuleList`s, attached to every page
 /// (incognito included) when `Preferences.blockTrackers` is on; nothing is downloaded at runtime:
-/// - EasyList (`easylist_min_content_blocker.json`, the WebKit build from easylist-downloads.adblockplus.org):
-///   ad servers plus element hiding. Compiled once per bundled version, then loaded from WebKit's store.
-/// - `domains` below: Boaz's own list of tracking and analytics hosts, which the min EasyList doesn't cover.
+/// - `content_blocker.json`: the same pinned EasyList and EasyPrivacy rules the Chromium build blocks with,
+///   converted by adblock-rust (`Tools/chromium/build-webkit-rules.py`): ad and tracker servers plus element hiding.
+///   Compiled once per bundled version, then loaded from WebKit's store.
+/// - `domains` below: Boaz's own list of tracking and analytics hosts. The Chromium build adds the same hosts to its
+///   rules (`prepare-assets.py` reads this array), so the generated file leaves them out.
 enum ContentBlocking {
-    /// Change when the bundled EasyList file is replaced, so its compiled copy is rebuilt.
-    static let easyListVersion = "2025-05-27.3"
+    /// Change when `content_blocker.json` is regenerated, so its compiled copy is rebuilt. Lists pinned 2026-11-13.
+    static let easyListVersion = "2026-11-13.1"
     private static let ownIdentifier = "BoazAdBlock"
     private static let easyListPrefix = "BoazEasyList-"
 
@@ -36,7 +38,7 @@ enum ContentBlocking {
                                                                          encodedContentRuleList: ruleListJSON)
     }
 
-    /// ~27k rules take seconds to compile, so the compiled list is looked up first and only built when missing.
+    /// ~134k rules take a while to compile, so the compiled list is looked up first and only built when missing.
     @MainActor
     private static func easyList() async -> WKContentRuleList? {
         guard let store = WKContentRuleListStore.default() else { return nil }
@@ -50,7 +52,7 @@ enum ContentBlocking {
         #else
         let resources = Bundle.main
         #endif
-        guard let url = resources.url(forResource: "easylist_min_content_blocker", withExtension: "json"),
+        guard let url = resources.url(forResource: "content_blocker", withExtension: "json"),
               let json = await Task.detached(operation: { webKitCompatible(url) }).value
         else { return nil }
         return try? await store.compileContentRuleList(forIdentifier: identifier, encodedContentRuleList: json)
@@ -60,7 +62,8 @@ enum ContentBlocking {
     /// (`:has-text(…)`, `:-abp-…`) and style injections (`sel {…}`) aren't selectors, and WebKit joins hiding
     /// selectors into shared style rules,
     /// so one of them would switch off hiding for every selector it's grouped with.
-    nonisolated private static func webKitCompatible(_ url: URL) -> String? {
+    /// Internal, not private, for `make content-blocking-test`.
+    nonisolated static func webKitCompatible(_ url: URL) -> String? {
         guard let data = try? Data(contentsOf: url),
               let rules = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
         let extended = [":has-text(", ":-abp-", ":contains(", ":xpath(", ":matches-css", ":upward(", ":remove(",
@@ -92,7 +95,7 @@ enum ContentBlocking {
     /// One rule per domain. WKContentRuleList's `url-filter` regex dialect has no disjunction
     /// (`(a|b)` fails to compile with "Disjunctions are not supported yet"), so domains can't be
     /// grouped into a single pattern — each gets its own simple anchored rule instead.
-    private static var ruleListJSON: String {
+    static var ruleListJSON: String {
         let rules = domains.map { domain -> [String: Any] in
             let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
             let pattern = "^https?://([a-z0-9-]+\\.)*" + escaped + "/?.*"
