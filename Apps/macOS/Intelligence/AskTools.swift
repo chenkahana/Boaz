@@ -34,6 +34,8 @@ final class AskToolContext {
     var heard: [String] = []
     /// The page each listed tab showed when it was listed, by tab id.
     private var listed: [String: (target: AskTarget, title: String)] = [:]
+    /// The tabs listed with more than one page: an answer can't tell which of them it came from.
+    private var relisted: Set<String> = []
 
     init(browser: BrowserState, spaceID: String) {
         self.browser = browser
@@ -300,8 +302,10 @@ final class AskToolContext {
     func tabsOutput(_ tabs: [SidebarItem], snippets: [String: String] = [:]) -> String {
         let counts = Dictionary(grouping: openTabs()) { group(of: $0) }.mapValues(\.count)
         let summaries = tabs.map { tab in
-            if let url = tab.url, ["http", "https"].contains(url.scheme?.lowercased()) {
+            if let url = tab.url {
                 let title = tab.title ?? url.host() ?? "Tab"
+                if case .pageInProfile(let old, _, let profileID)? = listed[tab.id]?.target,
+                   !Self.shows(tab, old, of: profileID) { relisted.insert(tab.id) }
                 listed[tab.id] = (.pageInProfile(url: url, title: title, profileID: tab.profileID), title)
             }
             return AskTabSummary(tabID: tab.id, title: tab.title ?? tab.url?.host() ?? "", host: tab.url?.host() ?? "",
@@ -436,12 +440,15 @@ final class AskToolContext {
     }
 
     /// Every id this conversation issued for the page `id` names: its tab, and its page, state and history rows, at
-    /// the same address in the same profile.
-    func ids(ofSamePageAs id: String) -> Set<String> {
+    /// the same address in the same profile. `asListed` goes by the page a tab showed when it was listed, for what an
+    /// answer was built from; a tab listed with more than one page is then no other id's page.
+    func ids(ofSamePageAs id: String, asListed: Bool = false) -> Set<String> {
         let tabs = Dictionary(openTabs().map { ($0.id, $0) }) { first, _ in first }
         func address(_ target: AskTarget) -> (url: URL, profileID: String?)? {
             switch target {
             case .tab(let tabID):
+                if asListed, relisted.contains(tabID) { return nil }
+                if asListed, let page = listed[tabID]?.target { return address(page) }
                 guard let tab = tabs[tabID], let url = tab.url else { return nil }
                 return (url, tab.profileID)
             case .page(let url, _): return (url, space?.profileID)
@@ -567,10 +574,24 @@ final class AskToolContext {
         _ = show(target)
     }
 
-    /// The page the tab `id` showed when it was listed.
+    /// The page the tab `id` showed when it was listed, when it's one a chip can open again.
     func listedPage(of id: String) -> (target: AskTarget, title: String)? {
-        guard case .tab(let tabID)? = ledger.resolve(id) else { return nil }
-        return listed[tabID]
+        guard case .tab(let tabID)? = ledger.resolve(id), let page = listed[tabID],
+              case .pageInProfile(let url, _, _) = page.target,
+              ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+        return page
+    }
+
+    /// Whether `id` was listed with more than one page.
+    func isAmbiguous(_ id: String) -> Bool {
+        guard case .tab(let tabID)? = ledger.resolve(id) else { return false }
+        return relisted.contains(tabID)
+    }
+
+    /// New Chat: nothing listed before counts any more.
+    func forgetListed() {
+        listed = [:]
+        relisted = []
     }
 
     /// The title `id` was listed with, while this conversation's ledger holds it.

@@ -476,6 +476,7 @@ final class ScreenTests: BoazUITestCase {
     private func openSidebarTab(_ title: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let row = sidebar.buttons[title].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10), "No \(title) row in the sidebar", file: file, line: line)
+        scrollIntoView(row)
         // By coordinate: a Chromium window's rows can be on screen and still not "hittable" to XCUITest.
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).click()
         let page = mainWindow.webViews.firstMatch
