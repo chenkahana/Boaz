@@ -8,6 +8,15 @@ import Foundation
 extension SiteStyles {
     static let chromiumFunction = "({css}) => (\(keeper))(css)"
 
+    /// What a page about to open `origin` starts with, before it paints: that host's style alone, so the page's
+    /// renderer never learns which other sites have one. `pageChanged` then finds it in place.
+    func documentStart(_ page: ChromiumEnginePageAdapter, origin: URL) -> String? {
+        guard let host = Self.hostKey(origin) else { return nil }
+        let css = effectiveCSS(page: ObjectIdentifier(page), profileID: page.profile.id, host: host)
+        guard !css.isEmpty, let text = try? JSONEncoder().encode(css) else { return nil }
+        return "(\(Self.keeper))(\(String(decoding: text, as: UTF8.self)))"
+    }
+
     /// Every page event: a page that has committed a new document gets its host's style, while it is still loading.
     func pageChanged(_ page: ChromiumEnginePageAdapter) {
         let id = ObjectIdentifier(page)

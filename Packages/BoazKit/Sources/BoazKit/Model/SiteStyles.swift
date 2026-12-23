@@ -89,8 +89,8 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    /// Editor buttons. Keep Dark out until the Chromium first-paint and contrast gates both pass (#203).
-    public static let offered: [SiteStylePreset] = [.hideCookieBanners, .biggerText]
+    /// Editor buttons.
+    public static let offered: [SiteStylePreset] = [.dark, .hideCookieBanners, .biggerText]
 
     public var title: String {
         switch self {
@@ -103,13 +103,26 @@ public enum SiteStylePreset: String, CaseIterable, Identifiable, Sendable {
     public var css: String {
         switch self {
         case .dark:
-            // Use a dark canvas even before compositing. A white canvas plus a root filter paints white
-            // between some Chromium navigations, even when that CSS is in the document's own head.
-            // Do not filter the body instead: filters can change the containing block of fixed elements.
+            // Inverts the page, so text keeps its contrast on every card, and inverts pictures back. Between pages
+            // Chromium fills the view with the root's own background color, which the filter doesn't touch: it stays
+            // black, and `::before` is the white sheet the page is inverted over. The filter sits on the root because
+            // on `body` it would move fixed elements. Dialogs, popovers and full-screen elements aren't painted
+            // inside the root, so its filter misses them. Pages that mark themselves dark are left alone,
+            // and so are those the style keeper finds dark (`data-boaz-dark-page`).
             """
-            html { color-scheme: dark; background-color: #121212 !important; color: #f1f1f1 !important; }
-            body { background-color: transparent !important; color: inherit !important; }
-            :where(a:any-link) { color: #adc8ff; }
+            html:not([data-boaz-dark-page], .dark, [dark], [data-theme="dark"], [data-bs-theme="dark"], [data-color-mode="dark"],
+                     [style*="color-scheme: dark"]) {
+              background: #000 !important;
+              filter: invert(1) hue-rotate(180deg);
+              &::before { content: ""; position: fixed; inset: 0; z-index: -2147483648; background: #fff; }
+              img:not([src$=".svg" i]), video, canvas, iframe, embed, object, svg image, [style*="background-image"],
+              dialog:modal, :popover-open {
+                filter: invert(1) hue-rotate(180deg);
+              }
+              [style*="background-image"] :is(img, video, canvas, iframe), :fullscreen, :fullscreen * {
+                filter: none !important;
+              }
+            }
             """
         case .hideCookieBanners:
             """

@@ -323,6 +323,12 @@ BoazHostResult SetCallbacks(const BoazHostCallbacks* callbacks) {
           source, destination, username, username_length, password, password_length); });
     };
   }
+  if (callbacks->document_start) {
+    proxy.document_start = [](void*, BoazHostPage page, const char* origin,
+        BoazHostScriptReceiver receive, void* receiver) {
+      Notify([&] { state->callbacks.document_start(state->callbacks.context, page, origin, receive, receiver); });
+    };
+  }
   proxy.window_closed = [](void*, BoazHostWindow window) {
     Notify([&] { state->callbacks.window_closed(state->callbacks.context, window); });
     state->windows.erase(window);

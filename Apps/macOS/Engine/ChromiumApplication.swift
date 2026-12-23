@@ -177,6 +177,7 @@ private final class ChromiumApplication: NSObject {
             ChromiumPasswordSuggestions.shared.focus(page: page, sequence: sequence,
                 target: target, screenBounds: bounds, window: window)
         }
+        runtime.documentStart = { page, origin in SiteStyles.shared.documentStart(page, origin: origin) }
         runtime.protectedMedia = { [weak self] page, navigation, profile, key in
             self?.windows.forEach {
                 $0.browser.protectedMediaRequested(page: page, navigation: navigation, profile: profile, keySystem: key)

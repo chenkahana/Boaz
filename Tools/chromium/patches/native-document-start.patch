@@ -1,0 +1,26 @@
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -35,6 +35,7 @@
+ #if BUILDFLAG(IS_MAC)
+ #include "boaz/protected_media_renderer.h"
+ #include "boaz/adblock_renderer.h"
++#include "boaz/document_start_renderer.h"
+ #endif
+ #include "chrome/common/buildflags.h"
+ #include "chrome/common/channel_info.h"
+@@ -664,6 +665,7 @@
+ void ChromeContentRendererClient::RenderFrameCreated(
+     content::RenderFrame* render_frame) {
+   boaz::InitializeAdblockRenderer(render_frame);
++  boaz::InitializeDocumentStart(render_frame);
+   ChromeRenderFrameObserver* render_frame_observer =
+       new ChromeRenderFrameObserver(render_frame, web_cache_impl_.get());
+   service_manager::BinderRegistry* registry = render_frame_observer->registry();
+@@ -1522,6 +1524,7 @@
+ 
+ void ChromeContentRendererClient::RunScriptsAtDocumentStart(
+     content::RenderFrame* render_frame) {
++  boaz::RunDocumentStart(render_frame);
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+   extensions::ExtensionsRendererClient::Get()->RunScriptsAtDocumentStart(
+       render_frame);

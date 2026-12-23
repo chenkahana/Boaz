@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.27] - 2026-12-22
+
+### Added
+
+- Mac: Site Styles has the Dark preset again. Styled pages start out dark instead of flashing white first, and sites
+  that are already dark stay as they are.
+
 ## [0.5.26] - 2026-12-22
 
 ### Added

@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define BOAZ_HOST_ABI_VERSION 60u
+#define BOAZ_HOST_ABI_VERSION 61u
 
 typedef enum BoazHostDevToolsAction {
   BOAZ_DEVTOOLS_SHOW, BOAZ_DEVTOOLS_CONSOLE, BOAZ_DEVTOOLS_INSPECT,
@@ -242,6 +242,8 @@ typedef enum BoazHostWidevineState {
   BOAZ_WIDEVINE_DISABLED, BOAZ_WIDEVINE_NOT_INSTALLED, BOAZ_WIDEVINE_READY
 } BoazHostWidevineState;
 typedef enum BoazHostKeySystem { BOAZ_KEY_WIDEVINE, BOAZ_KEY_PLAYREADY } BoazHostKeySystem;
+/* document_start's answer: UTF-8 trusted app code, borrowed for the call, at most 128 KB. */
+typedef void (*BoazHostScriptReceiver)(void* receiver, const char* script, size_t length);
 typedef struct BoazHostCallbacks {
   size_t size;
   void* context;
@@ -282,6 +284,11 @@ typedef struct BoazHostCallbacks {
    * Posted after the menu closes. UI notification; no API reentry. */
   void (*menu_command)(void* context, BoazHostPage page, BoazHostMenuCommand command, const char* url,
       const char* text);
+  /* Optional. The page's main frame is about to commit a new http(s) document of `origin`, redirects followed. To run a
+   * script in Boaz's world when that document starts, before it paints, call `receive` once before returning. The
+   * script goes to that document's renderer, so it must say nothing about other sites. No API reentry. */
+  void (*document_start)(void* context, BoazHostPage page, const char* origin,
+      BoazHostScriptReceiver receive, void* receiver);
 } BoazHostCallbacks;
 
 /* BoazHostExtensionVisitor flags. */
