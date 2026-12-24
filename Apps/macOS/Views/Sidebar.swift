@@ -415,6 +415,8 @@ private struct PillProgress: View {
         /// Where the pointer took it, from the tile's top left.
         let grip: CGSize
         let size: CGSize
+        /// The tabs carried: every picked one (`BrowserState.selection`), in sidebar order, or only this one.
+        let tabs: [SidebarItem]
 
         var isRow: Bool { if case .rows = home { true } else { false } }
     }
@@ -466,7 +468,7 @@ private struct PillProgress: View {
     func lift(_ tab: SidebarItem, home: Lane, of count: Int, frame: CGRect, at start: CGPoint) {
         guard held == nil else { return }
         held = Held(tab: tab, home: home, grip: CGSize(width: start.x - frame.minX, height: start.y - frame.minY),
-                    size: frame.size)
+                    size: frame.size, tabs: tab.kind == .tab ? browser?.selection(around: tab) ?? [tab] : [tab])
         others = count - 1
         pointer = start
         moved = .now
@@ -550,6 +552,16 @@ private struct PillProgress: View {
     }
 
     // MARK: Rows
+
+    /// Whether a row's click falls between rows at `point`, on the list's empty space.
+    func isEmptySpace(at point: CGPoint) -> Bool {
+        list.contains(point) && !lists.lazy.flatMap(\.ids).contains { id in
+            rows[id].map { $0.minY <= point.y && point.y < $0.maxY } == true
+        }
+    }
+
+    /// Whether `id` is one of the other tabs that go along with the one held.
+    func carries(_ id: String) -> Bool { held?.tabs.contains { $0.id == id } == true }
 
     /// Lifts the row at `start`, if there is one.
     func liftRow(at start: CGPoint) {
@@ -658,12 +670,13 @@ private struct TileGhost: View {
                 // Solid, as a held card is: the rows it passes over don't show through.
                 Group {
                     if held.isRow {
-                        RowCard(item: held.tab, tint: tint, size: held.size)
+                        RowCard(item: held.tab, tint: tint, size: held.size, count: held.tabs.count)
                     } else {
                         FavoriteFace(tab: held.tab, tint: tint, active: false)
                             .frame(width: held.size.width, height: held.size.height)
                             .background(Color(nsColor: .windowBackgroundColor),
                                         in: RoundedRectangle(cornerRadius: Radius.tile + 4, style: .continuous))
+                            .overlay(alignment: .topTrailing) { CarriedCount(count: held.tabs.count).padding(4) }
                     }
                 }
                     .shadow(color: .black.opacity(drag.flying ? 0.12 : 0.28), radius: drag.flying ? 4 : 14, y: drag.flying ? 2 : 9)
@@ -687,12 +700,28 @@ private struct TileGhost: View {
     }
 }
 
+/// How many tabs a held one brings along; nothing for one alone.
+private struct CarriedCount: View {
+    let count: Int
+
+    var body: some View {
+        if count > 1 {
+            Text("\(count)")
+                .font(.system(size: 11, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 18)
+                .background(Color.accentColor, in: Capsule())
+        }
+    }
+}
+
 /// A held row's copy: its icon and title on a card.
 private struct RowCard: View {
     @Environment(\.sidebarTextSize) private var textSize
     let item: SidebarItem
     let tint: Color
     let size: CGSize
+    var count = 1
 
     var body: some View {
         HStack(spacing: 8) {
@@ -704,6 +733,7 @@ private struct RowCard: View {
             Text(item.title ?? (item.kind == .folder ? "Folder" : item.url?.host() ?? "New Tab"))
                 .font(SidebarStyle.rowFont(size: textSize)).lineLimit(1)
             Spacer(minLength: 0)
+            CarriedCount(count: count)
         }
         .foregroundStyle(Color.primary)
         .padding(.horizontal, 8)
@@ -779,7 +809,10 @@ private struct FavoritesGrid: View {
                 .onEnded { _ in
                     // The space at release: a switch during the flight must not send the tab elsewhere.
                     let space = browser.currentSpace
-                    drag.drop(reduceMotion: reduceMotion) { tab, lane in land(tab, in: lane, of: space, model: model) }
+                    let tabs = drag.held?.tabs ?? []
+                    drag.drop(reduceMotion: reduceMotion) { tab, lane in
+                        land(tab, with: tabs, in: lane, of: space, model: model)
+                    }
                 }
         )
         .onChange(of: dragging) { _, now in if !now { drag.cancel() } }
@@ -900,6 +933,7 @@ private struct FavoriteTile: View {
 
     private var activationTile: some View {
         let active = browser.activeTabID == tab.id
+        let picked = browser.tabSelection.ids.contains(tab.id)
         // Flat at rest; only hovering lifts a tile.
         return FavoriteFace(tab: tab, tint: tint, active: active)
             .frame(height: FavoritesGrid.tileHeight)
@@ -907,16 +941,27 @@ private struct FavoriteTile: View {
             .animation(SidebarStyle.motion, value: hovering)
             .animation(SidebarStyle.motion, value: active)
             // On release, not on press: a press may be picking the tile up.
-            .sidebarPress { if drag.acceptsClicks { browser.activate(tab) } }
+            .sidebarPress { if drag.acceptsClicks { browser.click(tab) } }
             .accessibilityLabel(tab.title ?? tab.url?.host() ?? "Favorite")
-            .accessibilityAddTraits(active ? .isSelected : [])
+            .background {
+                if picked && !active {
+                    RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
+                        .strokeBorder(tint, lineWidth: 2)
+                }
+            }
+            .opacity(drag.carries(tab.id) ? 0.4 : 1)
+            .accessibilityAddTraits(active || picked ? .isSelected : [])
+            .accessibilityAction(named: picked ? "Remove from Selection" : "Add to Selection") { browser.toggleSelected(tab) }
             .accessibilityAction(named: "Remove") { browser.remove(tab) }
             .accessibilityAction(named: "Move Earlier") { reorder(by: -1) }
             .accessibilityAction(named: "Move Later") { reorder(by: 1) }
             .onHover { hovering = $0 }
             .help(tab.title ?? tab.url?.absoluteString ?? "")
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.tiles[tab.id] = $0 }
-            .contextMenu { TabMenu(tab: tab) }
+            .contextMenu {
+                let tabs = browser.selection(around: tab)
+                if tabs.count > 1 { TabSelectionMenu(tabs: tabs) } else { TabMenu(tab: tab) }
+            }
     }
 
     /// VoiceOver's and Voice Control's way to move a favorite a cell at a time.
@@ -962,9 +1007,10 @@ private struct LaneSlot: View {
 }
 
 /// Moves a dropped favorite into the lane it landed in: a cell of Favorites, or the top of the space's Pinned or
-/// Today. A dropped row goes in its gap, or in the folder under it.
+/// Today. A dropped row goes in its gap, or in the folder under it. The rest of `tabs`, carried along, join it there.
 @MainActor
-private func land(_ tab: SidebarItem, in lane: TileDrag.Lane, of space: Space?, model: MacModel) {
+private func land(_ tab: SidebarItem, with tabs: [SidebarItem], in lane: TileDrag.Lane, of space: Space?, model: MacModel) {
+    defer { model.gather(tabs, around: tab) }
     switch lane {
     case .favorites(let cell):
         let profileID = space?.profileID ?? tab.profileID
@@ -1123,7 +1169,7 @@ private struct SpaceColumn: View {
         .scrollIndicators(.never)
         .onDrop(of: [SidebarDrag.itemType, .plainText, .url], delegate: IncomingRow(drag: drag) { providers, aim in
             if let held = drag.held {
-                drag.leave { if .rows(aim) != held.home { land(held.tab, in: .rows(aim), of: space, model: model) } }
+                drag.leave { if .rows(aim) != held.home { land(held.tab, with: held.tabs, in: .rows(aim), of: space, model: model) } }
                 Haptics.dropAccepted.play()
                 return true
             }
@@ -1397,6 +1443,7 @@ struct ItemRow: View {
         // The tab whose site colors the row's selection: its own, or a collapsed group's open tab.
         let openTabID = item.kind == .tab ? item.id : activeID ?? item.id
         let inked = active && !awaitingSelection
+        let picked = item.kind == .tab && browser.tabSelection.ids.contains(item.id)
         // A collapsed group's tab count; none for an empty one.
         let collapsedCount = isGroup && !item.isExpanded ? model.sidebar.children(of: item.id).count(where: { $0.kind == .tab }) : 0
         return HStack(spacing: 8) {
@@ -1421,11 +1468,11 @@ struct ItemRow: View {
                 let indent = CGFloat(depth) * 14
                 drag.rows[item.id] = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
             }
-            .sidebarPress(onMouseDown: item.kind == .tab && browser.commandMode == nil, action: open)
+            .sidebarPress(onMouseDown: mouseDown, onRelease: release, action: open)
             .accessibilityLabel(spokenTitle)
             .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
                                 : liveStatus.map { LivePullIcon.label($0) } ?? "")
-            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityAddTraits(active || picked ? .isSelected : [])
             .accessibilityIdentifier(isGroup ? "sidebar.group.\(title)" : item.kind == .folder ? "sidebar.folder.\(title)"
                                      : liveStatus.map { LivePullIcon.identifier($0) } ?? "")
             // The row's everyday actions in VoiceOver's Actions rotor, not only behind the context menu.
@@ -1439,6 +1486,7 @@ struct ItemRow: View {
                         Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
                     }
                     Button("Open in Split View") { browser.openInSplit(item) }
+                    Button(picked ? "Remove from Selection" : "Add to Selection") { browser.toggleSelected(item) }
                 } else if isGroup {
                     Button(item.isExpanded ? "Collapse" : "Expand") { withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) } }
                     Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
@@ -1478,11 +1526,9 @@ struct ItemRow: View {
         .anchorPreference(key: OpenTabAnchors.self, value: .bounds) {
             active ? OpenTabAnchors(tabs: [.init(id: item.id, tabID: openTabID, bounds: $0)]) : OpenTabAnchors()
         }
-        .background {
-            if hovering && !active {
-                RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous).fill(SidebarStyle.hover)
-            }
-        }
+        .background { wash(picked: picked && activeID != item.id, active: active) }
+        // Going along with the one held.
+        .opacity(drag.carries(item.id) ? 0.4 : 1)
         .onChange(of: active) { _, active in awaitingSelection = active && !reduceMotion }
         // As the selection arrives.
         .task(id: awaitingSelection) {
@@ -1514,10 +1560,31 @@ struct ItemRow: View {
             if item.kind == .folder {
                 FolderMenu(folder: item) { choosingIcon = true }
             } else {
-                TabMenu(tab: item)
+                tabMenu
             }
         }
         .popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item) }
+    }
+
+    /// The fill of a tab picked with ⌘ or ⇧ (the open one already wears its site's color), or the one under the pointer.
+    @ViewBuilder private func wash(picked: Bool, active: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
+        if picked {
+            shape.fill(SidebarStyle.selection(increasedContrast: contrast == .increased))
+        } else if hovering && !active {
+            shape.fill(SidebarStyle.hover)
+        }
+    }
+
+    @ViewBuilder private var tabMenu: some View {
+        let tabs = browser.selection(around: item)
+        if tabs.count > 1 { TabSelectionMenu(tabs: tabs) } else { TabMenu(tab: item) }
+    }
+
+    /// What a press does as the button goes down; nil for a folder, or under the command bar.
+    private var mouseDown: (() -> Void)? {
+        guard item.kind == .tab, browser.commandMode == nil else { return nil }
+        return { press() }
     }
 
     private func open() {
@@ -1525,11 +1592,23 @@ struct ItemRow: View {
             // Not the release that dropped it.
             guard drag.acceptsClicks else { return }
             withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) }
-        } else if NSEvent.modifierFlags.contains(.shift) {
-            browser.openInSplit(item)
         } else {
-            browser.activate(item)
+            browser.click(item)
         }
+    }
+
+    /// A tab opens as the button goes down. A plain press on one of several picked waits for the release, as in Finder:
+    /// it may be about to drag them all.
+    private func press() {
+        let plain = NSEvent.modifierFlags.isDisjoint(with: [.command, .shift, .option])
+        browser.pressedSelectedTabID = plain && browser.selection(around: item).count > 1 ? item.id : nil
+        if browser.pressedSelectedTabID == nil { open() }
+    }
+
+    private func release() {
+        guard browser.pressedSelectedTabID == item.id else { return }
+        browser.pressedSelectedTabID = nil
+        if drag.acceptsClicks { open() }
     }
 
     @ViewBuilder private var leadingIcon: some View {
@@ -1925,12 +2004,13 @@ extension View {
 extension View {
     /// A sidebar row or tile's click. Not a `Button`, which claims the mouse-down: drags started on it failed and a
     /// click that moved a pixel was lost.
-    /// `onMouseDown` acts as the button goes down, as Chrome and Arc switch tabs, instead of on release; the drag
-    /// still starts from the same press.
-    func sidebarPress(onMouseDown: Bool = false, action: @escaping () -> Void) -> some View {
+    /// `onMouseDown` acts as the button goes down, as Chrome and Arc switch tabs, instead of `action` on release; the
+    /// drag still starts from the same press. `onRelease` then follows, unless the press became a drag.
+    func sidebarPress(onMouseDown: (() -> Void)? = nil, onRelease: (() -> Void)? = nil,
+                      action: @escaping () -> Void) -> some View {
         contentShape(Rectangle())
-            .onTapGesture { if !onMouseDown { action() } }
-            .background { if onMouseDown { MouseDownReader(action: action) } }
+            .onTapGesture { if onMouseDown == nil { action() } else { onRelease?() } }
+            .background { if let onMouseDown { MouseDownReader(action: onMouseDown) } }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, action)
@@ -2033,6 +2113,10 @@ private struct RowDragReader: NSViewRepresentable {
                 let ready = enabled && drag.browser?.commandMode == nil && drag.held == nil && !event.modifierFlags.contains(.control)
                     && window.attachedSheet == nil
                 pressed = ready && drag.row(at: point) != nil ? point : nil
+                // Beside the rows, a click ends a selection, as in Finder.
+                if ready, let browser = drag.browser, !browser.tabSelection.ids.isEmpty, drag.isEmptySpace(at: point) {
+                    browser.tabSelection = TabSelection()
+                }
             case .leftMouseDragged:
                 guard let pressed else { return false }
                 if drag.held == nil {
@@ -2045,8 +2129,9 @@ private struct RowDragReader: NSViewRepresentable {
                 pressed = nil
                 let browser = drag.browser
                 let space = browser?.currentSpace
+                let tabs = drag.held?.tabs ?? []
                 drag.drop(reduceMotion: Motion.reduceMotion) { tab, lane in
-                    if let browser { land(tab, in: lane, of: space, model: browser.model) }
+                    if let browser { land(tab, with: tabs, in: lane, of: space, model: browser.model) }
                 }
             case .keyDown:
                 guard event.keyCode == 53, pressed != nil, drag.held != nil else { return false }
@@ -2062,24 +2147,31 @@ private struct RowDragReader: NSViewRepresentable {
         private func carryOut(_ event: NSEvent) {
             pressed = nil
             guard let held = drag.held, let browser = drag.browser else { return }
-            let item = NSPasteboardItem()
-            item.setData(Data(SidebarDrag.payload(held.tab).utf8), forType: .init(SidebarDrag.itemType.identifier))
-            if let url = held.tab.url {
-                item.setString(url.absoluteString, forType: url.isFileURL ? .fileURL : .URL)
-                item.setString(url.absoluteString, forType: .string)
+            // Every tab carried, in order; the card shows for them all.
+            let items = held.tabs.map { tab in
+                let item = NSPasteboardItem()
+                item.setData(Data(SidebarDrag.payload(tab).utf8), forType: .init(SidebarDrag.itemType.identifier))
+                if let url = tab.url {
+                    item.setString(url.absoluteString, forType: url.isFileURL ? .fileURL : .URL)
+                    item.setString(url.absoluteString, forType: .string)
+                }
+                return item
             }
             let tint = SpaceStyle(browser.currentSpace, scheme: .light).tint
-            let card = ImageRenderer(content: RowCard(item: held.tab, tint: tint, size: held.size)
+            let card = ImageRenderer(content: RowCard(item: held.tab, tint: tint, size: held.size, count: held.tabs.count)
                 .environment(\.sidebarTextSize, textSize)
                 .environment(\.colorScheme, effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light))
             card.scale = window?.backingScaleFactor ?? 2
             let point = convert(event.locationInWindow, from: nil)
-            let dragged = NSDraggingItem(pasteboardWriter: item)
-            dragged.setDraggingFrame(CGRect(origin: CGPoint(x: point.x - held.grip.width, y: point.y - held.grip.height),
-                                            size: held.size), contents: card.nsImage)
+            let frame = CGRect(origin: CGPoint(x: point.x - held.grip.width, y: point.y - held.grip.height), size: held.size)
+            let dragged = items.enumerated().map { index, item in
+                let dragged = NSDraggingItem(pasteboardWriter: item)
+                dragged.setDraggingFrame(frame, contents: index == 0 ? card.nsImage : nil)
+                return dragged
+            }
             carrying = self
             drag.carryOut()
-            beginDraggingSession(with: [dragged], event: event, source: self)
+            beginDraggingSession(with: dragged, event: event, source: self)
         }
 
         func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {

@@ -83,7 +83,7 @@ final class MacModel {
     /// A tab the next main window should show ("Open in New Window").
     @ObservationIgnored var pendingMainTabID: String?
     /// Each entry is one undoable close: a single tab, or every tab from one Clear.
-    @ObservationIgnored private var closedTabs: [[(tab: SidebarItem, archiveID: String?)]] = []
+    @ObservationIgnored private var closedTabs: [(batch: UUID?, tabs: [(tab: SidebarItem, archiveID: String?)])] = []
     @ObservationIgnored private var dataStores: [UUID: WKWebsiteDataStore] = [:]
     /// `nil` until compiled. Pages made before then (the tabs reopened at launch) hold their first load until they
     /// have the lists, so no page loads with its ads.
@@ -715,11 +715,19 @@ final class MacModel {
         store?.recordVisit(profileID: item.profileID, url: url, title: title.isEmpty ? nil : title)
     }
 
-    /// Closing a Today tab archives it; ⌘⇧T brings it back.
-    func archive(_ tab: SidebarItem, reason: String = "closed", toast: Bool = true) {
+    /// Closing a Today tab archives it; ⌘⇧T brings it back, with the others of its `batch` (tabs closed together, whose
+    /// pages go one by one).
+    func archive(_ tab: SidebarItem, reason: String = "closed", toast: Bool = true, batch: UUID? = nil) {
         guard let entry = archiveEntry(tab, reason: reason) else { return }
-        closedTabs.append([entry])
-        if toast { showToast("Tab archived", canUndo: true) }
+        var count = 1
+        // Another tab may have closed in between.
+        if let batch, let index = closedTabs.lastIndex(where: { $0.batch == batch }) {
+            closedTabs[index].tabs.append(entry)
+            count = closedTabs[index].tabs.count
+        } else {
+            closedTabs.append((batch, [entry]))
+        }
+        if toast { showToast(count > 1 ? "Archived \(count) tabs" : "Tab archived", canUndo: true) }
     }
 
     private func archiveEntry(_ tab: SidebarItem, reason: String) -> (tab: SidebarItem, archiveID: String?)? {
@@ -782,7 +790,7 @@ final class MacModel {
             return (tab, entry?.id)
         }
         // Tabs first: the window shows the first restored item, a tab when the batch has one.
-        closedTabs.append(entries + folders.map { (tab: $0, archiveID: nil) })
+        closedTabs.append((nil, entries + folders.map { (tab: $0, archiveID: nil) }))
         showToast(toast, canUndo: true)
     }
 
@@ -790,7 +798,7 @@ final class MacModel {
     func reopenClosedTab() -> SidebarItem? {
         var batch: [(tab: SidebarItem, archiveID: String?)] = []
         // A tab whose space, profile or folder was deleted since stays in the Archive: there's nowhere to put it back.
-        while batch.isEmpty, let last = closedTabs.popLast() {
+        while batch.isEmpty, let last = closedTabs.popLast()?.tabs {
             // A Clear's tabs can sit in its folders, which come back with them.
             let kept = Set(last.filter { item($0.tab.parentID) != nil }.map(\.tab.id))
             batch = last.filter { item($0.tab.parentID) != nil || $0.tab.parentID.map(kept.contains) == true }
