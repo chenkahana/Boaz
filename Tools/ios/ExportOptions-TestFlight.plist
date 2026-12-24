@@ -10,6 +10,8 @@
 	<string>automatic</string>
 	<key>teamID</key>
 	<string>DPF8459C2J</string>
+	<key>testFlightInternalTestingOnly</key>
+	<true/>
 	<key>uploadSymbols</key>
 	<true/>
 </dict>
