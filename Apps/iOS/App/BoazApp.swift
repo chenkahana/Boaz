@@ -28,18 +28,28 @@ struct BoazApp: App {
 
     var body: some Scene {
         WindowGroup {
-            #if DEBUG
-            if UserDefaults.standard.bool(forKey: "BoazUITest"),
-               UserDefaults.standard.bool(forKey: "BoazUITestStockWebKit"),
-               let raw = UserDefaults.standard.string(forKey: "BoazUITestOpen"),
-               let url = URL(string: raw), url.scheme == "http", url.host() == "127.0.0.1" {
-                StockWebKitBackSwipeProbe(url: url)
-            } else {
-                browserRoot
-            }
-            #else
-            browserRoot
-            #endif
+            RootView()
+                .environment(model)
+                .task { await model.start() }
+                // UI tests (`-BoazUITest YES -BoazUITestOpen <address>`): open an address once the app is up.
+                .task {
+                    guard UserDefaults.standard.bool(forKey: "BoazUITest"),
+                          let raw = UserDefaults.standard.string(forKey: "BoazUITestOpen"), let url = URL(string: raw) else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    DeepLink.handle(url, model: model)
+                }
+                .onOpenURL { url in DeepLink.handle(url, model: model) }
+                // A page handed off from the Mac opens as a new tab on top (web addresses only, as `boaz://open`).
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    guard let url = activity.webpageURL else { return }
+                    DeepLink.handle(url, model: model)
+                }
+                // A pinned tab or favorite picked in Spotlight opens as a new tab.
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                          let url = model.sidebar.items.first(where: { $0.id == id })?.url else { return }
+                    DeepLink.handle(url, model: model)
+                }
         }
         // With a hardware keyboard: the Mac's shortcuts for a new tab and the address.
         .commands {
@@ -67,31 +77,6 @@ struct BoazApp: App {
             await Self.scheduleSyncRefresh()
             await model.backgroundSync()
         }
-    }
-
-    private var browserRoot: some View {
-        RootView()
-            .environment(model)
-            .task { await model.start() }
-            // UI tests (`-BoazUITest YES -BoazUITestOpen <address>`): open an address once the app is up.
-            .task {
-                guard UserDefaults.standard.bool(forKey: "BoazUITest"),
-                      let raw = UserDefaults.standard.string(forKey: "BoazUITestOpen"), let url = URL(string: raw) else { return }
-                try? await Task.sleep(for: .seconds(2))
-                DeepLink.handle(url, model: model)
-            }
-            .onOpenURL { url in DeepLink.handle(url, model: model) }
-            // A page handed off from the Mac opens as a new tab on top (web addresses only, as `boaz://open`).
-            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
-                guard let url = activity.webpageURL else { return }
-                DeepLink.handle(url, model: model)
-            }
-            // A pinned tab or favorite picked in Spotlight opens as a new tab.
-            .onContinueUserActivity(CSSearchableItemActionType) { activity in
-                guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
-                      let url = model.sidebar.items.first(where: { $0.id == id })?.url else { return }
-                DeepLink.handle(url, model: model)
-            }
     }
 
     static func scheduleSyncRefresh() {

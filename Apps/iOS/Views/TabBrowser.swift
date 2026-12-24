@@ -457,7 +457,7 @@ private struct BrowserBar: View {
             .onChange(of: page.isLoading, initial: true) { SwipeTabsTip.pageLoaded = !page.isLoading }
     }
 
-    /// On the rail, top to bottom: the tabs, New Tab, then the page settings. The bottom bar has a layout of its own.
+    /// On the rail, Back sits beside the page settings in the lower dock. The bottom bar has its own layout.
     @ViewBuilder private var bar: some View {
         if axis == .vertical {
             RailColumn {
@@ -466,6 +466,7 @@ private struct BrowserBar: View {
                 RailButton(symbol: model.isPrivate(tab) ? "eyeglasses" : "plus", label: "New Tab",
                            isSelected: searching, action: toggleSearch)
             } bottom: {
+                backButton(size: RailMetrics.control)
                 RailButton(symbol: "ellipsis", label: "Page Settings", isSelected: showsPageSettings,
                            action: togglePageSettings)
             }
@@ -501,7 +502,12 @@ private struct BrowserBar: View {
     private var bottomBar: some View {
         let palette = suitePalette
         return HStack(spacing: 0) {
-            tabsButton.frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 0) {
+                backButton(size: collapsesBar ? 44 : RailMetrics.barControl)
+                    .modifier(SuitePhoneDock(palette: palette, shape: Circle()))
+                tabsButton
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button(action: toggleSearch) {
                 HStack(spacing: 8) {
                     if model.isPrivate(tab) {
@@ -566,6 +572,21 @@ private struct BrowserBar: View {
             .accessibilityHint("Shows the toolbar")
         }
         .chromeScheme(edges?.bottom)
+    }
+
+    private func backButton(size: CGFloat) -> some View {
+        let enabled = model.canGoBack(in: page, tabID: tab.id)
+        return RailButton(symbol: "chevron.backward", label: "Back", size: size) {
+            model.focusPane(pane)
+            withAnimation(BottomPanelStyle.motion) {
+                model.searchTarget = nil
+                model.showsPageSettings = false
+            }
+            model.goBack(in: page, tabID: tab.id)
+        }
+        .opacity(enabled ? 1 : 0.4)
+        .disabled(!enabled)
+        .accessibilityIdentifier("boaz.toolbarBack")
     }
 
     private var collapsedTitle: String {
