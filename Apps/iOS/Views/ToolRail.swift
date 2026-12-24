@@ -69,7 +69,8 @@ private struct ToolRailModifier<Rail: View>: ViewModifier {
                 // Keep clear of the system cluster, and align the arrow's optical center with the status ring.
                 coverShortcut
                     .offset(x: -5)
-                    .padding(.top, max(railTop(in: proxy) + 7, proxy.size.height * 0.284 - 22))
+                    // Leave the 44-point target below the system region; the glyph sits slightly above its center.
+                    .padding(.top, max(railTop(in: proxy) - 8, proxy.size.height * 0.284 - 22))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
