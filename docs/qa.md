@@ -103,7 +103,8 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
 - [ ] **Spaces**: new space, theme editor, switching with ⌃1… and ⌘⌥→, deleting a space.
 - [ ] **Folders**: create, rename, ungroup, drag tabs in and out, drag to reorder.
 - [ ] **Several tabs**: ⌘-click and ⇧-click in the sidebar, across Favorites, Pinned and Today; then drag them within
-      the list, to Favorites and to another window, close them with ⌘W and Undo once, and use the right-click menu.
+      the list and to Favorites, and drag one of the picked rows to another window: all arrive, in the same order. (A
+      drag that starts on a Favorites tile stays in its own window.) Close them with ⌘W and Undo once, and use the right-click menu.
       ⌥-click opens a tab in Split View.
 - [ ] **Split view**, **Find in page**, **Peek** (a link that opens a new window from a pinned tab), **Summarize
       Page**, **Ask This Page**, **Tidy Tabs**.

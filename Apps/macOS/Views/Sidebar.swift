@@ -18,18 +18,33 @@ nonisolated enum SidebarDrag {
     /// Reads a drop's provider: Boaz's own item when it carries one, else its text (a link from another app).
     /// `loadTransferable` takes the first type the provider lists, which for a sidebar row is its address, so a
     /// dragged tab would open again as a link instead of moving.
+    /// Nil when it can't be read.
     @MainActor
-    static func load(_ provider: NSItemProvider, then drop: @escaping @MainActor (Drop) -> Void) {
+    private static func load(_ provider: NSItemProvider, then drop: @escaping @MainActor (Drop?) -> Void) {
         if provider.hasItemConformingToTypeIdentifier(itemType.identifier) {
             _ = provider.loadDataRepresentation(forTypeIdentifier: itemType.identifier) { data, _ in
-                guard let data else { return }
-                let payload = String(decoding: data, as: UTF8.self)
-                Task { @MainActor in drop(Drop(payload: payload)) }
+                let loaded = data.map { Drop(payload: String(decoding: $0, as: UTF8.self)) }
+                Task { @MainActor in drop(loaded) }
             }
         } else {
             _ = provider.loadTransferable(type: Drop.self) { result in
-                guard case .success(let loaded) = result else { return }
+                let loaded = try? result.get()
                 Task { @MainActor in drop(loaded) }
+            }
+        }
+    }
+
+    /// Reads everything a drop carries, then hands it over in the order it was dragged: each provider answers in its
+    /// own time.
+    @MainActor
+    static func load(_ providers: [NSItemProvider], then drop: @escaping @MainActor ([Drop]) -> Void) {
+        var loaded: [Int: Drop] = [:]
+        var waiting = providers.count
+        for (index, provider) in providers.enumerated() {
+            load(provider) { one in
+                loaded[index] = one
+                waiting -= 1
+                if waiting == 0 { drop(providers.indices.compactMap { loaded[$0] }) }
             }
         }
     }
@@ -824,10 +839,8 @@ private struct FavoritesGrid: View {
                     let before = cell < favorites.count ? favorites[cell].id : nil
                     // A link becomes a tab in the space it was dropped in, even if the space changes while it loads.
                     let space = browser.spaceID
-                    for provider in providers {
-                        SidebarDrag.load(provider) { drop in
-                            dropItems([drop], into: container.id, before: before, inSpace: space, model: model, browser: browser)
-                        }
+                    SidebarDrag.load(providers) { drops in
+                        dropItems(drops, into: container.id, before: before, inSpace: space, model: model, browser: browser)
                     }
                     return !providers.isEmpty
                 })
@@ -1175,10 +1188,8 @@ private struct SpaceColumn: View {
             }
             drag.leave {}
             guard let place = place(of: aim, model: model) else { return false }
-            for provider in providers {
-                SidebarDrag.load(provider) { drop in
-                    dropItems([drop], into: place.parent, before: place.before, inSpace: space.id, model: model, browser: browser)
-                }
+            SidebarDrag.load(providers) { drops in
+                dropItems(drops, into: place.parent, before: place.before, inSpace: space.id, model: model, browser: browser)
             }
             return !providers.isEmpty
         })
@@ -1974,6 +1985,12 @@ func dropItems(_ drops: [SidebarDrag.Drop], into parentID: String, before before
                inSpace spaceID: String? = nil, model: MacModel, browser: BrowserState) -> Bool {
     guard !parentID.isEmpty, !browser.isIncognito else { return false }
     var handled = false
+    // Dropped before one of its own, a group goes before the next row that isn't.
+    var beforeID = beforeID
+    let moving = Set(drops.compactMap { SidebarDrag.itemID($0.payload) })
+    if let before = beforeID, moving.contains(before) {
+        beforeID = model.sidebar.children(of: parentID).drop { $0.id != before }.first { !moving.contains($0.id) }?.id
+    }
     withAnimation(SidebarStyle.motion) {
         for payload in drops.map(\.payload) {
             if let id = SidebarDrag.itemID(payload) {
