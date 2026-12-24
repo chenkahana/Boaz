@@ -31,9 +31,20 @@ final class BackSwipeUITests: XCTestCase {
         ])
         try server.start()
         app = XCUIApplication()
-        app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestOpen", "http://127.0.0.1:\(server.port)/"]
+        let address = "http://127.0.0.1:\(server.port)/"
+        app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestOpen", address]
         app.launch()
-        XCTAssertTrue(origin.waitForExistence(timeout: 20))
+        if !origin.waitForExistence(timeout: 30) {
+            // A cold Duo launch can still be bringing up the first page host when the launch hook runs.
+            // Drive the normal address field rather than measuring a swipe on an empty WebView.
+            let newTab = app.buttons["New Tab"].firstMatch
+            XCTAssertTrue(newTab.waitForExistence(timeout: 15))
+            newTab.tap()
+            let field = app.textFields["Search or enter address"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 15))
+            field.typeText(address + "\n")
+            XCTAssertTrue(origin.waitForExistence(timeout: 30), "The origin fixture must load before any gesture")
+        }
         openDestination()
     }
 
@@ -44,17 +55,20 @@ final class BackSwipeUITests: XCTestCase {
 
     /// Keep a conventional left-edge back action working before trying to make it easier.
     func testDeliberateEdgeSwipeGoesBack() {
-        drag(fromX: 5, fromY: 0.58, toX: app.frame.width * 0.82, toY: 0.58)
-        XCTAssertTrue(origin.waitForExistence(timeout: 5), "A long swipe from the edge must go back")
-        attach("Edge swipe returned to origin")
+        drag(fromX: 2, fromY: 0.58, toX: web.frame.width * 0.80, toY: 0.58, hold: 0, velocity: .default)
+        let returned = origin.waitForExistence(timeout: 5)
+        attach(returned ? "Edge swipe returned to origin" : "Normal-speed long edge swipe left destination showing")
+        if !returned { assertMenuBackWorks() }
+        XCTAssertTrue(returned, "A long, normal-speed swipe from the edge must go back")
     }
 
     /// Log rather than assert these borderline start points: this is the measurement used to compare candidates.
     func testMeasureIntentionalBackSwipeStarts() {
+        let travel = min(186, web.frame.width * 0.5)
         for start in [CGFloat(5), 14, 22, 30] {
-            drag(fromX: start, fromY: 0.58, toX: start + app.frame.width * 0.40, toY: 0.58)
+            drag(fromX: start, fromY: 0.58, toX: start + travel, toY: 0.58)
             let wentBack = origin.waitForExistence(timeout: 2)
-            let report = "Back swipe from \(Int(start)) pt, travel \(Int(app.frame.width * 0.40)) pt: \(wentBack ? "back" : "stayed")"
+            let report = "Back swipe from \(Int(start)) pt, travel \(Int(travel)) pt: \(wentBack ? "back" : "stayed")"
             let result = XCTAttachment(string: report)
             result.name = report
             result.lifetime = .keepAlways
@@ -62,21 +76,25 @@ final class BackSwipeUITests: XCTestCase {
             if wentBack { openDestination() }
             else { XCTAssertTrue(destination.exists) }
         }
+        assertMenuBackWorks()
     }
 
-    func testVerticalAndCarouselDragsStayOnPage() {
-        let width = app.frame.width
+    func testCarouselDragsStayOnPage() {
+        let width = web.frame.width // The Duo's side rail is outside the page's touch area.
         let rail = app.staticTexts["Carousel start"].firstMatch
         XCTAssertTrue(rail.isHittable)
         let railY = (rail.frame.midY - app.frame.minY) / app.frame.height
 
         // Two opposite swipes prove an in-page carousel can still consume horizontal drags in each direction.
-        drag(fromX: width * 0.78, fromY: railY, toX: width * 0.24, toY: railY)
+        drag(fromX: width * 0.78, fromY: railY, toX: width * 0.18, toY: railY)
         XCTAssertTrue(status("Page at top, carousel moved").waitForExistence(timeout: 5))
-        drag(fromX: width * 0.24, fromY: railY, toX: width * 0.84, toY: railY)
+        drag(fromX: width * 0.18, fromY: railY, toX: width * 0.86, toY: railY)
         XCTAssertTrue(status("Page at top, carousel at start").waitForExistence(timeout: 5))
         XCTAssertFalse(origin.exists)
+        attach("Carousel consumed both horizontal drags")
+    }
 
+    func testVerticalEdgeDragStaysOnPage() {
         // Begin near the same edge as a back swipe, but predominantly travel up to read farther down the page.
         drag(fromX: 14, fromY: 0.78, toX: 34, toY: 0.48)
         XCTAssertTrue(status("Page moved, carousel at start").waitForExistence(timeout: 5))
@@ -84,6 +102,7 @@ final class BackSwipeUITests: XCTestCase {
         attach("Scroll moved without history navigation")
     }
 
+    private var web: XCUIElement { app.webViews.firstMatch }
     private var origin: XCUIElement { app.staticTexts["Back swipe origin"].firstMatch }
     private var destination: XCUIElement { app.staticTexts["Back swipe destination"].firstMatch }
 
@@ -96,10 +115,22 @@ final class BackSwipeUITests: XCTestCase {
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
     }
 
-    private func drag(fromX: CGFloat, fromY: CGFloat, toX: CGFloat, toY: CGFloat) {
+    private func assertMenuBackWorks() {
+        let menu = app.buttons["Page Settings"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        menu.tap()
+        let back = app.descendants(matching: .any)["Back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5), "The Back action must be available on the same history stack")
+        back.tap()
+        XCTAssertTrue(origin.waitForExistence(timeout: 10), "Menu Back must return to the fixture origin")
+        attach("Menu Back confirmed the same two-page history")
+    }
+
+    private func drag(fromX: CGFloat, fromY: CGFloat, toX: CGFloat, toY: CGFloat,
+                      hold: TimeInterval = 0.05, velocity: XCUIGestureVelocity = .slow) {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: fromX / app.frame.width, dy: fromY))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: toX / app.frame.width, dy: toY))
-        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
+        start.press(forDuration: hold, thenDragTo: end, withVelocity: velocity, thenHoldForDuration: 0)
     }
 
     private func attach(_ name: String) {
