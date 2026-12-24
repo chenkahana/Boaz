@@ -28,7 +28,12 @@ final class ToolbarBackUITests: XCTestCase {
                 report();
                 </script>
                 """),
-            "/third": Self.html("<h1>History third page</h1><p id='scheme'></p><script>const query = matchMedia('(prefers-color-scheme: dark)'); const update = () => scheme.textContent = query.matches ? 'Fixture dark appearance' : 'Fixture light appearance'; query.addEventListener('change', update); update();</script>")
+            // Dark surface is independent of the simulator's system appearance: Boaz adapts the rail to the page.
+            "/third": Self.html("""
+                <meta name="theme-color" content="#111216">
+                <style>:root, body { color-scheme: dark; background: #111216; color: #f3f2ef; }</style>
+                <h1>History third page</h1>
+                """)
         ])
         try server.start()
     }
@@ -58,10 +63,7 @@ final class ToolbarBackUITests: XCTestCase {
         server?.stop()
     }
 
-    @MainActor func testCoverBackIsOptInAndNavigatesOnePageAtATime() throws {
-        let previousAppearance = XCUIDevice.shared.appearance
-        defer { XCUIDevice.shared.appearance = previousAppearance }
-        XCUIDevice.shared.appearance = .light
+    func testCoverBackIsOptInAndNavigatesOnePageAtATime() throws {
         launchFixture(openSecondPage: false)
         // The standard iPhone lane also covers the same test, without gaining a setting or an arrow.
         #if targetEnvironment(simulator)
@@ -99,16 +101,15 @@ final class ToolbarBackUITests: XCTestCase {
         let touchArea = back.frame
         print("Duo folded Back touch area: \(touchArea); app: \(app.frame); web: \(web.frame); menu: \(menu.frame)")
         // Verify the glyph optically from the screenshots, not from the accessibility frame of its button.
-        attach("Duo arrow enabled below battery, light appearance")
+        attach("Duo arrow enabled below battery, light page")
 
         let link = app.links["Open third page"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
         XCTAssertTrue(app.staticTexts["History third page"].firstMatch.waitForExistence(timeout: 10))
         assertBackEnabled(true)
-        XCUIDevice.shared.appearance = .dark
-        XCTAssertTrue(app.staticTexts["Fixture dark appearance"].firstMatch.waitForExistence(timeout: 10))
-        attach("Duo arrow enabled below battery, dark appearance")
+        // Keep history and Settings assertions independent of screenshot appearance checks.
+        attach("Duo arrow enabled below battery, dark page")
         back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.34)).tap()
         XCTAssertTrue(destination.waitForExistence(timeout: 10), "One tap must return to the second page, not the first")
         XCTAssertFalse(origin.exists)
@@ -234,7 +235,7 @@ final class ToolbarBackUITests: XCTestCase {
         """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>
-        :root { color-scheme: light dark; }
+        :root { color-scheme: light; background: white; color: black; }
         body { margin: 24px 0; font: 16px system-ui; } h1, a { margin-inline: 24px; }
         .rail { display: flex; overflow-x: auto; width: calc(100% - 48px); margin: 24px; }
         .rail div { box-sizing: border-box; flex: 0 0 100%; height: 112px; padding: 20px; background: #e2e7ff; }
