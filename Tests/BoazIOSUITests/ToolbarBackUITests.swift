@@ -88,6 +88,62 @@ final class ToolbarBackUITests: XCTestCase {
         attach("Second Back tap returned to first page and disabled Back")
     }
 
+    /// Acceptance-only check: fail rather than counting a cover-screen run as unfolded coverage.
+    @MainActor func testToolbarBackOnUnfoldedDuo() throws {
+        #if targetEnvironment(simulator) && compiler(>=6.4)
+        let device = XCUIDevice.shared
+        let hinge = try XCTUnwrap(device.hinge, "This destination must expose a real simulated Duo hinge")
+        XCTAssertLessThan(hinge.angle, .pi / 12, "Test must start on the cover screen")
+        launchFixture()
+        let link = app.links["Open third page"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let third = app.staticTexts["History third page"].firstMatch
+        XCTAssertTrue(third.waitForExistence(timeout: 10))
+        assertBackEnabled(true)
+        let cover = app.frame
+        XCTAssertLessThan(max(cover.width, cover.height), 800, "Initial frame must be the cover display")
+        attach("Folded cover display before opening, third page")
+
+        // Opening is an actual simulator hardware event. Prove the display switch as well as the hinge angle.
+        hinge.angle = .pi
+        device.orientation = .portrait
+        let deadline = Date().addingTimeInterval(20)
+        var inner = app.frame
+        while (inner.height <= 880 || inner.width <= 570) && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            inner = app.frame
+        }
+        print("Duo display frames, cover: \(cover), open: \(inner), final angle radians: \(hinge.angle)")
+        attach("Duo display after opening, third page")
+        XCTAssertEqual(hinge.angle, .pi, accuracy: 0.1)
+        XCTAssertGreaterThan(inner.height, 880, "Opening must activate the actual inner display in portrait")
+        XCTAssertGreaterThan(inner.width, 570, "Opening must activate the actual inner display in portrait")
+        XCTAssertTrue(third.waitForExistence(timeout: 10), "Opening must keep the third page")
+        assertBackEnabled(true)
+
+        let menu = app.buttons["Page Settings"].firstMatch
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertGreaterThan(back.frame.midY, inner.midY, "Back must appear in the expanded inner-display toolbar")
+        XCTAssertEqual(back.frame.midY, menu.frame.midY, accuracy: 8)
+        XCTAssertLessThanOrEqual(back.frame.maxX, menu.frame.minX)
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+
+        back.tap()
+        XCTAssertTrue(destination.waitForExistence(timeout: 10), "One Back tap must return one page on the inner display")
+        XCTAssertFalse(origin.exists)
+        assertBackEnabled(true)
+        attach("Unfolded Back returned to the second page")
+        back.tap()
+        XCTAssertTrue(origin.waitForExistence(timeout: 10))
+        assertBackEnabled(false)
+        attach("Unfolded Back returned to the first page and disabled")
+        #else
+        XCTFail("Unfolded acceptance requires the Xcode 27.3 Simulator UI automation SDK")
+        #endif
+    }
+
     func testCarouselDragsStayOnPage() {
         launchFixture()
         let width = web.frame.width // The Duo's side rail is outside the page's touch area.
