@@ -30,11 +30,18 @@ final class BackSwipeUITests: XCTestCase {
                 """)
         ])
         try server.start()
+    }
+
+    private func launchFixture(stock: Bool = false) {
         app = XCUIApplication()
         let address = "http://127.0.0.1:\(server.port)/"
         app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestOpen", address]
+        if stock { app.launchArguments += ["-BoazUITestStockWebKit", "YES"] }
         app.launch()
-        if !origin.waitForExistence(timeout: 30) {
+        if stock {
+            XCTAssertTrue(app.buttons["Stock Back"].waitForExistence(timeout: 30), "Stock WebKit host did not launch")
+            XCTAssertTrue(origin.waitForExistence(timeout: 30), "Stock WebKit did not load the origin")
+        } else if !origin.waitForExistence(timeout: 30) {
             // A cold Duo launch can still be bringing up the first page host when the launch hook runs.
             // Drive the normal address field rather than measuring a swipe on an empty WebView.
             let newTab = app.buttons["New Tab"].firstMatch
@@ -53,8 +60,50 @@ final class BackSwipeUITests: XCTestCase {
         server?.stop()
     }
 
+    /// One matched session compares the shipped host with a bare Apple WebView using the same public toggle.
+    func testCompareStockWebKitAndBoaz() {
+        var boazFrame = CGRect.zero
+        for stock in [false, true] {
+            launchFixture(stock: stock)
+            let name = stock ? "Stock SwiftUI WebKit" : "Boaz"
+            let frame = web.frame
+            XCTAssertEqual(frame.minX, app.frame.minX, accuracy: 1.5)
+            if stock {
+                XCTAssertEqual(frame.width, boazFrame.width, accuracy: 1.5)
+                XCTAssertEqual(frame.height, boazFrame.height, accuracy: 1.5)
+                XCTAssertEqual(frame.minY, boazFrame.minY, accuracy: 1.5)
+            } else { boazFrame = frame }
+
+            // Fixed paths match the previous run; alternate speed and touch origin independently of layout.
+            let paths: [(CGFloat, CGFloat, TimeInterval, XCUIGestureVelocity)] = [
+                (2, 305, 0, .default), (5, 191, 0.05, .slow)
+            ]
+            for (x, end, hold, velocity) in paths {
+                drag(fromX: x, fromY: 0.58, toX: end, toY: 0.58, hold: hold, velocity: velocity)
+                let returned = origin.waitForExistence(timeout: 5)
+                let result = "\(name): \(Int(x)) to \(Int(end)) pt at 58% height: \(returned ? "went back" : "stayed")"
+                print(result)
+                let receipt = XCTAttachment(string: result + " | WebView frame: \(frame)")
+                receipt.name = result
+                receipt.lifetime = .keepAlways
+                add(receipt)
+                attach(result)
+                if returned { openDestination() }
+                else { XCTAssertTrue(destination.exists, "The destination must remain for a valid miss") }
+            }
+
+            if stock {
+                app.buttons["Stock Back"].tap()
+                XCTAssertTrue(origin.waitForExistence(timeout: 10), "Stock programmatic Back must prove the same history")
+                attach("Stock Back confirmed the same two-page history")
+            } else { assertMenuBackWorks() }
+            app.terminate()
+        }
+    }
+
     /// Keep a conventional left-edge back action working before trying to make it easier.
     func testDeliberateEdgeSwipeGoesBack() {
+        launchFixture()
         drag(fromX: 2, fromY: 0.58, toX: web.frame.width * 0.80, toY: 0.58, hold: 0, velocity: .default)
         let returned = origin.waitForExistence(timeout: 5)
         attach(returned ? "Edge swipe returned to origin" : "Normal-speed long edge swipe left destination showing")
@@ -64,6 +113,7 @@ final class BackSwipeUITests: XCTestCase {
 
     /// Log rather than assert these borderline start points: this is the measurement used to compare candidates.
     func testMeasureIntentionalBackSwipeStarts() {
+        launchFixture()
         let travel = min(186, web.frame.width * 0.5)
         for start in [CGFloat(5), 14, 22, 30] {
             drag(fromX: start, fromY: 0.58, toX: start + travel, toY: 0.58)
@@ -80,6 +130,7 @@ final class BackSwipeUITests: XCTestCase {
     }
 
     func testCarouselDragsStayOnPage() {
+        launchFixture()
         let width = web.frame.width // The Duo's side rail is outside the page's touch area.
         let rail = app.staticTexts["Carousel start"].firstMatch
         XCTAssertTrue(rail.isHittable)
@@ -95,6 +146,7 @@ final class BackSwipeUITests: XCTestCase {
     }
 
     func testVerticalEdgeDragStaysOnPage() {
+        launchFixture()
         // Begin near the same edge as a back swipe, but predominantly travel up to read farther down the page.
         drag(fromX: 14, fromY: 0.78, toX: 34, toY: 0.48)
         XCTAssertTrue(status("Page moved, carousel at start").waitForExistence(timeout: 5))

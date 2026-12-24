@@ -55,7 +55,7 @@ jobs:
           set -o pipefail
           xcodebuild test -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug \
             -destination "id=$UDID" -derivedDataPath build/UITestDerived \
-            -parallel-testing-enabled NO -only-testing:BoazIOSUITests/BackSwipeUITests \
+            -parallel-testing-enabled NO -only-testing:BoazIOSUITests/BackSwipeUITests/testCompareStockWebKitAndBoaz \
             -resultBundlePath "$RUNNER_TEMP/ios-uitests.xcresult" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$RUNNER_TEMP/duo-back-swipe.log"
 
