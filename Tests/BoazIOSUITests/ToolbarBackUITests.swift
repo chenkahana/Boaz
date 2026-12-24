@@ -90,8 +90,7 @@ final class ToolbarBackUITests: XCTestCase {
         revealToggle(toggle)
         XCTAssertEqual(toggle.value as? String, "0")
         attach("Duo Back arrow option off by default")
-        toggle.tap()
-        XCTAssertEqual(toggle.value as? String, "1")
+        tapSwitchControl(toggle, expecting: "1")
         closeSettings()
         assertBackEnabled(true)
 
@@ -100,7 +99,7 @@ final class ToolbarBackUITests: XCTestCase {
         let frame = back.frame
         print("Duo folded Back frame: \(frame); app: \(app.frame); web: \(web.frame); menu: \(menu.frame)")
         XCTAssertGreaterThanOrEqual(frame.minX, web.frame.maxX, "Back must stay outside the web content")
-        XCTAssertEqual(frame.midY, app.frame.minY + app.frame.height * 0.284, accuracy: 44)
+        XCTAssertEqual(frame.midY, app.frame.minY + app.frame.height * 0.284, accuracy: 12)
         XCTAssertLessThan(frame.maxY, tabs.frame.minY)
         XCTAssertGreaterThanOrEqual(frame.width, 44)
         XCTAssertGreaterThanOrEqual(frame.height, 44)
@@ -129,7 +128,7 @@ final class ToolbarBackUITests: XCTestCase {
         openSettings()
         revealToggle(coverBackToggle)
         XCTAssertEqual(coverBackToggle.value as? String, "1", "The option must survive an app relaunch")
-        coverBackToggle.tap()
+        tapSwitchControl(coverBackToggle, expecting: "0")
         closeSettings()
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
         XCTAssertFalse(back.exists, "Turning the option off must remove the arrow even when history is available")
@@ -153,6 +152,13 @@ final class ToolbarBackUITests: XCTestCase {
     private func revealToggle(_ toggle: XCUIElement) {
         for _ in 0..<7 where !toggle.isHittable { app.swipeUp() }
         XCTAssertTrue(toggle.isHittable, "The cover screen must offer its opt-in toggle")
+    }
+
+    private func tapSwitchControl(_ toggle: XCUIElement, expecting value: String) {
+        // SwiftUI exposes the entire row as a Switch; only the trailing control accepts a direct tap.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.86, dy: 0.5)).tap()
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
     }
 
     private func closeSettings() {
