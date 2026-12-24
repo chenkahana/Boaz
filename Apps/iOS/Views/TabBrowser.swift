@@ -426,10 +426,18 @@ struct TabBrowser: View {
         guard isDuoCover, showDuoCoverBackButton else { return nil }
         let enabled = model.canGoBack(in: page, tabID: tab.id)
         return AnyView(
-            RailButton(symbol: "arrow.backward", label: "Back", size: 44) {
+            Button {
                 closePageSettings()
                 model.goBack(in: page, tabID: tab.id)
+            } label: {
+                // Align the glyph with the approved cover position, without putting its hit area in the status cluster.
+                RailGlyph(symbol: "arrow.backward", size: 44)
+                    .offset(y: -7)
+                    .contentShape(.rect)
             }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Back")
+            .accessibilityShowsLargeContentViewer { Label("Back", systemImage: "arrow.backward") }
             .chromeScheme(edges?.page)
             .opacity(enabled ? 1 : 0.4)
             .disabled(!enabled)
