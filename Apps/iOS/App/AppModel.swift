@@ -808,6 +808,19 @@ final class AppModel {
         return current != failed && ["http", "https"].contains(current.scheme?.lowercased() ?? "")
     }
 
+    /// The toolbar and page menu share the same single-step history action, including failed links.
+    func canGoBack(in page: WebPage, tabID: String) -> Bool {
+        !page.backForwardList.backList.isEmpty || backUncoversPage(tabID)
+    }
+
+    func goBack(in page: WebPage, tabID: String) {
+        if backUncoversPage(tabID) {
+            dismissLoadFailure(tabID)
+        } else if let previous = page.backForwardList.backList.last {
+            _ = page.load(previous)
+        }
+    }
+
     /// Back off a failed link's error: the page the link was pressed on shows again. With `url`, only that failure.
     func dismissLoadFailure(_ tabID: String, url: URL? = nil) {
         guard url == nil || loadFailures[tabID]?.url == url else { return }
@@ -1498,6 +1511,7 @@ enum Preferences {
     static let searchSuggestionsKey = "searchSuggestions"
     /// Read through `@AppStorage` (default on) by the views that tint.
     static let tintWithSiteColorsKey = "tintWithSiteColors"
+    static let duoCoverBackButtonKey = "duoCoverBackButton"
 
     static var archiveAfter: ArchiveInterval {
         ArchiveInterval(rawValue: UserDefaults.standard.integer(forKey: archiveAfterKey)) ?? .week
