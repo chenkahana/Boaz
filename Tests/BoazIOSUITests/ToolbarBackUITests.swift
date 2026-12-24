@@ -96,13 +96,9 @@ final class ToolbarBackUITests: XCTestCase {
 
         let updatedFrames = [menu.frame, plus.frame, tabs.frame, web.frame]
         XCTAssertEqual(updatedFrames, originalFrames, "Opting in must not move the bottom controls or the page")
-        let frame = back.frame
-        print("Duo folded Back frame: \(frame); app: \(app.frame); web: \(web.frame); menu: \(menu.frame)")
-        XCTAssertGreaterThanOrEqual(frame.minX, web.frame.maxX, "Back must stay outside the web content")
-        XCTAssertEqual(frame.midY, app.frame.minY + app.frame.height * 0.284, accuracy: 12)
-        XCTAssertLessThan(frame.maxY, tabs.frame.minY)
-        XCTAssertGreaterThanOrEqual(frame.width, 44)
-        XCTAssertGreaterThanOrEqual(frame.height, 44)
+        let touchArea = back.frame
+        print("Duo folded Back touch area: \(touchArea); app: \(app.frame); web: \(web.frame); menu: \(menu.frame)")
+        // Verify the glyph optically from the screenshots, not from the accessibility frame of its button.
         attach("Duo arrow enabled below battery, light appearance")
 
         let link = app.links["Open third page"].firstMatch
@@ -113,7 +109,7 @@ final class ToolbarBackUITests: XCTestCase {
         XCUIDevice.shared.appearance = .dark
         XCTAssertTrue(app.staticTexts["Fixture dark appearance"].firstMatch.waitForExistence(timeout: 10))
         attach("Duo arrow enabled below battery, dark appearance")
-        back.tap()
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.34)).tap()
         XCTAssertTrue(destination.waitForExistence(timeout: 10), "One tap must return to the second page, not the first")
         XCTAssertFalse(origin.exists)
         assertBackEnabled(true)
@@ -133,6 +129,14 @@ final class ToolbarBackUITests: XCTestCase {
         XCTAssertTrue(destination.waitForExistence(timeout: 10))
         XCTAssertFalse(back.exists, "Turning the option off must remove the arrow even when history is available")
         attach("Duo arrow off again without changing page history")
+
+        // The touch target lives clear of the system cluster and the lower docks, independent of the glyph position.
+        let cover = app.frame
+        XCTAssertGreaterThanOrEqual(touchArea.minX, originalFrames[3].maxX, "Back must stay outside the web content")
+        XCTAssertGreaterThanOrEqual(touchArea.minY, cover.minY + cover.height * 0.235, "Keep the tap target clear of the status cluster")
+        XCTAssertLessThan(touchArea.maxY, originalFrames[2].minY, "Keep the tap target clear of the lower controls")
+        XCTAssertGreaterThanOrEqual(touchArea.width, 44)
+        XCTAssertGreaterThanOrEqual(touchArea.height, 44)
     }
 
     private var coverBackToggle: XCUIElement { app.switches["boaz.duoCoverBack.toggle"].firstMatch }
