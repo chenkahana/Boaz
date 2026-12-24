@@ -1,4 +1,5 @@
 import BoazKit
+import Darwin
 import SwiftUI
 
 /// One view tree for every posture, so folding never rebuilds the browser: `PostureLayout` places an optional tab
@@ -42,6 +43,8 @@ struct RootView: View {
         let split = arrangement.isSplit
         let isPortrait = fold != nil && arrangement == .single && window.height >= window.width
         let isLandscape = fold != nil && arrangement == .single && window.width > window.height
+        let isDuoCover = fold == nil && window.height > window.width &&
+            (model.hinge.map { $0.status == .closed } ?? DuoHardware.isDuo)
         PostureLayout(arrangement: arrangement) {
             if case .strip = arrangement { TabStrip().layoutValue(key: PaneSlot.self, value: -1) }
             Pane(index: 0)
@@ -129,12 +132,29 @@ struct RootView: View {
         .onChange(of: arrangement.hasStrip) { _, strip in
             if strip { model.showsCoverFlow = false }
         }
+        .environment(\.isDuoCover, isDuoCover)
     }
 
     private var focusedSite: SiteColor? {
         guard let id = model.activeTabID else { return nil }
         return model.siteEdges[id]?.top
     }
+}
+
+/// The cover display can launch before SwiftUI has delivered a hinge. The current Duo's model identifier is a
+/// local fallback for that case (including the 27.1 simulator); fold geometry still gates the active display.
+private enum DuoHardware {
+    static let isDuo: Bool = {
+        #if targetEnvironment(simulator)
+        return ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] == "iPhone19,4"
+        #else
+        var info = utsname()
+        guard uname(&info) == 0 else { return false }
+        return withUnsafeBytes(of: &info.machine) { bytes in
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self) == "iPhone19,4"
+        }
+        #endif
+    }()
 }
 
 /// What a pane's size is made of. A change means the posture changed, which resizes the panes.

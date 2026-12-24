@@ -14,7 +14,9 @@ struct TabBrowser: View {
     @Environment(\.posture) private var posture
     @Environment(\.paneIndex) private var pane
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.isDuoCover) private var isDuoCover
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
+    @AppStorage(Preferences.duoCoverBackButtonKey) private var showDuoCoverBackButton = false
     let tab: SidebarItem
     /// The side the next tab slides in from, and a count of tab turns for the haptic; both outlive this tab's
     /// browser (each tab gets its own), so the pane keeps them.
@@ -135,7 +137,7 @@ struct TabBrowser: View {
                 }
             }
             .onGeometryChange(for: Bool.self, of: { $0.safeAreaInsets.trailing >= 44 }) { hasRail = $0 }
-            .toolRail(edgeEffect: false) { axis in
+            .toolRail(edgeEffect: false, coverShortcut: coverBackShortcut(page)) { axis in
                 BrowserBar(tab: tab, page: page, axis: axis, collapsed: collapsesBar && barCollapsed,
                            expand: { setBarCollapsed(false) })
                     .highPriorityGesture(paging(axis))
@@ -418,6 +420,29 @@ struct TabBrowser: View {
             }
             withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { reloading = false }
         }
+    }
+
+    private func coverBackShortcut(_ page: WebPage) -> AnyView? {
+        guard isDuoCover, showDuoCoverBackButton else { return nil }
+        let enabled = model.canGoBack(in: page, tabID: tab.id)
+        return AnyView(
+            Button {
+                closePageSettings()
+                model.goBack(in: page, tabID: tab.id)
+            } label: {
+                // Align the glyph with the approved cover position, without putting its hit area in the status cluster.
+                RailGlyph(symbol: "arrow.backward", size: 44)
+                    .offset(y: -7)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(PressableStyle())
+            .accessibilityLabel("Back")
+            .accessibilityShowsLargeContentViewer { Label("Back", systemImage: "arrow.backward") }
+            .chromeScheme(edges?.page)
+            .opacity(enabled ? 1 : 0.4)
+            .disabled(!enabled)
+            .accessibilityIdentifier("boaz.duoCoverBack")
+        )
     }
 
     private func closePageSettings() {

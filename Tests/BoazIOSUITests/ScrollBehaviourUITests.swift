@@ -122,7 +122,7 @@ final class LocalPage: @unchecked Sendable {
     private var counts: [String: Int] = [:]
     private var listenFD: Int32 = -1
     private(set) var port: UInt16 = 0
-    private let html: Data
+    private let pages: [String: Data]
 
     init(title: String) {
         var body = "<!doctype html><html><head><meta charset=utf-8>"
@@ -131,10 +131,12 @@ final class LocalPage: @unchecked Sendable {
             body += "<p style='font:20px sans-serif;margin:24px'>Paragraph \(i). The quick brown fox jumps over the lazy dog.</p>"
         }
         body += "</body></html>"
-        html = Data(body.utf8)
+        pages = ["/": Data(body.utf8)]
     }
 
-    init(html: String) { self.html = Data(html.utf8) }
+    init(html: String) { pages = ["/": Data(html.utf8)] }
+
+    init(pages: [String: String]) { self.pages = pages.mapValues { Data($0.utf8) } }
 
     func requests(for path: String) -> Int {
         lock.lock(); defer { lock.unlock() }
@@ -166,7 +168,6 @@ final class LocalPage: @unchecked Sendable {
         }
         port = UInt16(bigEndian: actual.sin_port)
         listenFD = fd
-        let html = self.html
         Thread.detachNewThread { [weak self] in
             while true {
                 let client = accept(fd, nil, nil)
@@ -177,6 +178,7 @@ final class LocalPage: @unchecked Sendable {
                 let request = String(decoding: buffer.prefix(max(n, 0)), as: UTF8.self)
                 let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
                 self?.note(path)
+                guard let html = self?.pages[path] ?? self?.pages["/"] else { return }
                 var out = Data("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(html.count)\r\nConnection: close\r\n\r\n".utf8)
                 out.append(html)
                 out.withUnsafeBytes { raw in

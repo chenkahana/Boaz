@@ -9,6 +9,8 @@ private struct ToolRailModifier<Rail: View>: ViewModifier {
     let edgeEffect: Bool
     /// Whether the bottom bar floats over the content instead of ending it (a bar that collapses while reading).
     let overlaysContent: Bool
+    /// An optional bare control in the Duo column, independent of the lower docks and their layout.
+    let coverShortcut: AnyView?
     let rail: (Axis) -> Rail
     /// The content's safe-area insets. Measured here because a reader that ignores the safe area sees none.
     @State private var insets = EdgeInsets()
@@ -62,6 +64,15 @@ private struct ToolRailModifier<Rail: View>: ViewModifier {
             // One point wider: it also fills the clearance the page keeps from the column (`TabBrowser`).
             if let edges { Rectangle().fill(edges.page.color).padding(.leading, -1).transition(.opacity) }
         }
+        .overlay(alignment: .top) {
+            if let coverShortcut {
+                // Keep clear of the system cluster, and align the arrow's optical center with the status ring.
+                coverShortcut
+                    .offset(x: -5)
+                    // Leave the 44-point target below the system region; the glyph sits slightly above its center.
+                    .padding(.top, max(railTop(in: proxy) - 8, proxy.size.height * 0.284 - 22))
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
     }
 
@@ -77,9 +88,10 @@ private struct ToolRailModifier<Rail: View>: ViewModifier {
 }
 
 extension View {
-    func toolRail<Rail: View>(edgeEffect: Bool = true, overlaysContent: Bool = false,
+    func toolRail<Rail: View>(edgeEffect: Bool = true, overlaysContent: Bool = false, coverShortcut: AnyView? = nil,
                               @ViewBuilder _ rail: @escaping (Axis) -> Rail) -> some View {
-        modifier(ToolRailModifier(edgeEffect: edgeEffect, overlaysContent: overlaysContent, rail: rail))
+        modifier(ToolRailModifier(edgeEffect: edgeEffect, overlaysContent: overlaysContent,
+                                  coverShortcut: coverShortcut, rail: rail))
     }
 }
 
@@ -211,6 +223,8 @@ extension EnvironmentValues {
     @Entry var paneIndex = 0
     /// The posture the pane is laid out for (see `RootView`).
     @Entry var posture = Posture()
+    /// The active window is on the Duo's folded cover display.
+    @Entry var isDuoCover = false
     /// The current site's color, which toolbar glass picks up (`nil`: plain glass).
     @Entry var chromeTint: Color?
     /// The current page's edge colors, which the rail's column takes on (`nil`: no page, or tinting is off).

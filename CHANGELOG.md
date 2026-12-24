@@ -4,6 +4,12 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.29] - 2026-12-24
+
+### Added
+
+- iPhone Duo: Turn on Show Back Arrow in Settings while folded to add a Back arrow below the battery circle.
+
 ## [0.5.28] - 2026-12-24
 
 ### Added
