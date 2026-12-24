@@ -44,8 +44,15 @@ final class BrowserState {
     }
 
     let isIncognito: Bool
+    /// The tabs picked with ⌘ and ⇧ in the sidebar (`BrowserState+TabSelection`). Opening another tab ends it.
+    var tabSelection = TabSelection()
+    /// The picked tab a plain press is on: it opens on release, unless the press picks them all up.
+    @ObservationIgnored var pressedSelectedTabID: String?
+    /// The close each tab was part of (`closeTogether`), until its page is gone.
+    @ObservationIgnored private var closeBatches: [String: UUID] = [:]
     var currentSpaceID: String? {
         didSet {
+            if oldValue != currentSpaceID { tabSelection = TabSelection() }
             #if BOAZ_CHROMIUM
             if oldValue != currentSpaceID { chromiumSpaceChanged?() }
             #endif
@@ -56,6 +63,7 @@ final class BrowserState {
     var activeTabID: String? {
         didSet {
             if oldValue != activeTabID {
+                tabSelection = TabSelection()
                 let previous = Self.pagesInView(oldValue, split)
                 pagesInViewChanged(from: previous)
                 #if BOAZ_CHROMIUM
@@ -1460,9 +1468,10 @@ final class BrowserState {
     }
 
     /// ⌘W: archives a Today tab; a pinned or favorite tab just unloads (it stays in the sidebar). With the command
-    /// bar open, it only closes the bar.
+    /// bar open, it only closes the bar; with several tabs picked in the sidebar, it closes them all.
     func closeActive() {
         if commandMode != nil { commandMode = nil; return }
+        if sidebarVisible || sidebarPeeking, !selectedTabs.isEmpty { closeSelectedTabs(); return }
         guard let tab = activeTab else { window?.performClose(nil); return }
         close(tab)
     }
@@ -1476,6 +1485,23 @@ final class BrowserState {
         }
         #endif
         finishClose(tab)
+    }
+
+    /// Closes `tabs`, with one Undo for all it archives. The window moves first to a tab that stays, so it doesn't open
+    /// each of the others on the way.
+    func closeTogether(_ tabs: [SidebarItem]) {
+        let ids = Set(tabs.map(\.id))
+        let open = activeTab
+        if let split, ids.contains(split.leading) || ids.contains(split.trailing) {
+            self.split = nil
+            if let stays = [split.leading, split.trailing].first(where: { !ids.contains($0) }) { activeTabID = stays }
+        }
+        if let open, activeTabID == open.id, ids.contains(open.id) { activeTabID = neighbor(of: open, besides: ids)?.id }
+        let batch = UUID()
+        for tab in tabs {
+            closeBatches[tab.id] = batch
+            close(tab)
+        }
     }
 
     /// Archives every other Today tab in this tab's list; pinned tabs and favorites are untouched.
@@ -1511,6 +1537,7 @@ final class BrowserState {
             }
         }
         #endif
+        let batch = closeBatches.removeValue(forKey: tab.id)
         let next = neighbor(of: tab)
         if let split, split.contains(tab.id) {
             self.split = nil
@@ -1528,7 +1555,7 @@ final class BrowserState {
                 // Where it is now: it may have moved while its page was closing.
                 model.archive(model.item(tab.id) ?? tab)
             } else if !model.isPinned(tab) {
-                model.archive(tab)
+                model.archive(tab, batch: batch)
             }
         }
     }
@@ -1633,6 +1660,7 @@ final class BrowserState {
             } catch {
                 pendingChromiumUnloads.remove(tabID)
                 pendingChromiumCloses[tabID] = nil
+                closeBatches[tabID] = nil
                 pendingRemovals.remove(tabID)
                 protectedTransitions[tabID] = nil
                 pendingEngineSwitches.removeValue(forKey: tabID)
@@ -1832,6 +1860,7 @@ final class BrowserState {
         if event == BOAZ_HOST_PAGE_CLOSE_CANCELLED {
             pendingChromiumUnloads.remove(id)
             pendingChromiumCloses[id] = nil
+            closeBatches[id] = nil
             pendingRemovals.remove(id)
             protectedTransitions[id] = nil
             pendingEngineSwitches.removeValue(forKey: id)
@@ -2016,15 +2045,16 @@ final class BrowserState {
         activate(favorites[number - 1])
     }
 
-    private func neighbor(of tab: SidebarItem) -> SidebarItem? {
+    /// The tab to show once `tab` closes: the next in its list, else the one before, passing over `closing`.
+    private func neighbor(of tab: SidebarItem, besides closing: Set<String> = []) -> SidebarItem? {
         let siblings = isPrivate(tab) ? incognitoTabs
             : model.sidebar.children(of: tab.parentID ?? "").filter {
                 // Another device's Today tabs aren't in this Mac's sidebar.
                 $0.kind == .tab && ($0.deviceID == nil || $0.deviceID == model.deviceID)
             }
         guard let index = siblings.firstIndex(where: { $0.id == tab.id }) else { return nil }
-        return siblings.indices.contains(index + 1) ? siblings[index + 1]
-            : siblings.indices.contains(index - 1) ? siblings[index - 1] : nil
+        return siblings[(index + 1)...].first { !closing.contains($0.id) }
+            ?? siblings[..<index].last { !closing.contains($0.id) }
     }
 
     // MARK: Spaces

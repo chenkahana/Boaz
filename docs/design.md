@@ -69,6 +69,8 @@ The Mac sidebar and its tab list follow these rules. The tokens live in `Sidebar
   so tab and page read as one surface (`MergingTabShape`). Until the page is read it takes the page card's color.
   Floating over the page (the rail's sidebar, the peek) it can't reach the page, so it's a glass pill in the site's
   color (white until the page is read). In a split, each open tab wears its own page's color.
+- Tabs picked with ⌘ or ⇧ take the flat selection fill (`SidebarStyle.selection`), a picked favorite a ring in the
+  space's tint; the open tab keeps its site's color. Dragged together, the card carries their count and the rest dim.
 - The Mac reads a page's colors when it settles, when its title changes on the same document (a single-page app's
   route), when it comes into view and when the appearance changes (`BrowserState.followSiteEdges`); a page or site
   seen before shows its last colors at once. Incognito's are never remembered. Error pages keep the card's color.

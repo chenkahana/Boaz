@@ -4,11 +4,24 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.29] - 2026-12-24
 
 ### Added
 
 - iPhone Duo: Turn on Show Back Arrow in Settings while folded to add a Back arrow below the battery circle.
+
+## [0.5.28] - 2026-12-24
+
+### Added
+
+- Mac: Pick several tabs in the sidebar, as you pick files in Finder. ⌘-click adds or drops a tab, and ⇧-click picks
+  everything in between. Then drag them together, press ⌘W to close them, or right-click to group, pin, move, copy or
+  archive them all. One Undo brings back all the tabs you archived.
+
+### Changed
+
+- Mac: ⇧-click on a sidebar tab no longer opens it in Split View. ⌥-click does, and so does Open in Split View in the
+  tab's menu.
 
 ## [0.5.27] - 2026-12-22
 

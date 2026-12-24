@@ -1,0 +1,85 @@
+import XCTest
+
+/// Several tabs picked in the sidebar as files are in Finder: ⌘-click adds or drops one, ⇧-click picks everything in
+/// between. They then close, move and drag together. The `tab-drag` fixture (see `TabDragUITests`).
+final class TabSelectionUITests: BoazUITestCase {
+    private func row(_ title: String) -> XCUIElement { sidebar.buttons[title].firstMatch }
+    private let tabs = ["Tab A", "Tab B", "Tab C", "Tab D"]
+
+    private func today() -> [String] {
+        sidebar.buttons.allElementsBoundByIndex.filter { tabs.contains($0.label) }
+            .sorted { $0.frame.minY < $1.frame.minY }.map { $0.label }
+    }
+
+    private func picked() -> [String] { tabs.filter { row($0).exists && row($0).isSelected } }
+
+    private func waitFor(_ expected: [String], _ read: () -> [String]) -> Bool {
+        let deadline = Date.now.addingTimeInterval(5)
+        while Date.now < deadline {
+            if read() == expected { return true }
+            RunLoop.current.run(until: .now.addingTimeInterval(0.2))
+        }
+        return false
+    }
+
+    private func click(_ title: String, _ modifiers: XCUIElement.KeyModifierFlags = []) {
+        let tab = row(title)
+        XCUIElement.perform(withKeyModifiers: modifiers) { MainActor.assumeIsolated { tab.click() } }
+    }
+
+    private func launchOnTabA() {
+        launch(fixture: "tab-drag", arguments: ["-BoazUITestToastSeconds", "30"])
+        XCTAssertTrue(waitForSpace("Work"), "The tab-drag fixture never seeded")
+        XCTAssertTrue(row("Tab A").waitForExistence(timeout: 5))
+        click("Tab A")
+        XCTAssertTrue(waitFor(["Tab A"], picked), "Tab A didn't open: \(picked())")
+    }
+
+    func testCommandAndShiftPickTabs() {
+        launchOnTabA()
+        click("Tab C", .command)
+        XCTAssertTrue(waitFor(["Tab A", "Tab C"], picked), "⌘-click C: \(picked())")
+        let screenshot = XCTAttachment(screenshot: sidebar.screenshot())
+        screenshot.name = "tab-selection"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        Thread.sleep(forTimeInterval: 1)
+        click("Tab C", .command)
+        XCTAssertTrue(waitFor(["Tab A"], picked), "⌘-click C again: \(picked())")
+
+        click("Tab A")
+        Thread.sleep(forTimeInterval: 1)
+        click("Tab D", .shift)
+        XCTAssertTrue(waitFor(tabs, picked), "⇧-click D: \(picked())")
+        click("Tab B", .shift)
+        XCTAssertTrue(waitFor(["Tab A", "Tab B"], picked), "⇧-click B: \(picked())")
+
+        // A plain click on a picked tab opens it alone.
+        Thread.sleep(forTimeInterval: 1)
+        click("Tab B")
+        XCTAssertTrue(waitFor(["Tab B"], picked), "Click B: \(picked())")
+    }
+
+    func testPickedTabsCloseTogetherAndComeBackWithOneUndo() {
+        launchOnTabA()
+        click("Tab C", .shift)
+        XCTAssertTrue(waitFor(["Tab A", "Tab B", "Tab C"], picked))
+        row("Tab B").rightClick()
+        app.menuItems["Archive 3 Tabs"].firstMatch.click()
+        XCTAssertTrue(waitFor(["Tab D"], today), "Archive 3 Tabs: \(today())")
+        XCTAssertTrue(waitFor(["Tab D"], picked), "The tab left isn't open: \(picked())")
+        element("screen.toast").buttons["Undo"].click()
+        XCTAssertTrue(waitFor(tabs, today), "One Undo: \(today())")
+    }
+
+    func testPickedTabsDragTogether() {
+        launchOnTabA()
+        click("Tab C", .command)
+        XCTAssertTrue(waitFor(["Tab A", "Tab C"], picked))
+        let from = row("Tab A").coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        let to = row("Tab D").coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.8))
+        from.click(forDuration: 0.3, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 1)
+        XCTAssertTrue(waitFor(["Tab B", "Tab D", "Tab A", "Tab C"], today), "A and C past D: \(today())")
+        XCTAssertEqual(picked(), ["Tab A", "Tab C"])
+    }
+}
