@@ -28,15 +28,16 @@ final class ToolbarBackUITests: XCTestCase {
                 report();
                 </script>
                 """),
-            "/third": Self.html("<h1>History third page</h1>")
+            "/third": Self.html("<h1>History third page</h1><p id='scheme'></p><script>const query = matchMedia('(prefers-color-scheme: dark)'); const update = () => scheme.textContent = query.matches ? 'Fixture dark appearance' : 'Fixture light appearance'; query.addEventListener('change', update); update();</script>")
         ])
         try server.start()
     }
 
-    private func launchFixture(openSecondPage: Bool = true) {
+    private func launchFixture(openSecondPage: Bool = true, optInForScrollCheck: Bool = false) {
         app = XCUIApplication()
         let address = "http://127.0.0.1:\(server.port)/"
         app.launchArguments = ["-BoazUITest", "YES", "-BoazUITestOpen", address]
+        if optInForScrollCheck { app.launchArguments += ["-duoCoverBackButton", "YES"] }
         app.launch()
         if !origin.waitForExistence(timeout: 30) {
             // A cold Duo launch can still be bringing up the first page host when the launch hook runs.
@@ -57,95 +58,110 @@ final class ToolbarBackUITests: XCTestCase {
         server?.stop()
     }
 
-    func testToolbarBackNavigatesOnePageAtATime() {
+    @MainActor func testCoverBackIsOptInAndNavigatesOnePageAtATime() throws {
+        let previousAppearance = XCUIDevice.shared.appearance
+        defer { XCUIDevice.shared.appearance = previousAppearance }
+        XCUIDevice.shared.appearance = .light
         launchFixture(openSecondPage: false)
-        assertBackEnabled(false)
-        attach("Toolbar Back disabled on first page")
-
+        // The standard iPhone lane also covers the same test, without gaining a setting or an arrow.
+        #if targetEnvironment(simulator)
+        let product = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+        if app.frame.width < 450 || app.frame.height > 800 {
+            XCTAssertNotEqual(product, "iPhone19,4", "The real Duo test must use the folded cover display")
+            XCTAssertFalse(back.exists)
+            openSettings()
+            for _ in 0..<8 { app.swipeUp() }
+            XCTAssertFalse(coverBackToggle.exists, "The cover-screen option must not be shown on another iPhone")
+            return
+        }
+        #endif
+        XCTAssertEqual(app.frame.width, 466, accuracy: 2)
+        XCTAssertEqual(app.frame.height, 678, accuracy: 2)
+        XCTAssertFalse(back.exists, "Fresh settings must leave the arrow off")
         openDestination()
+        let menu = app.buttons["Page Settings"].firstMatch
+        let plus = app.buttons["New Tab"].firstMatch
+        let tabs = app.buttons["Tabs"].firstMatch
+        let originalFrames = [menu.frame, plus.frame, tabs.frame, web.frame]
+        attach("Duo option off, original rail")
+
+        openSettings()
+        let toggle = coverBackToggle
+        revealToggle(toggle)
+        XCTAssertEqual(toggle.value as? String, "0")
+        attach("Duo Back arrow option off by default")
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        closeSettings()
         assertBackEnabled(true)
+
+        let updatedFrames = [menu.frame, plus.frame, tabs.frame, web.frame]
+        XCTAssertEqual(updatedFrames, originalFrames, "Opting in must not move the bottom controls or the page")
+        let frame = back.frame
+        print("Duo folded Back frame: \(frame); app: \(app.frame); web: \(web.frame); menu: \(menu.frame)")
+        XCTAssertGreaterThanOrEqual(frame.minX, web.frame.maxX, "Back must stay outside the web content")
+        XCTAssertEqual(frame.midY, app.frame.minY + app.frame.height * 0.284, accuracy: 44)
+        XCTAssertLessThan(frame.maxY, tabs.frame.minY)
+        XCTAssertGreaterThanOrEqual(frame.width, 44)
+        XCTAssertGreaterThanOrEqual(frame.height, 44)
+        attach("Duo arrow enabled below battery, light appearance")
+
         let link = app.links["Open third page"].firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 5))
         link.tap()
         XCTAssertTrue(app.staticTexts["History third page"].firstMatch.waitForExistence(timeout: 10))
         assertBackEnabled(true)
-
-        let menu = app.buttons["Page Settings"].firstMatch
-        XCTAssertTrue(menu.isHittable)
-        XCTAssertFalse(back.frame.intersects(menu.frame), "Back and Page Settings must have separate touch targets")
-        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
-        attach("Toolbar Back enabled on third page")
+        XCUIDevice.shared.appearance = .dark
+        XCTAssertTrue(app.staticTexts["Fixture dark appearance"].firstMatch.waitForExistence(timeout: 10))
+        attach("Duo arrow enabled below battery, dark appearance")
         back.tap()
         XCTAssertTrue(destination.waitForExistence(timeout: 10), "One tap must return to the second page, not the first")
         XCTAssertFalse(origin.exists)
         assertBackEnabled(true)
-        attach("One Back tap returned to second page")
-
         back.tap()
         XCTAssertTrue(origin.waitForExistence(timeout: 10))
         assertBackEnabled(false)
-        attach("Second Back tap returned to first page and disabled Back")
+        attach("Duo arrow disabled after returning to first page")
+
+        app.terminate()
+        launchFixture()
+        assertBackEnabled(true)
+        openSettings()
+        revealToggle(coverBackToggle)
+        XCTAssertEqual(coverBackToggle.value as? String, "1", "The option must survive an app relaunch")
+        coverBackToggle.tap()
+        closeSettings()
+        XCTAssertTrue(destination.waitForExistence(timeout: 10))
+        XCTAssertFalse(back.exists, "Turning the option off must remove the arrow even when history is available")
+        attach("Duo arrow off again without changing page history")
     }
 
-    /// Acceptance-only check: fail rather than counting a cover-screen run as unfolded coverage.
-    @MainActor func testToolbarBackOnUnfoldedDuo() throws {
-        #if targetEnvironment(simulator) && compiler(>=6.4)
-        let device = XCUIDevice.shared
-        let hinge = try XCTUnwrap(device.hinge, "This destination must expose a real simulated Duo hinge")
-        XCTAssertLessThan(hinge.angle, .pi / 12, "Test must start on the cover screen")
-        launchFixture()
-        let link = app.links["Open third page"].firstMatch
-        XCTAssertTrue(link.waitForExistence(timeout: 5))
-        link.tap()
-        let third = app.staticTexts["History third page"].firstMatch
-        XCTAssertTrue(third.waitForExistence(timeout: 10))
-        assertBackEnabled(true)
-        let cover = app.frame
-        XCTAssertLessThan(max(cover.width, cover.height), 800, "Initial frame must be the cover display")
-        attach("Folded cover display before opening, third page")
+    private var coverBackToggle: XCUIElement { app.switches["boaz.duoCoverBack.toggle"].firstMatch }
 
-        // Opening is an actual simulator hardware event. Prove the display switch as well as the hinge angle.
-        hinge.angle = .pi
-        device.orientation = .portrait
-        let deadline = Date().addingTimeInterval(20)
-        var inner = app.frame
-        while (inner.height <= 880 || inner.width <= 570) && Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
-            inner = app.frame
-        }
-        print("Duo display frames, cover: \(cover), open: \(inner), final angle radians: \(hinge.angle)")
-        attach("Duo display after opening, third page")
-        XCTAssertEqual(hinge.angle, .pi, accuracy: 0.1)
-        XCTAssertGreaterThan(inner.height, 880, "Opening must activate the actual inner display in portrait")
-        XCTAssertGreaterThan(inner.width, 570, "Opening must activate the actual inner display in portrait")
-        XCTAssertTrue(third.waitForExistence(timeout: 10), "Opening must keep the third page")
-        assertBackEnabled(true)
-
+    private func openSettings() {
         let menu = app.buttons["Page Settings"].firstMatch
-        XCTAssertTrue(menu.isHittable)
-        XCTAssertGreaterThan(back.frame.midY, inner.midY, "Back must appear in the expanded inner-display toolbar")
-        XCTAssertEqual(back.frame.midY, menu.frame.midY, accuracy: 8)
-        XCTAssertLessThanOrEqual(back.frame.maxX, menu.frame.minX)
-        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertTrue(menu.waitForExistence(timeout: 10))
+        menu.tap()
+        let settings = app.buttons["Settings"].firstMatch
+        let panel = app.scrollViews.firstMatch
+        for _ in 0..<8 where !settings.isHittable { panel.swipeUp() }
+        XCTAssertTrue(settings.isHittable)
+        settings.tap()
+        XCTAssertTrue(app.buttons["boaz.settings.close"].waitForExistence(timeout: 10))
+    }
 
-        back.tap()
-        XCTAssertTrue(destination.waitForExistence(timeout: 10), "One Back tap must return one page on the inner display")
-        XCTAssertFalse(origin.exists)
-        assertBackEnabled(true)
-        attach("Unfolded Back returned to the second page")
-        back.tap()
-        XCTAssertTrue(origin.waitForExistence(timeout: 10))
-        assertBackEnabled(false)
-        attach("Unfolded Back returned to the first page and disabled")
-        #else
-        XCTFail("Unfolded acceptance requires the Xcode 27.3 Simulator UI automation SDK")
-        #endif
+    private func revealToggle(_ toggle: XCUIElement) {
+        for _ in 0..<7 where !toggle.isHittable { app.swipeUp() }
+        XCTAssertTrue(toggle.isHittable, "The cover screen must offer its opt-in toggle")
+    }
+
+    private func closeSettings() {
+        app.buttons["boaz.settings.close"].tap()
+        XCTAssertTrue(app.buttons["Page Settings"].firstMatch.waitForExistence(timeout: 10))
     }
 
     func testCarouselDragsStayOnPage() {
-        launchFixture()
+        launchFixture(optInForScrollCheck: true)
         let width = web.frame.width // The Duo's side rail is outside the page's touch area.
         let rail = app.staticTexts["Carousel start"].firstMatch
         XCTAssertTrue(rail.isHittable)
@@ -161,7 +177,7 @@ final class ToolbarBackUITests: XCTestCase {
     }
 
     func testVerticalEdgeDragStaysOnPage() {
-        launchFixture()
+        launchFixture(optInForScrollCheck: true)
         // Begin near the same edge as a back swipe, but predominantly travel up to read farther down the page.
         drag(fromX: 14, fromY: 0.78, toX: 34, toY: 0.48)
         XCTAssertTrue(status("Page moved, carousel at start").waitForExistence(timeout: 5))
@@ -169,7 +185,7 @@ final class ToolbarBackUITests: XCTestCase {
         attach("Scroll moved without history navigation")
     }
 
-    private var back: XCUIElement { app.buttons["boaz.toolbarBack"].firstMatch }
+    private var back: XCUIElement { app.buttons["boaz.duoCoverBack"].firstMatch }
     private var web: XCUIElement { app.webViews.firstMatch }
     private var origin: XCUIElement { app.staticTexts["History first page"].firstMatch }
     private var destination: XCUIElement { app.staticTexts["History second page"].firstMatch }
@@ -208,6 +224,7 @@ final class ToolbarBackUITests: XCTestCase {
         """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>
+        :root { color-scheme: light dark; }
         body { margin: 24px 0; font: 16px system-ui; } h1, a { margin-inline: 24px; }
         .rail { display: flex; overflow-x: auto; width: calc(100% - 48px); margin: 24px; }
         .rail div { box-sizing: border-box; flex: 0 0 100%; height: 112px; padding: 20px; background: #e2e7ff; }

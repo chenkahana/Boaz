@@ -1511,6 +1511,7 @@ enum Preferences {
     static let searchSuggestionsKey = "searchSuggestions"
     /// Read through `@AppStorage` (default on) by the views that tint.
     static let tintWithSiteColorsKey = "tintWithSiteColors"
+    static let duoCoverBackButtonKey = "duoCoverBackButton"
 
     static var archiveAfter: ArchiveInterval {
         ArchiveInterval(rawValue: UserDefaults.standard.integer(forKey: archiveAfterKey)) ?? .week

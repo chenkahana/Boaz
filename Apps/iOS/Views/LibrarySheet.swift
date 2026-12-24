@@ -168,6 +168,8 @@ struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isDuoCover) private var isDuoCover
+    @AppStorage(Preferences.duoCoverBackButtonKey) private var showDuoCoverBackButton = false
     @AppStorage(Preferences.archiveAfterKey) private var archiveAfter = ArchiveInterval.week.rawValue
     @AppStorage(Preferences.searchEngineKey) private var searchEngine = SearchEngine.duckDuckGo.rawValue
     @AppStorage(Preferences.searchSuggestionsKey) private var searchSuggestions = true
@@ -214,6 +216,16 @@ struct SettingsSheet: View {
                     Text("Appearance")
                 } footer: {
                     Text("Site colors tint the area around the page. App Theme colors Boaz’s controls, not the site itself.")
+                }
+                if isDuoCover {
+                    Section {
+                        Toggle("Show Back Arrow", isOn: $showDuoCoverBackButton)
+                            .accessibilityIdentifier("boaz.duoCoverBack.toggle")
+                    } header: {
+                        Text("Duo Cover Screen")
+                    } footer: {
+                        Text("Adds a Back arrow below the battery circle while your iPhone Duo is folded.")
+                    }
                 }
                 Section {
                     NavigationLink { PasswordsSettings(signedOutOfICloud: model.sync?.status == .signedOut) } label: { Label("Passwords", systemImage: "key") }
