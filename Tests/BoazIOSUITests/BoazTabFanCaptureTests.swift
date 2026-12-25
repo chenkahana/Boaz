@@ -32,9 +32,11 @@ final class BoazTabFanCaptureTests: XCTestCase {
         let second = app.buttons["North Pier Field Notes"].firstMatch
         XCTAssertTrue(second.waitForExistence(timeout: 5), "The real second tab had no carousel card")
         Thread.sleep(forTimeInterval: 0.8)
-        XCTAssertTrue(second.isHittable, "The second tab preview cannot be tapped")
+        // On the capture's iPhone 17, the back card's center is covered by the front card.
+        // Touch the visible strip instead; the carousel chooses the front-most card at that point.
+        let rearCardStrip = app.coordinate(withNormalizedOffset: CGVector(dx: 0.24, dy: 0.48))
         receipt("B06_TAP_CARD")
-        second.tap()
+        rearCardStrip.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5), "The carousel did not close")
         XCTAssertTrue(notes.waitForExistence(timeout: 10), "The selected page did not take over")
         receipt("B06_SECOND_PAGE")
