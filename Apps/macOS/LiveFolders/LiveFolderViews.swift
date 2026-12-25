@@ -148,9 +148,7 @@ struct FolderMenu: View {
         let otherSpaces = model.sidebar.spaces.filter { $0.id != folder.spaceID }
         Menu("Move to") {
             ForEach(otherSpaces) { space in
-                Button { withAnimation { model.move(folder, to: space) } } label: {
-                    Label { Text(space.title) } icon: { SpaceIcon(space: space) }
-                }
+                Button(space.title) { withAnimation { model.move(folder, to: space) } }
             }
         }
         .disabled(otherSpaces.isEmpty || model.container(of: folder)?.containerKind == .favorites)

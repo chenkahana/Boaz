@@ -25,6 +25,7 @@ All notable changes to Boaz are recorded here. The format follows
 - Mac: Tabs opened in a quick burst all show in the sidebar right away.
 - Mac: Moving the open tab to another space takes the window along.
 - Mac: Tabs and folders moved to a space of another profile use that profile's sign-ins, however you move them.
+- Mac: A folder's Move to menu names the spaces instead of showing only their icons.
 - Mac: A tab that couldn't be archived stays in the sidebar.
 - Saved passwords are offered only on their own site when many sites share an address, such as github.io.
 - Opening the same page in two profiles within ten minutes keeps it in both histories.
