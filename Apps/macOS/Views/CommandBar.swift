@@ -273,6 +273,12 @@ struct CommandBar: View {
             history = []
             memory = []
             askRows = []
+            if asking {
+                // A question under way could still open a deleted page.
+                stopAsking()
+                askClock.resolve(.cancelled, at: AskCapsuleClock.now)
+                askStatus = nil
+            }
             if frozen != nil {
                 frozen = nil
                 frozenScope = nil
@@ -293,18 +299,21 @@ struct CommandBar: View {
             }
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
+            // What was looked up before a deletion can still hold what it deleted.
+            let deletions = historyDeletions
             let found = await model.historySuggestions(query)
-            if !Task.isCancelled { history = found }
+            if !Task.isCancelled, deletions == historyDeletions { history = found }
             let pages = await PageMemoryCapture.shared.search(query, in: browser.currentSpace)
-            if !Task.isCancelled { memory = pages }
+            if !Task.isCancelled, deletions == historyDeletions { memory = pages }
         }
         // While asking, the rows are the deterministic candidates, looked up once typing pauses.
         .task(id: asking ? "\(historyDeletions) \(query)" : nil) {
             guard asking, let conversation else { askRows = []; return }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
+            let deletions = historyDeletions
             let rows = await conversation.rows(for: query)
-            if !Task.isCancelled { askRows = rows }
+            if !Task.isCancelled, deletions == historyDeletions { askRows = rows }
         }
     }
 

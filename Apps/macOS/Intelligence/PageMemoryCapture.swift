@@ -98,7 +98,11 @@ final class PageMemoryCapture {
     func forget(_ deletion: HistoryDeletion, in store: BoazStore?) {
         guard let store else { return }
         let retrieval = retrieval
-        dropPendingReads { _ in true }
+        dropPendingReads { tabID in
+            guard let tab = MacModel.shared.item(tabID), tab.profileID == deletion.profileID,
+                  let url = (Self.openPage(tabID)?.url ?? tab.url)?.absoluteString else { return false }
+            return deletion.urls.contains(url) || deletion.range != nil && deletion.rangeURLs?.contains(url) != false
+        }
         Task {
             // Chromium reports a deletion once, so a failed one is tried again here.
             for attempt in 1...3 {
@@ -170,7 +174,7 @@ final class PageMemoryCapture {
     @discardableResult
     func forget(spaceID: String) -> Task<Void, Never>? {
         guard let retrieval else { return nil }
-        dropPendingReads { $0?.spaceID == spaceID }
+        dropPendingReads { MacModel.shared.item($0).map { $0.spaceID == spaceID } ?? true }
         return Task {
             try? await retrieval.forget(spaceID: spaceID)
             Self.postChange()
@@ -193,19 +197,43 @@ final class PageMemoryCapture {
     func forgetAll() async {
         guard let retrieval else { return }
         UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)
-        dropPendingReads { _ in true }
+        dropPendingReads()
         PageMemorySummarizer.shared.dropStates()
         try? await retrieval.forgetAll()
         Self.postChange()
     }
 
-    /// Before a forget: a page still in its dwell, or being read, would be stored right after it.
-    private func dropPendingReads(_ matches: (SidebarItem?) -> Bool) {
+    /// Before a forget: a page still in its dwell, or being read, would be stored right after it. `matches` says
+    /// which tabs' pages are forgotten (all without it); the others are still read.
+    private func dropPendingReads(_ matches: ((String) -> Bool)? = nil) {
         generation += 1
         #if BOAZ_CHROMIUM
-        pending.removeAll { matches($0.browser?.tab($0.tabID)) }
+        if let matches {
+            pending.removeAll { matches($0.tabID) }
+            // The read under way stops with this forget: a page it doesn't cover is read again.
+            if let reading, !matches(reading.tabID), !pending.contains(where: { $0.tabID == reading.tabID }) {
+                pending.append(reading)
+            }
+            // A page left open isn't remembered again until it's visited again.
+            for tab in MacModel.shared.sidebar.items where tab.kind == .tab {
+                if let page = Self.openPage(tab.id), matches(tab.id) { forgotten[tab.id] = page }
+            }
+        } else {
+            pending.removeAll()
+        }
+        PageStateCapture.shared.reset(matches ?? { _ in true })
         #endif
-        PageStateCapture.shared.reset()
+    }
+
+    /// The document an open tab shows, and its address.
+    private static func openPage(_ tabID: String) -> (document: String, url: URL?)? {
+        #if BOAZ_CHROMIUM
+        for browser in MacModel.shared.openBrowsers {
+            guard let page = browser.cachedChromiumPage(for: tabID) else { continue }
+            return ("\(page.handle):\(page.state.navigationID)", page.state.url)
+        }
+        #endif
+        return nil
     }
 
     static func postChange() {
@@ -228,13 +256,21 @@ final class PageMemoryCapture {
     private var documents: [String: String] = [:]
     /// Oldest first; only a tab's latest document waits.
     private var pending: [Pending] = []
+    /// The page being read now.
+    private var reading: Pending?
+    /// What each open tab showed when it was forgotten.
+    private var forgotten: [String: (document: String, url: URL?)] = [:]
     private var worker: Task<Void, Never>?
 
     /// A tab's page settled (`BrowserState.followChromiumPage`). Queues its document for reading after the dwell.
     func pageSettled(tabID: String, page: ChromiumEnginePageAdapter, in browser: BrowserState) {
         guard retrieval != nil, canCapture(tabID: tabID, page: page, in: browser) else { return }
-        PageStateCapture.shared.pageSettled(tabID: tabID, page: page, in: browser)
         let document = "\(page.handle):\(page.state.navigationID)"
+        if let gone = forgotten[tabID] {
+            if gone.document == document, gone.url == page.state.url { return }
+            forgotten[tabID] = nil
+        }
+        PageStateCapture.shared.pageSettled(tabID: tabID, page: page, in: browser)
         guard documents[tabID] != document else { return }
         documents[tabID] = document
         pending.removeAll { $0.tabID == tabID }
@@ -263,7 +299,9 @@ final class PageMemoryCapture {
                 continue
             }
             pending.removeFirst()
+            reading = next
             await capture(next)
+            reading = nil
         }
     }
 

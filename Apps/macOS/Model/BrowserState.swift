@@ -1870,6 +1870,7 @@ final class BrowserState {
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
             pendingChromiumUnloads.remove(id)
+            model.reopenedTabClosed(id)
             if pendingRemovals.contains(id), let tab = closingTab ?? tab(id) {
                 // Removed while a protected-video switch was closing it: archived, not reopened in WebKit.
                 pendingEngineSwitches.removeValue(forKey: id)

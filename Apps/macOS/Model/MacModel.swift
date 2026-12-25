@@ -193,6 +193,9 @@ final class MacModel {
         #endif
     }
 
+    /// Counts the library's copies shown, so a slower read of it never replaces a newer one.
+    @ObservationIgnored private var snapshots = 0
+
     /// Follows the library for the life of the app. Any database error ends an observation, so it starts again,
     /// backing off while the errors persist.
     private func observeSidebar(_ store: BoazStore) async {
@@ -202,6 +205,7 @@ final class MacModel {
             do {
                 for try await snapshot in store.sidebarUpdates() {
                     failures = 0
+                    snapshots += 1
                     let removed = sidebar.profiles.filter { old in
                         !snapshot.profiles.contains { $0.id == old.id || $0.dataStoreID == old.dataStoreID }
                     }
@@ -1011,9 +1015,9 @@ final class MacModel {
             moved.filter { $0.kind == .tab }.map(\.id).forEach(browser.unload)
         }
         for old in moved.compactMap({ item($0.id) }) where old.kind == .tab {
-            guard let copyID = ids[old.id], let container = container(of: old),
-                  openBrowsers.contains(where: { $0.hasOpenPage(old.id) }) else { continue }
-            reopened[old.id] = (old, container.id, copyID)
+            // Moved again before its first page closed: that page's replacement is now this copy.
+            for (id, moved) in reopened where moved.copyID == old.id { reopened[id]?.copyID = ids[old.id] }
+            keepUntilClosed(old, copyID: ids[old.id])
         }
         commit(copies + moved.compactMap { item($0.id) }.map { tombstone($0) })
         copies.forEach(setSpaceOverride)
@@ -1022,8 +1026,15 @@ final class MacModel {
         return ids[moved[0].id]
     }
 
-    /// Tabs `reopen` replaced while their page was open, by their old id: where each was, and its replacement.
-    @ObservationIgnored private var reopened: [String: (tab: SidebarItem, containerID: String, copyID: String)] = [:]
+    /// Tabs `reopen` removed whose page is still closing, by id: where each was, and its replacement if it has one.
+    @ObservationIgnored private var reopened: [String: (tab: SidebarItem, containerID: String, copyID: String?)] = [:]
+
+    private func keepUntilClosed(_ tab: SidebarItem, copyID: String?) {
+        guard let container = container(of: tab), openBrowsers.contains(where: { $0.hasOpenPage(tab.id) }) else { return }
+        reopened[tab.id] = (tab, container.id, copyID)
+    }
+
+    func reopenedTabClosed(_ tabID: String) { reopened[tabID] = nil }
 
     /// The user kept a page open ("Leave site?", Cancel) whose tab moved to another profile: the tab goes back to
     /// where it was, and its replacement goes. Returns the tab.
@@ -1033,8 +1044,12 @@ final class MacModel {
         var tab = moved.tab
         // Its folder moved without it.
         if item(tab.parentID) == nil { tab.parentID = moved.containerID }
-        let copy = item(moved.copyID)
-        if copy != nil { openBrowsers.forEach { $0.unload(moved.copyID) } }
+        let copy = moved.copyID.flatMap(item)
+        if let copy {
+            // Its page can be kept open the same way; then it stays too.
+            keepUntilClosed(copy, copyID: nil)
+            openBrowsers.forEach { $0.unload(copy.id) }
+        }
         commit([tab] + [copy].compactMap { $0 }.map { tombstone($0) })
         return item(tabID)
     }
@@ -1152,7 +1167,11 @@ final class MacModel {
             guard let self else { return }
             unsaved.drop(items)
             // Back to what the library has: no copy of it comes for a change that wasn't saved.
-            if let saved = try? store?.sidebar() { sidebar = unsaved.applied(to: saved) }
+            let snapshots = snapshots
+            Task {
+                guard let saved = try? await self.store?.loadSidebar(), snapshots == self.snapshots else { return }
+                self.sidebar = self.unsaved.applied(to: saved)
+            }
             showError("Couldn't save your changes. Try again.", error)
         }
     }
