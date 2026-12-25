@@ -1866,6 +1866,7 @@ final class BrowserState {
             pendingEngineSwitches.removeValue(forKey: id)
             reservedWebKitTabs.remove(id)
             _ = reportExternalTabs()
+            if let tab = model.undoReopen(id) { activate(tab) }
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
             pendingChromiumUnloads.remove(id)

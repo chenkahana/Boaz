@@ -11,6 +11,8 @@ final class PageMemoryCapture {
     static let shared = PageMemoryCapture()
     /// Posted after pages are remembered or forgotten, so Settings' count follows while it stays open.
     static let didChange = Notification.Name("BoazPageMemoryDidChange")
+    /// Posted after deleted history left Boaz's own copy, so an open command bar stops offering it.
+    static let didForgetHistory = Notification.Name("BoazDidForgetHistory")
 
     private(set) var retrieval: PageMemoryRetrieval?
     private var store: BoazStore?
@@ -96,13 +98,20 @@ final class PageMemoryCapture {
     func forget(_ deletion: HistoryDeletion, in store: BoazStore?) {
         guard let store else { return }
         let retrieval = retrieval
+        dropPendingReads { _ in true }
         Task {
-            do {
-                if let retrieval { try await retrieval.forget(deletion) } else { try await store.deleteHistory(deletion) }
-            } catch {
-                MacModel.shared.showToast("Couldn\u{2019}t delete all of that history. Try again.")
+            // Chromium reports a deletion once, so a failed one is tried again here.
+            for attempt in 1...3 {
+                do {
+                    if let retrieval { try await retrieval.forget(deletion) } else { try await store.deleteHistory(deletion) }
+                    break
+                } catch {
+                    guard attempt == 3 else { try? await Task.sleep(for: .seconds(attempt)); continue }
+                    MacModel.shared.showToast("Some deleted history is still in Boaz. Clear browsing data to remove it.")
+                }
             }
             Self.postChange()
+            NotificationCenter.default.post(name: Self.didForgetHistory, object: nil)
         }
     }
 
@@ -161,12 +170,7 @@ final class PageMemoryCapture {
     @discardableResult
     func forget(spaceID: String) -> Task<Void, Never>? {
         guard let retrieval else { return nil }
-        generation += 1
-        #if BOAZ_CHROMIUM
-        // A page of that space still in its dwell would be read right after the forget.
-        pending.removeAll { $0.browser?.tab($0.tabID)?.spaceID == spaceID }
-        #endif
-        PageStateCapture.shared.reset()
+        dropPendingReads { $0?.spaceID == spaceID }
         return Task {
             try? await retrieval.forget(spaceID: spaceID)
             Self.postChange()
@@ -189,14 +193,19 @@ final class PageMemoryCapture {
     func forgetAll() async {
         guard let retrieval else { return }
         UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)
-        generation += 1
-        #if BOAZ_CHROMIUM
-        pending.removeAll()
-        #endif
-        PageStateCapture.shared.reset()
+        dropPendingReads { _ in true }
         PageMemorySummarizer.shared.dropStates()
         try? await retrieval.forgetAll()
         Self.postChange()
+    }
+
+    /// Before a forget: a page still in its dwell, or being read, would be stored right after it.
+    private func dropPendingReads(_ matches: (SidebarItem?) -> Bool) {
+        generation += 1
+        #if BOAZ_CHROMIUM
+        pending.removeAll { matches($0.browser?.tab($0.tabID)) }
+        #endif
+        PageStateCapture.shared.reset()
     }
 
     static func postChange() {

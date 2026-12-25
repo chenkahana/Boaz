@@ -993,8 +993,8 @@ final class MacModel {
     /// open again there as new ones and the old ones go. Windows showing one of them follow. A live folder's own tabs
     /// aren't copied: it lists them again. Returns the first item's new id.
     private func reopen(_ moved: [SidebarItem], inProfile profileID: String) -> String? {
-        let staying = moved.filter { $0.deletedAt == nil && !($0.id != moved[0].id && $0.isLiveChild(of: moved[0])
-                                                              && moved[0].liveSource != nil) }
+        let live = moved.filter { $0.liveSource != nil }
+        let staying = moved.filter { tab in tab.deletedAt == nil && !live.contains { tab.isLiveChild(of: $0) } }
         let ids = Dictionary(uniqueKeysWithValues: staying.map { ($0.id, UUID().uuidString) })
         let copies = staying.map { old in
             var copy = old
@@ -1010,11 +1010,33 @@ final class MacModel {
             if let split = browser.split, moved.contains(where: { split.contains($0.id) }) { browser.split = nil }
             moved.filter { $0.kind == .tab }.map(\.id).forEach(browser.unload)
         }
+        for old in moved.compactMap({ item($0.id) }) where old.kind == .tab {
+            guard let copyID = ids[old.id], let container = container(of: old),
+                  openBrowsers.contains(where: { $0.hasOpenPage(old.id) }) else { continue }
+            reopened[old.id] = (old, container.id, copyID)
+        }
         commit(copies + moved.compactMap { item($0.id) }.map { tombstone($0) })
         copies.forEach(setSpaceOverride)
         for (browser, id) in following { if let tab = item(id) { browser.activate(tab) } }
-        if moved[0].liveSource != nil { LiveFolderRefresher.shared.refreshNow() }
+        if !live.isEmpty { LiveFolderRefresher.shared.refreshNow() }
         return ids[moved[0].id]
+    }
+
+    /// Tabs `reopen` replaced while their page was open, by their old id: where each was, and its replacement.
+    @ObservationIgnored private var reopened: [String: (tab: SidebarItem, containerID: String, copyID: String)] = [:]
+
+    /// The user kept a page open ("Leave site?", Cancel) whose tab moved to another profile: the tab goes back to
+    /// where it was, and its replacement goes. Returns the tab.
+    func undoReopen(_ tabID: String) -> SidebarItem? {
+        guard item(tabID) == nil, let moved = reopened.removeValue(forKey: tabID),
+              item(moved.containerID) != nil else { return nil }
+        var tab = moved.tab
+        // Its folder moved without it.
+        if item(tab.parentID) == nil { tab.parentID = moved.containerID }
+        let copy = item(moved.copyID)
+        if copy != nil { openBrowsers.forEach { $0.unload(moved.copyID) } }
+        commit([tab] + [copy].compactMap { $0 }.map { tombstone($0) })
+        return item(tabID)
     }
 
     /// The group in Today that holds `item` (or is it).
@@ -1127,8 +1149,11 @@ final class MacModel {
         PinnedTabNamer.shared.committed(items, wasPinned: wasPinned)
         // Every tab click and navigation lands here, so the write never holds up the main thread.
         store?.saveInBackground(items) { [weak self] error in
-            self?.unsaved.drop(items)
-            self?.showError("Couldn't save your changes. Try again.", error)
+            guard let self else { return }
+            unsaved.drop(items)
+            // Back to what the library has: no copy of it comes for a change that wasn't saved.
+            if let saved = try? store?.sidebar() { sidebar = unsaved.applied(to: saved) }
+            showError("Couldn't save your changes. Try again.", error)
         }
     }
 

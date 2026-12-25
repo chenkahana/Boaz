@@ -43,6 +43,8 @@ struct CommandBar: View {
     @State private var askClock = AskCapsuleClock()
     /// The deterministic matches shown while asking, clickable whatever the model does.
     @State private var askRows: [AskRow] = []
+    /// Goes up when history is deleted while the bar is open, so its rows are looked up again.
+    @State private var historyDeletions = 0
     /// The current space's conversation, taken when Ask mode begins.
     @State private var conversation: AskConversation?
 
@@ -266,7 +268,10 @@ struct CommandBar: View {
             }
         }
         // History is looked up once typing pauses, off the main thread.
-        .task(id: query) {
+        .onReceive(NotificationCenter.default.publisher(for: PageMemoryCapture.didForgetHistory)) { _ in
+            historyDeletions += 1
+        }
+        .task(id: "\(historyDeletions) \(query)") {
             let query = self.query.trimmingCharacters(in: .whitespaces)
             guard !browser.isIncognito, query.count >= 2 else { history = []; memory = []; return }
             // Until the lookup lands, only rows that still match are offered.
@@ -283,7 +288,7 @@ struct CommandBar: View {
             if !Task.isCancelled { memory = pages }
         }
         // While asking, the rows are the deterministic candidates, looked up once typing pauses.
-        .task(id: asking ? query : nil) {
+        .task(id: asking ? "\(historyDeletions) \(query)" : nil) {
             guard asking, let conversation else { askRows = []; return }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
