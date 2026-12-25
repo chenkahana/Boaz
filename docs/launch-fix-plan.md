@@ -14,7 +14,7 @@ through three steps, and each step is one commit and one progress comment:
 | A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [x] | [x] |
 | B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [x] | [x] |
 | C. History storage | #336 #337 | BoazKit `Library.swift` | [x] | [x] | [x] |
-| D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [x] | [ ] | [ ] |
+| D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [x] | [x] | [ ] |
 
 Order: A, B, C, D. D is last because it needs a Chromium rebuild, and the build disk isn't connected to the build Mac
 today. #330 is the only launch blocker, so D has to be finished before launch.
