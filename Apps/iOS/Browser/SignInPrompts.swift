@@ -51,10 +51,8 @@ final class SignInPrompts {
         finish(id, with: nil)
     }
 
-    /// The tab goes to a page anew.
-    func pageLoads(in tabID: String) { declined[tabID] = nil }
-
-    func close(_ tabID: String) {
+    /// The tab goes to a page anew, or closes: the page before it no longer waits for an answer.
+    func leavePage(in tabID: String) {
         declined[tabID] = nil
         for request in requests where request.tabID == tabID { finish(request.id, with: nil) }
     }
@@ -88,9 +86,10 @@ private struct SignInAlert: View {
         Color.clear
             .onAppear { shown = true }
             .alert("Sign in to \(request.host)", isPresented: $shown) {
-                // No content types: with them iOS offers to save each answer, a refused one too, as Boaz's own password.
-                TextField("Name", text: $name).textInputAutocapitalization(.never).autocorrectionDisabled()
-                SecureField("Password", text: $password)
+                // One-time codes, or iOS offers to save each answer, a refused one too, as Boaz's own password.
+                TextField("Name", text: $name).textContentType(.oneTimeCode)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("Password", text: $password).textContentType(.oneTimeCode)
                 Button("Cancel", role: .cancel) { model.signInPrompts.cancel(request.id) }
                 Button("Sign In") { model.signInPrompts.answer(request.id, name: name, password: password) }
             } message: {

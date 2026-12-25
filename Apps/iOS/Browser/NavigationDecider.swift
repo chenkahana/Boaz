@@ -71,7 +71,7 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
             preferences.preferredContentMode =
                 PageSettings.settings(forHost: host, isPrivate: isPrivate).desktopSite ? .desktop : .recommended
             page()?.customUserAgent = PageSettings.userAgent(forHost: host, isPrivate: isPrivate)
-            onPageLoad()
+            if action.target?.isMainFrame == true { onPageLoad() }
         }
         return .allow
     }

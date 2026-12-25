@@ -70,7 +70,8 @@ finished import and for a file with nothing to import.
 against a local page that asks for a sign-in (cancel, wrong, right).
 
 **Result:** the unit tests pass, and so do all 17 iPhone UI tests in the simulator, the new sign-in test among them. It
-caught iOS offering to save a password the site had just refused; fixed. The import's skipped count is unit tested, and
+caught iOS offering to save a password the site had just refused. The first fix for that didn't hold; the second passes twice
+on a wiped simulator. The import's skipped count is unit tested, and
 its message was built but not looked at in the app.
 
 ## C. History storage

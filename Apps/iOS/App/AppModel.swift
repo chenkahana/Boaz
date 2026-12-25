@@ -471,7 +471,7 @@ final class AppModel {
                 self?.popupBlocked(url, tabID: tab.id)
             },
             onSignIn: { [weak self] in await self?.signInPrompts.credential(for: $0, tabID: tab.id) },
-            onPageLoad: { [weak self] in self?.signInPrompts.pageLoads(in: tab.id) })
+            onPageLoad: { [weak self] in self?.signInPrompts.leavePage(in: tab.id) })
         let pictureInPicture = PictureInPicture.install(in: &configuration)
         let page = WebPage(configuration: configuration, navigationDecider: decider)
         // Safari's Develop menu on a Mac can inspect it.
@@ -551,7 +551,7 @@ final class AppModel {
     /// Ends a tab's live page and the subscriber following it.
     private func dropPage(_ id: String) {
         pages[id] = nil
-        signInPrompts.close(id)
+        signInPrompts.leavePage(in: id)
         navigationTasks.removeValue(forKey: id)?.cancel()
         waitingHosts[id] = nil
         pageRecency.removeAll { $0 == id }
