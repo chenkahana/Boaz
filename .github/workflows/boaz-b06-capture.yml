@@ -1,0 +1,74 @@
+name: B06 native iPhone capture
+on:
+  push:
+    branches: ["capture/b06-tab-fan"]
+permissions:
+  contents: read
+jobs:
+  record:
+    name: Record the genuine tab fan transition in the iPhone Simulator
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Select the newest Xcode 27
+        run: |
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        env:
+          VERSION: "2.46.0"
+          SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Build, record and verify the native interaction
+        shell: bash
+        run: |
+          set -euo pipefail
+          make project
+          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[x for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if "iPhone" in x["name"] and "Duo" not in x["name"] and "Fold" not in x["name"]]; print(next((x["udid"] for x in c if x["name"]=="iPhone 17"), c[0]["udid"]))')
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl ui "$udid" appearance light
+          out="$RUNNER_TEMP/b06"
+          mkdir -p "$out"
+          git rev-parse HEAD > "$out/source-sha.txt"
+          xcrun simctl list devices booted > "$out/device.txt"
+          xcodebuild -version > "$out/xcode.txt"
+          base=( -project Boaz.xcodeproj -scheme Boaz-iOS -configuration Debug -destination "id=$udid" -derivedDataPath build/B06Capture -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO )
+          xcodebuild build-for-testing "${base[@]}" > "$RUNNER_TEMP/b06-build.log" 2>&1 || { tail -120 "$RUNNER_TEMP/b06-build.log"; exit 1; }
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory Tools/b06-demo-pages > "$out/fixture.log" 2>&1 &
+          server=$!
+          recorder=""
+          cleanup() {
+            if [[ -n "$recorder" ]]; then kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true; fi
+            kill "$server" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          curl --retry 6 --retry-connrefused -fsS http://127.0.0.1:8765/recipe.html -o "$RUNNER_TEMP/fixture-probe.html"
+          python3 -c 'import time; print(time.time())' > "$out/record-command-epoch.txt"
+          xcrun simctl io "$udid" recordVideo --codec=h264 "$out/boaz-b06-original.mp4" > "$out/recorder.log" 2>&1 &
+          recorder=$!
+          result=0
+          xcodebuild test-without-building "${base[@]}" -only-testing:BoazIOSUITests/BoazTabFanCaptureTests/testRecipeToFieldNotesThroughTabFan -resultBundlePath "$RUNNER_TEMP/b06.xcresult" 2>&1 | tee "$out/test.log" || result=$?
+          kill -INT "$recorder" 2>/dev/null || true
+          wait "$recorder" || true
+          recorder=""
+          grep -E 'B06_(START|TAP_FAN|TAP_CARD|SECOND_PAGE|END)' "$out/test.log" > "$out/markers.txt" || true
+          test "$result" -eq 0
+          test -s "$out/boaz-b06-original.mp4"
+      - name: Upload simulator evidence bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boaz-b06-iphone-capture
+          path: ${{ runner.temp }}/b06/
+          retention-days: 3
+          if-no-files-found: warn
