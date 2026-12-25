@@ -13,7 +13,7 @@ through three steps, and each step is one commit and one progress comment:
 |---|---|---|---|---|---|
 | A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [x] | [ ] |
 | B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [x] | [ ] |
-| C. History storage | #336 #337 | BoazKit `Library.swift` | [x] | [x] | [ ] |
+| C. History storage | #336 #337 | BoazKit `Library.swift` | [x] | [x] | [x] |
 | D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [ ] | [ ] | [ ] |
 
 Order: A, B, C, D. D is last because it needs a Chromium rebuild, and the build disk isn't connected to the build Mac
@@ -79,6 +79,14 @@ Removing old visits isn't needed for speed, and would take history from people w
 
 **Test:** unit tests for both, and the 50,000 / 200,000 / 500,000 visit timings from the issue, for a common word, a rare
 one and one that isn't there.
+
+**Result:** 424 unit tests pass. Median time for one suggestion lookup, old code and new, release build:
+
+| Visits stored | Common word | Rare word or no match |
+|---|---|---|
+| 50,000 | 29 → 0.1 ms | 17 → 13 ms |
+| 200,000 | 127 → 0.1 ms | 84–98 → 50 ms |
+| 500,000 | 1,056 → 0.2 ms | 529–543 → 181–232 ms |
 
 ## D. Chromium
 
