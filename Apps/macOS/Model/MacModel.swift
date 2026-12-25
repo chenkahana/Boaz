@@ -995,11 +995,15 @@ final class MacModel {
 
     /// A tab or folder that moved to another profile, as `moved` places it: a page can't change sessions, so its tabs
     /// open again there as new ones and the old ones go. Windows showing one of them follow. A live folder's own tabs
-    /// aren't copied: it lists them again. Returns the first item's new id.
+    /// get the ids its next refresh gives them, so it doesn't list them twice. Returns the first item's new id.
     private func reopen(_ moved: [SidebarItem], inProfile profileID: String) -> String? {
         let live = moved.filter { $0.liveSource != nil }
-        let staying = moved.filter { tab in tab.deletedAt == nil && !live.contains { tab.isLiveChild(of: $0) } }
-        let ids = Dictionary(uniqueKeysWithValues: staying.map { ($0.id, UUID().uuidString) })
+        let staying = moved.filter { $0.deletedAt == nil }
+        var ids = Dictionary(uniqueKeysWithValues: staying.map { ($0.id, UUID().uuidString) })
+        for tab in staying {
+            guard let folder = live.first(where: tab.isLiveChild), let folderID = ids[folder.id], let url = tab.url else { continue }
+            ids[tab.id] = SidebarItem.liveChildID(folderID: folderID, url: url)
+        }
         let copies = staying.map { old in
             var copy = old
             copy.id = ids[old.id]!
