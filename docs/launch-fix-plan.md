@@ -11,7 +11,7 @@ through three steps, and each step is one commit and one progress comment:
 
 | Group | Issues | Where | Plan | Build | Test |
 |---|---|---|---|---|---|
-| A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [ ] | [ ] | [ ] |
+| A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [ ] | [ ] |
 | B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [ ] | [ ] | [ ] |
 | C. History storage | #336 #337 | BoazKit `Library.swift` | [ ] | [ ] | [ ] |
 | D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [ ] | [ ] | [ ] |
@@ -21,13 +21,31 @@ today. #330 is the only launch blocker, so D has to be finished before launch.
 
 ## A. Sidebar
 
-- **#334** An older copy of the library replaces newer changes in memory. Keep changes that aren't saved yet on top of
-  each copy that arrives.
-- **#335** Finding an item searches the whole list, once or more per row, on every page event. Make lookups direct and
-  stop redrawing rows that didn't change.
-- **#338** Save first, then take the tab off the sidebar.
-- **#333** Reproduce it first. If it's real, moving the open tab to another space takes the window along.
-- **Test:** the stress run from the issues (60 and 150 tabs at once; one a second up to 200), before and after.
+**#334, sidebar falls behind.** Two causes, both in `MacModel.observeSidebar`:
+
+1. Library copies queue up and are applied one by one, so the sidebar replays old states. Keep only the newest one
+   waiting.
+2. A copy can be older than changes already shown. `UnsavedItems` (new, in BoazKit, so it can be unit tested) remembers
+   each changed item until a copy arrives that has it or something newer, by `modifiedAt`. Until then the change is put
+   back on top of the copy.
+
+**#335, cost per page event.**
+
+- `Sidebar` keeps an index by id and by parent, so `item(_:)`, `children(of:)` and `container(of:)` stop scanning.
+- Skip the assignment when a library copy equals what is shown. Today every change redraws the sidebar twice: once when
+  made and once when it comes back.
+
+**#338, failed archive.** `archiveEntry` writes first and removes the row after, as `archiveBatch` does.
+
+**#333, Move to Space.** From the code there are two faults:
+
+- The window stays on the old space with the moved page showing. If the moved tab is the open one, the window goes with
+  it, as the "Open in ..." toast already does (`sendBack`).
+- Moving to a space of another profile leaves the tab on its old profile, so its page keeps running in the old
+  profile's session. That breaks must-have 3. The tab takes the new space's profile and its page reloads there.
+
+**Test:** unit tests for `UnsavedItems` and the index; a Mac UI test for Move to Space (run in CI); the stress run from
+the issues, before and after.
 
 ## B. Passwords and sign-in
 
