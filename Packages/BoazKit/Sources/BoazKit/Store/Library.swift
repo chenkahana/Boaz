@@ -48,12 +48,13 @@ public enum ArchiveOutcome: Sendable {
 extension BoazStore {
     // MARK: History
 
-    /// Records a visit. Repeated loads of the same URL within ten minutes update the existing visit. Queued like
+    /// Records a visit. Repeated loads of the same URL in the same profile within ten minutes update the existing visit. Queued like
     /// `saveInBackground`, so navigating never waits on the database.
     public func recordVisit(profileID: String, url: URL, title: String?, at date: Date = .now) {
         writeInBackground { db in
-            if var last = try HistoryVisit.order(Column("visitedAt").desc).fetchOne(db),
-               last.url == url, date.timeIntervalSince(last.visitedAt) < 600 {
+            if var last = try HistoryVisit
+                .filter(Column("profileID") == profileID && Column("visitedAt") > date.addingTimeInterval(-600))
+                .order(Column("visitedAt").desc).fetchOne(db), last.url == url {
                 if let title, !title.isEmpty { last.title = title }
                 last.visitedAt = date
                 try last.update(db)
@@ -97,15 +98,20 @@ extension BoazStore {
     }
 
     /// One entry per address, most recently visited first, for search suggestions. Runs on the database's queue.
+    /// Reads from the newest visit back and stops at `limit` addresses: grouping them in SQL reads the whole history.
     public func historySuggestions(matching query: String, limit: Int = 5) async throws -> [HistoryVisit] {
         guard !query.isEmpty else { return [] }
         let pattern = Self.containsPattern(query)
         return try await writer.read { db in
-            try HistoryVisit.fetchAll(db, sql: """
-                SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
-                WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
-                GROUP BY url ORDER BY visitedAt DESC LIMIT ?
-                """, arguments: [pattern, pattern, limit])
+            let visits = try HistoryVisit.fetchCursor(db, sql: """
+                SELECT * FROM historyVisit WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
+                ORDER BY visitedAt DESC
+                """, arguments: [pattern, pattern])
+            var found: [HistoryVisit] = []
+            while found.count < limit, let visit = try visits.next() {
+                if !found.contains(where: { $0.url == visit.url }) { found.append(visit) }
+            }
+            return found
         }
     }
 

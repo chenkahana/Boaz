@@ -92,6 +92,27 @@ struct LibraryTests {
         #expect(try store.archivedItems().count == 2)
     }
 
+    @Test func eachProfileRecordsItsOwnVisit() async throws {
+        let store = try BoazStore.inMemory()
+        let url = URL(string: "https://example.com")!
+        store.recordVisit(profileID: "p1", url: url, title: nil, at: t0)
+        store.recordVisit(profileID: "p2", url: url, title: nil, at: t0.addingTimeInterval(60))
+        store.recordVisit(profileID: "p1", url: url, title: nil, at: t0.addingTimeInterval(120))
+        let visits = try await store.history()
+        #expect(visits.map(\.profileID) == ["p1", "p2"])
+        #expect(visits.first?.visitedAt == t0.addingTimeInterval(120))
+    }
+
+    @Test func suggestionsListEachAddressOnceNewestFirst() async throws {
+        let store = try BoazStore.inMemory()
+        for (minute, page) in ["a", "b", "a", "c", "b", "b"].enumerated() {
+            store.recordVisit(profileID: "p1", url: URL(string: "https://example.com/\(page)")!, title: "\(page) \(minute)",
+                              at: t0.addingTimeInterval(Double(minute) * 1_000))
+        }
+        #expect(try await store.historySuggestions(matching: "example", limit: 2).map(\.title) == ["b 5", "c 3"])
+        #expect(try await store.historySuggestions(matching: "example").map(\.title) == ["b 5", "c 3", "a 2"])
+    }
+
     @Test func recordVisitCoalescesWithinTenMinutes() async throws {
         let store = try BoazStore.inMemory()
         let url = URL(string: "https://example.com")!
