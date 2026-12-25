@@ -82,4 +82,19 @@ final class TabSelectionUITests: BoazUITestCase {
         XCTAssertTrue(waitFor(["Tab B", "Tab D", "Tab A", "Tab C"], today), "A and C past D: \(today())")
         XCTAssertEqual(picked(), ["Tab A", "Tab C"])
     }
+
+    /// The open tab's page can't stay in a window whose sidebar no longer lists it.
+    func testMovingTheOpenTabToAnotherSpaceTakesTheWindowAlong() {
+        launch(fixture: "standard")
+        XCTAssertTrue(waitForSpace("Work"), "The standard fixture never seeded")
+        let tab = row("Today Tab")
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        tab.click()
+        tab.rightClick()
+        app.menuItems["Move to Space"].firstMatch.click()
+        app.menuItems["Personal"].firstMatch.click()
+        XCTAssertTrue(waitForSpace("Personal"), "The window stayed on Work")
+        XCTAssertTrue(row("Today Tab").waitForExistence(timeout: 5), "The tab isn't in Personal")
+        XCTAssertTrue(row("Today Tab").isSelected, "The moved tab isn't the open one")
+    }
 }

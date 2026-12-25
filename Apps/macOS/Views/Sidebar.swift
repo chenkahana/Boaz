@@ -1727,7 +1727,7 @@ struct TabMenu: View {
             if !model.isFavorite(tab), !otherSpaces.isEmpty {
                 Menu {
                     ForEach(otherSpaces) { space in
-                        Button(space.title) { withAnimation { model.move(tab, to: space) } }
+                        Button(space.title) { withAnimation { browser.move([tab], to: space) } }
                     }
                 } label: { Label("Move to Space", systemImage: "square.grid.2x2") }
             }
