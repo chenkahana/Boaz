@@ -96,6 +96,8 @@ source_set("host") {
     "bootstrap.mm",
     "context_menu_style.h",
     "context_menu_style.mm",
+    "native_history.h",
+    "native_history.cc",
     "native_view.mm",
     "native_devtools.h",
     "native_devtools.mm",

@@ -167,6 +167,40 @@ extension BoazStore {
         _ = try writer.write { db in try HistoryVisit.deleteAll(db) }
     }
 
+    /// Deletes the visits `deletion` names, and what page memory kept of those pages on this device: Ask reads both.
+    /// Pages read on other devices stay.
+    public func deleteHistory(_ deletion: HistoryDeletion) async throws {
+        try await writer.write { db in
+            for (table, date, own) in [("historyVisit", "visitedAt", ""), ("pageMemoryState", "lastSeenAt", ""),
+                                       ("pageMemory", "lastVisitedAt", " AND syncedSummaryID IS NULL"),
+                                       ("pageSummary", "visitedAt",
+                                        " AND deviceID = (SELECT deviceID FROM localDevice WHERE id = 1)")] {
+                let delete = "DELETE FROM \(table) WHERE profileID = ?\(own)"
+                // Page memory drops an address's fragment (`normalizedPageURL`).
+                func stored(_ urls: Set<String>) -> Set<String> {
+                    guard table != "historyVisit" else { return urls }
+                    return Set(urls.compactMap { URL(string: $0).map { Self.normalizedPageURL($0).absoluteString } })
+                }
+                for url in stored(deletion.urls) {
+                    try db.execute(sql: delete + " AND url = ?", arguments: [deletion.profileID, url])
+                }
+                guard let range = deletion.range else { continue }
+                // Open ends stay out of the query: dates are stored as text, which can't hold them.
+                let from = range.lowerBound.timeIntervalSince1970.isFinite ? range.lowerBound : nil
+                let to = range.upperBound.timeIntervalSince1970.isFinite ? range.upperBound : nil
+                let within = " AND (? IS NULL OR \(date) >= ?) AND (? IS NULL OR \(date) < ?)"
+                let arguments: StatementArguments = [deletion.profileID, from, from, to, to]
+                if let urls = deletion.rangeURLs {
+                    for url in stored(urls) { try db.execute(sql: delete + within + " AND url = ?", arguments: arguments + [url]) }
+                } else {
+                    try db.execute(sql: delete + within, arguments: arguments)
+                }
+            }
+        }
+        // Deleted text doesn't linger in `boaz.sqlite-wal`.
+        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
+    }
+
     // MARK: Archive
 
     /// Archived tabs whose title or address contains `query`, newest first. Covers the whole archive, not only the
@@ -311,5 +345,18 @@ extension BoazStore {
                                title: tab.title, url: url, archivedAt: date, reason: reason, modifiedAt: date)
         try item.insert(db)
         return .archived(item)
+    }
+}
+
+/// What a person deleted from one profile's history: every visit of `urls`, and the visits in `range`, only those of
+/// `rangeURLs` when given.
+public struct HistoryDeletion: Sendable {
+    public var profileID: String
+    public var urls: Set<String>
+    public var range: Range<Date>?
+    public var rangeURLs: Set<String>?
+
+    public init(profileID: String, urls: Set<String> = [], range: Range<Date>? = nil, rangeURLs: Set<String>? = nil) {
+        self.profileID = profileID; self.urls = urls; self.range = range; self.rangeURLs = rangeURLs
     }
 }

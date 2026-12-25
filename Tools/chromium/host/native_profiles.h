@@ -7,6 +7,7 @@
 #include "boaz_host.h"
 #include "native_downloads.h"
 #include "native_cache_clearer.h"
+#include "native_history.h"
 class Profile;
 namespace boaz {
 class AdblockProfileState;
@@ -25,6 +26,8 @@ class NativeProfiles {
   NativeDownloads* Downloads(BoazHostProfile handle) const;
   using DownloadObserver = base::RepeatingCallback<void(BoazHostProfile, NativeDownloads::Snapshot)>;
   void SetDownloadObserver(DownloadObserver observer);
+  using HistoryObserver = base::RepeatingCallback<void(BoazHostProfile, NativeHistory::Deletion)>;
+  void SetHistoryObserver(HistoryObserver observer);
  private:
   class Impl;
   std::unique_ptr<Impl> impl_;

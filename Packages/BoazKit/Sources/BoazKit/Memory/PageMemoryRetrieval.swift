@@ -256,6 +256,13 @@ public actor PageMemoryRetrieval {
         invalidateAll()
     }
 
+    /// Deletes these visits, and what is remembered of their pages.
+    public func forget(_ deletion: HistoryDeletion) async throws {
+        forgetCount += 1
+        try await store.deleteHistory(deletion)
+        invalidateAll()
+    }
+
     public func forgetAll() async throws {
         forgetCount += 1
         try await store.forgetAllPageMemory()

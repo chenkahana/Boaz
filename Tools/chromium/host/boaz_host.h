@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-#define BOAZ_HOST_ABI_VERSION 61u
+#define BOAZ_HOST_ABI_VERSION 62u
 
 typedef enum BoazHostDevToolsAction {
   BOAZ_DEVTOOLS_SHOW, BOAZ_DEVTOOLS_CONSOLE, BOAZ_DEVTOOLS_INSPECT,
@@ -244,6 +244,20 @@ typedef enum BoazHostWidevineState {
 typedef enum BoazHostKeySystem { BOAZ_KEY_WIDEVINE, BOAZ_KEY_PLAYREADY } BoazHostKeySystem;
 /* document_start's answer: UTF-8 trusted app code, borrowed for the call, at most 128 KB. */
 typedef void (*BoazHostScriptReceiver)(void* receiver, const char* script, size_t length);
+/* What a person deleted from a profile's history: every visit of `urls`, and the visits in [begin, end), of
+ * `range_urls` alone when `range_restricted`. Times are seconds since 1970, infinite when open; begin == end means no
+ * range. Everything is borrowed for the call. */
+typedef struct BoazHostHistoryDeletion {
+  size_t size;
+  const char* const* urls;
+  size_t url_count;
+  double begin;
+  double end;
+  int32_t range_restricted;
+  const char* const* range_urls;
+  size_t range_url_count;
+} BoazHostHistoryDeletion;
+
 typedef struct BoazHostCallbacks {
   size_t size;
   void* context;
@@ -289,6 +303,8 @@ typedef struct BoazHostCallbacks {
    * script goes to that document's renderer, so it must say nothing about other sites. No API reentry. */
   void (*document_start)(void* context, BoazHostPage page, const char* origin,
       BoazHostScriptReceiver receive, void* receiver);
+  /* Optional. Regular profiles only, and never history that expired by age. UI notification; no API reentry. */
+  void (*history_deleted)(void* context, BoazHostProfile profile, const BoazHostHistoryDeletion* deletion);
 } BoazHostCallbacks;
 
 /* BoazHostExtensionVisitor flags. */

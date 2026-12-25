@@ -92,6 +92,20 @@ final class PageMemoryCapture {
         if (written ?? 0) > 0 { Self.postChange() }
     }
 
+    /// History deleted in Chromium goes from Boaz's own copy too, with what page memory kept of those pages.
+    func forget(_ deletion: HistoryDeletion, in store: BoazStore?) {
+        guard let store else { return }
+        let retrieval = retrieval
+        Task {
+            do {
+                if let retrieval { try await retrieval.forget(deletion) } else { try await store.deleteHistory(deletion) }
+            } catch {
+                MacModel.shared.showToast("Couldn\u{2019}t delete all of that history. Try again.")
+            }
+            Self.postChange()
+        }
+    }
+
     func purge() {
         guard let retrieval else { return }
         let days = Self.retentionDays

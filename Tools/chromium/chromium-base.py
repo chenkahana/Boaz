@@ -17,6 +17,7 @@ REPO = HERE.parent.parent
 ROOT = Path('/Volumes/BoazBuild/cef/direct')
 REPOSITORY = 'chenkahana/Boaz'
 ASSET = 'chromium-base.tar.gz'
+SYMBOLS = 'chromium-base-dSYM.tar.gz'
 # Everything the native build reads from the repository: pins, patches, host sources, the content-blocking crate
 # and its assets, and the build scripts that choose targets and arguments.
 INPUTS = ['Tools/chromium/host', 'Tools/chromium/patches', 'Tools/chromium/adblock',
@@ -70,13 +71,28 @@ def contents():
     return [str(path.relative_to(ROOT)) for path in paths]
 
 
+def symbols():
+    """The framework's dSYM, relative to ROOT, after checking that it belongs to the built framework."""
+    output = ROOT / 'chromium/src/out/BoazDevelopment'
+    dsym = output / 'Chromium Framework.dSYM'
+    version = json.loads((HERE / 'source.lock.json').read_text())['chromium_version']
+    framework = output / 'Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions' / version
+    uuids = [subprocess.check_output(['/usr/bin/dwarfdump', '--uuid', str(path)], text=True).split()[1]
+             for path in (dsym, framework / 'Chromium Framework')]
+    if uuids[0] != uuids[1]:
+        raise RuntimeError(f'{dsym} is not from the built framework')
+    return str(dsym.relative_to(ROOT))
+
+
 def pack(directory, upload):
     tag = 'chromium-base-' + key()
-    archive = directory / ASSET
-    if archive.exists():
-        raise RuntimeError(f'Refusing to overwrite {archive}')
+    archive, dsym = directory / ASSET, directory / SYMBOLS
+    for path in (archive, dsym):
+        if path.exists():
+            raise RuntimeError(f'Refusing to overwrite {path}')
     directory.mkdir(parents=True, exist_ok=True)
     subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(archive), '-C', str(ROOT), *contents()], check=True)
+    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(dsym), '-C', str(ROOT), symbols()], check=True)
     (directory / (ASSET + '.sha256')).write_text(f'{sha(archive)}  {ASSET}\n')
     print(f'{tag}: {archive}')
     if upload:
@@ -84,7 +100,7 @@ def pack(directory, upload):
         subprocess.run(['gh', 'release', 'create', tag, '--repo', REPOSITORY, '--target', git('rev-parse', 'HEAD').strip(),
                         '--prerelease', '--latest=false', '--title', f'Chromium base {key()}',
                         '--notes', 'Chromium build inputs for the Mac release workflow. Not an app release.',
-                        str(archive), str(archive) + '.sha256'], check=True)
+                        str(archive), str(archive) + '.sha256', str(dsym)], check=True)
 
 
 def main():
