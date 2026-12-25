@@ -16,8 +16,10 @@ NativeHistory::~NativeHistory() = default;
 void NativeHistory::OnHistoryDeletions(history::HistoryService*, const history::DeletionInfo& info) {
   if (info.is_from_expiration()) return;
   Deletion deletion;
-  for (const auto& row : info.deleted_rows()) deletion.urls.push_back(row.url().spec());
-  if (info.time_range().IsValid()) {
+  if (!info.time_range().IsValid()) {
+    for (const auto& row : info.deleted_rows()) deletion.urls.push_back(row.url().spec());
+  } else {
+    // Not `deleted_rows` too: Boaz keeps visits longer than Chromium, and older ones than the range stay.
     deletion.begin = info.time_range().begin();
     deletion.end = info.time_range().end().is_null() ? base::Time::Max() : info.time_range().end();
     if (info.restrict_urls()) {

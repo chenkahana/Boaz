@@ -176,10 +176,10 @@ extension BoazStore {
                                        ("pageSummary", "visitedAt",
                                         " AND deviceID = (SELECT deviceID FROM localDevice WHERE id = 1)")] {
                 let delete = "DELETE FROM \(table) WHERE profileID = ?\(own)"
-                // Page memory drops an address's fragment (`normalizedPageURL`).
+                // Addresses are stored as `URL` spells them ("|" as "%7C"), in page memory without the fragment.
                 func stored(_ urls: Set<String>) -> Set<String> {
-                    guard table != "historyVisit" else { return urls }
-                    return Set(urls.compactMap { URL(string: $0).map { Self.normalizedPageURL($0).absoluteString } })
+                    let urls = urls.compactMap { URL(string: $0) }
+                    return Set((table == "historyVisit" ? urls : urls.map(Self.normalizedPageURL)).map(\.absoluteString))
                 }
                 for url in stored(deletion.urls) {
                     try db.execute(sql: delete + " AND url = ?", arguments: [deletion.profileID, url])

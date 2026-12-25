@@ -90,9 +90,10 @@ def pack(directory, upload):
     for path in (archive, dsym):
         if path.exists():
             raise RuntimeError(f'Refusing to overwrite {path}')
+    packed, packed_symbols = contents(), symbols()
     directory.mkdir(parents=True, exist_ok=True)
-    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(archive), '-C', str(ROOT), *contents()], check=True)
-    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(dsym), '-C', str(ROOT), symbols()], check=True)
+    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(archive), '-C', str(ROOT), *packed], check=True)
+    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(dsym), '-C', str(ROOT), packed_symbols], check=True)
     (directory / (ASSET + '.sha256')).write_text(f'{sha(archive)}  {ASSET}\n')
     print(f'{tag}: {archive}')
     if upload:

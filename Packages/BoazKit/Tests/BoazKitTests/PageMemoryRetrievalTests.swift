@@ -25,17 +25,17 @@ struct PageMemoryRetrievalTests {
         }
         for (hour, page) in ["a", "b", "c", "d", "e"].enumerated() {
             for profileID in ["p1", "p2"] {
-                let url = URL(string: "https://example.com/\(page)#part")!, date = t0.addingTimeInterval(Double(hour) * 3600)
+                let url = URL(string: "https://example.com/\(page)?q=x|y#part")!, date = t0.addingTimeInterval(Double(hour) * 3600)
                 store.recordVisit(profileID: profileID, url: url, title: page, at: date)
                 try await retrieval.remember(profileID: profileID, spaceID: nil, url: url, title: page, host: "example.com",
                                              text: "The harbour at noon, page \(page).", at: date)
             }
         }
         #expect(try await pages("p1") == ["a", "b", "c", "d", "e"])
-        try await retrieval.forget(HistoryDeletion(profileID: "p1", urls: ["https://example.com/a#part"]))
+        try await retrieval.forget(HistoryDeletion(profileID: "p1", urls: ["https://example.com/a?q=x|y#part"]))
         #expect(try await pages("p1") == ["b", "c", "d", "e"])
         let twoHours = t0.addingTimeInterval(3600)..<t0.addingTimeInterval(3 * 3600)
-        try await retrieval.forget(HistoryDeletion(profileID: "p1", range: twoHours, rangeURLs: ["https://example.com/c#part"]))
+        try await retrieval.forget(HistoryDeletion(profileID: "p1", range: twoHours, rangeURLs: ["https://example.com/c?q=x|y#part"]))
         #expect(try await pages("p1") == ["b", "d", "e"])
         let sinceD = t0.addingTimeInterval(3 * 3600)..<Date(timeIntervalSince1970: .infinity)
         try await retrieval.forget(HistoryDeletion(profileID: "p1", range: sinceD))
