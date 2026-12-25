@@ -27,6 +27,15 @@ final class TabSelectionUITests: BoazUITestCase {
         XCUIElement.perform(withKeyModifiers: modifiers) { MainActor.assumeIsolated { tab.click() } }
     }
 
+    /// Picks from a context menu's submenu. The menu bar's Spaces menu holds the same names, so the search stays inside.
+    private func choose(_ title: String, from submenu: String) {
+        let menu = app.menuItems[submenu].firstMatch
+        menu.click()
+        let item = menu.menuItems[title].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "\(submenu) doesn't list \(title)")
+        item.click()
+    }
+
     private func launchOnTabA() {
         launch(fixture: "tab-drag", arguments: ["-BoazUITestToastSeconds", "30"])
         XCTAssertTrue(waitForSpace("Work"), "The tab-drag fixture never seeded")
@@ -91,8 +100,7 @@ final class TabSelectionUITests: BoazUITestCase {
         XCTAssertTrue(tab.waitForExistence(timeout: 5))
         tab.click()
         tab.rightClick()
-        app.menuItems["Move to Space"].firstMatch.click()
-        app.menuItems["Personal"].firstMatch.click()
+        choose("Personal", from: "Move to Space")
         XCTAssertTrue(waitForSpace("Personal"), "The window stayed on Work")
         XCTAssertTrue(row("Today Tab").waitForExistence(timeout: 5), "The tab isn't in Personal")
         XCTAssertTrue(row("Today Tab").isSelected, "The moved tab isn't the open one")
@@ -106,8 +114,7 @@ final class TabSelectionUITests: BoazUITestCase {
         row("Tab C").click()
         click("Tab D", .command)
         row("Tab C").rightClick()
-        app.menuItems["Move to Space"].firstMatch.click()
-        app.menuItems["Home"].firstMatch.click()
+        choose("Home", from: "Move to Space")
         XCTAssertTrue(waitForSpace("Home"), "The window stayed on Work")
         XCTAssertTrue(row("Tab D").waitForExistence(timeout: 5), "The tabs aren't in Home")
         XCTAssertEqual(today(), ["Tab C", "Tab D"])
@@ -116,8 +123,7 @@ final class TabSelectionUITests: BoazUITestCase {
         XCTAssertTrue(waitForSpace("Work"))
         XCTAssertEqual(today(), [], "The moved tabs are still in Work")
         row("Reading List").rightClick()
-        app.menuItems["Move to"].firstMatch.click()
-        app.menuItems["Home"].firstMatch.click()
+        choose("Home", from: "Move to")
         XCTAssertTrue(row("Reading List").waitForNonExistence(timeout: 5), "The folder is still in Work")
         app.typeKey("2", modifierFlags: .control)
         XCTAssertTrue(waitForSpace("Home"))
