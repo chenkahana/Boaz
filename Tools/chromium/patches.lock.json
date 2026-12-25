@@ -1145,6 +1145,17 @@
           "after": "be51f0276d5c7e6da8f41d4be4945f85e16c7b709e3d5c694fde1a6b9e379bd3"
         }
       ]
+    },
+    {
+      "file": "patches/native-clear-data-no-browser-view.patch",
+      "sha256": "03b4fe826852d64208c242ee521575d5e8f566654dba7bc9129c9d55f94dcdbe",
+      "files": [
+        {
+          "path": "chrome/browser/ui/webui/settings/settings_clear_browsing_data_handler.cc",
+          "before": "3a663301bf5345d13cb62e1568aa65b6d26e354cad8ded78f0367d7fbe087c8d",
+          "after": "c240583240f4a39851ee11ccb991dd71daa482e7a6314800fd018cc920e23e59"
+        }
+      ]
     }
   ]
 }

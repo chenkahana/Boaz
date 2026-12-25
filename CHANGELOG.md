@@ -21,6 +21,7 @@ All notable changes to Boaz are recorded here. The format follows
 
 - Mac: History you delete is gone from address suggestions and Ask too. Pages you deleted before this update stay until
   you delete them again.
+- Mac: Clearing browsing data from Chromium's settings no longer closes Boaz.
 - Mac: Tabs opened in a quick burst all show in the sidebar right away.
 - Mac: Moving the open tab to another space takes the window along.
 - Mac: Tabs and folders moved to a space of another profile use that profile's sign-ins, however you move them.
