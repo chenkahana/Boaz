@@ -71,17 +71,19 @@ def contents():
     return [str(path.relative_to(ROOT)) for path in paths]
 
 
-def symbols():
-    """The framework's dSYM, relative to ROOT, after checking that it belongs to the built framework."""
+def symbols(directory):
+    """Writes the framework's function names as a dSYM in `directory`, from the unstripped copy the build keeps."""
     output = ROOT / 'chromium/src/out/BoazDevelopment'
-    dsym = output / 'Chromium Framework.dSYM'
+    unstripped = output / 'Chromium Framework.unstripped'
     version = json.loads((HERE / 'source.lock.json').read_text())['chromium_version']
     framework = output / 'Chromium.app/Contents/Frameworks/Chromium Framework.framework/Versions' / version
-    uuids = [subprocess.check_output(['/usr/bin/dwarfdump', '--uuid', str(path)], text=True).split()[1]
-             for path in (dsym, framework / 'Chromium Framework')]
-    if uuids[0] != uuids[1]:
-        raise RuntimeError(f'{dsym} is not from the built framework')
-    return str(dsym.relative_to(ROOT))
+    uuids = {subprocess.check_output(['/usr/bin/dwarfdump', '--uuid', str(path)], text=True).split()[1]
+             for path in (unstripped, framework / 'Chromium Framework')}
+    if len(uuids) != 1:
+        raise RuntimeError(f'{unstripped} is not from the built framework')
+    dsym = directory / 'Chromium Framework.dSYM'
+    subprocess.run(['/usr/bin/xcrun', 'dsymutil', '-o', str(dsym), str(unstripped)], check=True)
+    return dsym
 
 
 def pack(directory, upload):
@@ -90,10 +92,11 @@ def pack(directory, upload):
     for path in (archive, dsym):
         if path.exists():
             raise RuntimeError(f'Refusing to overwrite {path}')
-    packed, packed_symbols = contents(), symbols()
+    packed = contents()
     directory.mkdir(parents=True, exist_ok=True)
+    named = symbols(directory)
     subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(archive), '-C', str(ROOT), *packed], check=True)
-    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(dsym), '-C', str(ROOT), packed_symbols], check=True)
+    subprocess.run(['/usr/bin/tar', '--no-mac-metadata', '-czf', str(dsym), '-C', str(directory), named.name], check=True)
     (directory / (ASSET + '.sha256')).write_text(f'{sha(archive)}  {ASSET}\n')
     print(f'{tag}: {archive}')
     if upload:

@@ -102,7 +102,7 @@ because Ask reads both. The host ABI goes to 62.
 
 Pages deleted in `chrome://history` before this update can't be recognised, so they stay until deleted again.
 
-**#339, symbols.** The framework is built with a dSYM (function names, no line numbers: those would mean recompiling all of Chromium). `chromium-base.py pack --upload` stores it
+**#339, symbols.** The build already keeps an unstripped framework, so its function names become a dSYM without a slower build. `chromium-base.py pack --upload` stores it
 beside the base, and `docs/release.md` says how to use it. The app people download doesn't change size.
 
 **#340, disk writes.** The cause is unknown, so it is measured first: an hour of which files grow during normal use. A fix
