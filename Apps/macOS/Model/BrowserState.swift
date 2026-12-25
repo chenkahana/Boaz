@@ -1281,6 +1281,8 @@ final class BrowserState {
 
     #if BOAZ_CHROMIUM
     func activateChromiumPageFromEngine(_ handle: BoazHostPage) {
+        // A page closing behind a switch to another profile makes Chromium pick a neighbor; the switch still goes ahead.
+        if awaitsProfileSwitch { return }
         if let activeTabID, pendingEngineSwitches.keys.contains(activeTabID) { return }
         guard let entry = enginePages.first(where: {
             ($0.value.adapter as? ChromiumEnginePageAdapter)?.handle == handle
