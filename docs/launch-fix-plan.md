@@ -14,7 +14,7 @@ through three steps, and each step is one commit and one progress comment:
 | A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [x] | [ ] |
 | B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [x] | [ ] |
 | C. History storage | #336 #337 | BoazKit `Library.swift` | [x] | [x] | [x] |
-| D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [ ] | [ ] | [ ] |
+| D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [x] | [ ] | [ ] |
 
 Order: A, B, C, D. D is last because it needs a Chromium rebuild, and the build disk isn't connected to the build Mac
 today. #330 is the only launch blocker, so D has to be finished before launch.
@@ -90,11 +90,23 @@ one and one that isn't there.
 
 ## D. Chromium
 
-- **#330** Have the Chromium host report deleted history, and delete the same visits from Boaz's copy.
-- **#339** Build with symbols, and keep them with each Chromium base so crash reports can be read.
-- **#340** Use those symbols to find what writes to disk in the background, then fix it.
-- **Test:** delete one page, a time range and everything in `chrome://history`, then check both copies, address
-  suggestions and a restart; read a test crash; measure an hour of disk writes.
+**#330, deleted history.** The host watches each regular profile's history (`HistoryServiceObserver`) and reports what a
+person deleted: everything, a time range, or named pages. History that Chromium expires by itself after 90 days is not
+reported, so Boaz keeps it. Boaz then deletes the same visits, plus what page memory kept of those pages on this Mac,
+because Ask reads both. The host ABI goes to 62.
+
+Pages deleted in `chrome://history` before this update can't be recognised, so they stay until deleted again.
+
+**#339, symbols.** The framework is built with a dSYM (`symbol_level` 1). `chromium-base.py pack --upload` stores it
+beside the base, and `docs/release.md` says how to use it. The app people download doesn't change size.
+
+**#340, disk writes.** The cause is unknown, so it is measured first: an hour of which files grow during normal use. A fix
+follows only from what that shows.
+
+**Needs:** the external drive with the Chromium build, for everything but the Swift half.
+
+**Test:** delete one page, a time range and everything in `chrome://history`, then check both copies, address
+suggestions and a restart; read a test crash; measure an hour of disk writes.
 
 ## Not in this PR
 
