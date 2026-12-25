@@ -12,7 +12,7 @@ through three steps, and each step is one commit and one progress comment:
 | Group | Issues | Where | Plan | Build | Test |
 |---|---|---|---|---|---|
 | A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [x] | [ ] |
-| B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [x] | [ ] |
+| B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [x] | [x] |
 | C. History storage | #336 #337 | BoazKit `Library.swift` | [x] | [x] | [x] |
 | D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [x] | [ ] | [ ] |
 
@@ -68,6 +68,10 @@ finished import and for a file with nothing to import.
 
 **Test:** unit tests for the hosts in the issue, wildcard and exception rules, and the skipped count; an iPhone UI test
 against a local page that asks for a sign-in (cancel, wrong, right).
+
+**Result:** the unit tests pass, and so do all 17 iPhone UI tests in the simulator, the new sign-in test among them. It
+caught iOS offering to save a password the site had just refused; fixed. The import's skipped count is unit tested, and
+its message was built but not looked at in the app.
 
 ## C. History storage
 
