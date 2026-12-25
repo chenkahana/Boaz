@@ -38,7 +38,8 @@ struct AboutSection: View {
         } footer: {
             Text("""
                 Boaz \(version). Ad and tracker blocking uses EasyList by the EasyList authors (easylist.to), \
-                licensed under CC BY-SA 3.0. The library is stored with GRDB by Gwendal Roué (MIT License).\(Self.updatesNotice)
+                licensed under CC BY-SA 3.0. The library is stored with GRDB by Gwendal Roué (MIT License). \
+                Sites are told apart with the Public Suffix List (publicsuffix.org, MPL 2.0).\(Self.updatesNotice)
                 """)
             .foregroundStyle(.secondary)
         }

@@ -12,6 +12,25 @@ struct SavedPasswordTests {
         SavedPassword(host: "intranet.local", port: 8080, isSecure: false, username: "admin"),
     ]
 
+    @Test func sitesFollowThePublicSuffixList() {
+        let sites = [
+            "example.com": "example.com", "a.b.example.com": "example.com", "www.example.co.il": "example.co.il",
+            "one.github.io": "one.github.io", "www.one.github.io": "one.github.io", "one.myshopify.com": "one.myshopify.com",
+            "one.vercel.app": "one.vercel.app", "one.herokuapp.com": "one.herokuapp.com",
+            "www.sat.gob.mx": "sat.gob.mx", "www.haifa.muni.il": "haifa.muni.il",
+            // A wildcard (*.ck), its exception (!www.ck), a name in another script (公司.cn) and an unknown ending.
+            "a.shop.co.ck": "shop.co.ck", "a.www.ck": "www.ck", "a.b.xn--55qx5d.cn": "b.xn--55qx5d.cn",
+            "a.nas.home": "nas.home", "192.168.1.10": "192.168.1.10", "localhost": "localhost",
+        ]
+        for (host, site) in sites { #expect(SiteDomain.of(host) == site, "\(host)") }
+    }
+
+    @Test func aPasswordStaysWithItsCustomerOfASharedHost() throws {
+        let one = [SavedPassword(host: "one.github.io", username: "chen")]
+        #expect(one.offered(at: try #require(URL(string: "https://two.github.io/"))).isEmpty)
+        #expect(one.offered(at: try #require(URL(string: "https://one.github.io/login"))).count == 1)
+    }
+
     @Test func matchingEmptyListsAllBySiteThenUsername() {
         #expect(saved.matching("  ").map(\.id) == [
             "https://accounts.example.com|Chen@Example.com",

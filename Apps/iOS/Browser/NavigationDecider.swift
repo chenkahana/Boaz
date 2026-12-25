@@ -19,6 +19,10 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
     let onExternalLinkFailure: @MainActor () -> Void
     /// A script-opened window the site's settings blocked: reported so the block is never invisible.
     let onPopupBlocked: @MainActor (URL?) -> Void
+    /// The site wants a name and password before it answers (HTTP 401).
+    let onSignIn: @MainActor (URLAuthenticationChallenge) async -> URLCredential?
+    /// The page itself goes somewhere, or loads again.
+    let onPageLoad: @MainActor () -> Void
     /// The HTTP method of the latest main-frame navigation. A PDF that a form POST returned can't be fetched again
     /// (the same request would be a GET without the form), so WebKit keeps showing it.
     private let lastMethod = NavigationMethod()
@@ -67,8 +71,19 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
             preferences.preferredContentMode =
                 PageSettings.settings(forHost: host, isPrivate: isPrivate).desktopSite ? .desktop : .recommended
             page()?.customUserAgent = PageSettings.userAgent(forHost: host, isPrivate: isPrivate)
+            onPageLoad()
         }
         return .allow
+    }
+
+    @MainActor
+    func decideAuthenticationChallengeDisposition(
+        for challenge: URLAuthenticationChallenge
+    ) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        guard SignInPrompts.handles(challenge.protectionSpace), let credential = await onSignIn(challenge) else {
+            return (.performDefaultHandling, nil)
+        }
+        return (.useCredential, credential)
     }
 
     /// The App Store's own web addresses, the ones the App Store app is the destination of.

@@ -18,8 +18,14 @@ public enum PasswordCSV {
         }
     }
 
-    /// The rows with a web address and a password; rows for apps, notes or other schemes are left out.
-    public static func read(_ text: String) throws -> [ImportedPassword] {
+    public struct Export: Sendable {
+        public var items: [ImportedPassword]
+        /// Rows left out: for apps, notes or other schemes, or with no password.
+        public var skipped: Int
+    }
+
+    /// The rows with a web address and a password.
+    public static func read(_ text: String) throws -> Export {
         var rows = records(text)
         guard !rows.isEmpty else { throw Failure.noColumns }
         let header = rows.removeFirst().map { $0.lowercased().filter(\.isLetter) }
@@ -27,7 +33,7 @@ public enum PasswordCSV {
         guard let url = column(["url", "loginuri", "website", "uri", "origin", "hostname", "address", "siteurl"]),
               let password = column(["password", "loginpassword", "pass"]) else { throw Failure.noColumns }
         let username = column(["username", "loginusername", "login", "user", "email", "emailaddress", "account"])
-        return rows.compactMap { row in
+        let items = rows.compactMap { row -> ImportedPassword? in
             func value(_ index: Int?) -> String {
                 guard let index, index < row.count else { return "" }
                 return row[index]
@@ -39,6 +45,7 @@ public enum PasswordCSV {
                   let entry = SavedPassword(url: site, username: value(username)) else { return nil }
             return ImportedPassword(entry: entry, password: secret)
         }
+        return Export(items: items, skipped: rows.count - items.count)
     }
 
     /// RFC 4180 records: quoted fields may hold commas, line breaks and doubled quotes.

@@ -4,6 +4,8 @@ public enum PasswordImportBatch {
 
     public struct Progress: Equatable, Sendable {
         public let total: Int
+        /// The file's rows that hold no website password.
+        public let skipped: Int
         public fileprivate(set) var processed = 0
         public fileprivate(set) var added = 0
         public fileprivate(set) var updated = 0
@@ -23,9 +25,9 @@ public enum PasswordImportBatch {
     }
 
     /// The writer is injected so cancellation, partial failure and progress can be tested without touching Keychain.
-    public static func run<Item>(_ items: [Item], cancelled: () -> Bool, write: (Item) throws -> Change,
+    public static func run<Item>(_ items: [Item], skipped: Int = 0, cancelled: () -> Bool, write: (Item) throws -> Change,
                                  report: (Progress) -> Void) -> Result {
-        var progress = Progress(total: items.count)
+        var progress = Progress(total: items.count, skipped: skipped)
         report(progress)
         if cancelled() { return .cancelled(progress) }
         for item in items {
