@@ -13,7 +13,7 @@ through three steps, and each step is one commit and one progress comment:
 |---|---|---|---|---|---|
 | A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [x] | [ ] |
 | B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [x] | [ ] |
-| C. History storage | #336 #337 | BoazKit `Library.swift` | [ ] | [ ] | [ ] |
+| C. History storage | #336 #337 | BoazKit `Library.swift` | [x] | [ ] | [ ] |
 | D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [ ] | [ ] | [ ] |
 
 Order: A, B, C, D. D is last because it needs a Chromium rebuild, and the build disk isn't connected to the build Mac
@@ -71,9 +71,14 @@ against a local page that asks for a sign-in (cancel, wrong, right).
 
 ## C. History storage
 
-- **#337** Compare the profile as well as the address before updating the last visit.
-- **#336** Remove old visits, and keep suggestions quick.
-- **Test:** unit tests, and the 50,000 / 200,000 / 500,000 visit timings from the issue.
+**#337.** `recordVisit` compares the address with the latest visit of the same profile, not of any profile.
+
+**#336.** Suggestions read visits newest first and stop at the fifth address. Today SQLite groups every match by address
+first, which is where the time goes. The results are the same, nothing is deleted, and the database doesn't change.
+Removing old visits isn't needed for speed, and would take history from people who want it.
+
+**Test:** unit tests for both, and the 50,000 / 200,000 / 500,000 visit timings from the issue, for a common word, a rare
+one and one that isn't there.
 
 ## D. Chromium
 
