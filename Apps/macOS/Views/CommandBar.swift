@@ -269,6 +269,17 @@ struct CommandBar: View {
         }
         // History is looked up once typing pauses, off the main thread.
         .onReceive(NotificationCenter.default.publisher(for: PageMemoryCapture.didForgetHistory)) { _ in
+            // A deleted page can't stay listed, not even in the rows kept for a preview.
+            history = []
+            memory = []
+            askRows = []
+            if frozen != nil {
+                frozen = nil
+                frozenScope = nil
+                selection = asking ? -1 : 0
+                text = query
+                showTextInField()
+            }
             historyDeletions += 1
         }
         .task(id: "\(historyDeletions) \(query)") {
