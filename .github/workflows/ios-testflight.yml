@@ -1,8 +1,9 @@
 name: iPhone TestFlight
 
 # Archives the iPhone app on a hosted Mac and uploads the build to TestFlight (Chen, 2026-12-06: a Boaz TestFlight
-# lane for testing on his iPhone; this replaces the no-TestFlight rule of 2026-11-30). It never submits for App
-# Review. Run it by hand, choosing the branch in "Use workflow from".
+# lane for testing on his iPhone; this replaces the no-TestFlight rule of 2026-11-30). Builds are limited to
+# internal testing. This workflow never submits for App Review. Run it by hand, choosing the branch in
+# "Use workflow from".
 on:
   workflow_dispatch:
   push:
@@ -26,6 +27,17 @@ jobs:
           xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
           if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode"; fi
           xcodebuild -version
+
+      - name: Verify internal-only export
+        run: |
+          plist=Tools/ios/ExportOptions-TestFlight.plist
+          plutil -lint -s "$plist"
+          [[ "$(plutil -extract testFlightInternalTestingOnly raw -expect bool "$plist")" == true ]]
+          xcodebuild -help > "$RUNNER_TEMP/testflight-xcode-help.txt" 2>&1 || true
+          grep -qw testFlightInternalTestingOnly "$RUNNER_TEMP/testflight-xcode-help.txt" || {
+            echo "::error::The selected Xcode does not support internal-only TestFlight exports"
+            exit 1
+          }
 
       - name: Install XcodeGen
         env:
