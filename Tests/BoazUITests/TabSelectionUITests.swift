@@ -124,10 +124,12 @@ final class TabSelectionUITests: BoazUITestCase {
         XCTAssertEqual(today(), ["Tab A", "Tab B"], "Only the folder's tabs stay in Work")
         row("Reading List").rightClick()
         choose("Home", from: "Move to")
-        XCTAssertTrue(row("Reading List").waitForNonExistence(timeout: 5), "The folder is still in Work")
-        app.typeKey("2", modifierFlags: .control)
-        XCTAssertTrue(waitForSpace("Home"))
+        XCTAssertTrue(waitForSpace("Home"), "The window didn't follow the open tab in the folder")
         XCTAssertTrue(row("Reading List").waitForExistence(timeout: 5), "The folder isn't in Home")
-        XCTAssertTrue(row("Tab A").exists && row("Tab B").exists, "The folder came without its tabs")
+        XCTAssertEqual(today(), tabs, "The folder came without its tabs")
+        app.typeKey("1", modifierFlags: .control)
+        XCTAssertTrue(waitForSpace("Work"))
+        XCTAssertTrue(row("Reading List").waitForNonExistence(timeout: 5), "The folder is still in Work")
+        XCTAssertEqual(today(), [], "Its tabs are still in Work")
     }
 }
