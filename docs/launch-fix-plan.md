@@ -11,8 +11,8 @@ through three steps, and each step is one commit and one progress comment:
 
 | Group | Issues | Where | Plan | Build | Test |
 |---|---|---|---|---|---|
-| A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [ ] | [ ] |
-| B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [ ] | [ ] | [ ] |
+| A. Sidebar | #333 #334 #335 #338 | `MacModel`, `BrowserState`, `Sidebar` | [x] | [x] | [ ] |
+| B. Passwords and sign-in | #331 #332 #341 | BoazKit passwords, iPhone page code | [x] | [ ] | [ ] |
 | C. History storage | #336 #337 | BoazKit `Library.swift` | [ ] | [ ] | [ ] |
 | D. Chromium | #330 #339 #340 | Chromium host, build and release scripts | [ ] | [ ] | [ ] |
 
@@ -49,11 +49,25 @@ the issues, before and after.
 
 ## B. Passwords and sign-in
 
-- **#332** Use the Public Suffix List to decide what one site is.
-- **#331** Show a name and password prompt on the iPhone for HTTP sign-in.
-- **#341** Count skipped rows and say so in the import result.
-- **Test:** unit tests with the hosts from the issue; a local sign-in page on the simulator (right, wrong and cancelled
-  password); a CSV with rows that can't be read.
+**#332, shared hosting.** `SiteDomain.of` follows the Public Suffix List, private entries included (`github.io`,
+`myshopify.com`). The rules are generated into a Swift file by `Tools/update-public-suffixes.py`, not a bundled
+resource: the AutoFill extension and the Mac interface library both use BoazKit, and neither carries its resources. The
+rules load on first use. The list is MPL 2.0, so it gets a third-party notice.
+
+**#331, HTTP sign-in on iPhone.** `BoazNavigationDecider` answers Basic, Digest and NTLM challenges with a prompt that
+names the site. Proxies and certificates keep the system's handling.
+
+- The prompt shows only over its own tab. One in the background waits until its tab is opened.
+- Requests for the same sign-in share one prompt.
+- After Cancel the site's own 401 page shows, and that page doesn't ask again until it is loaded again.
+- A wrong password asks again and says so. On `http` the prompt says the password is sent without encryption.
+- The sign-in lasts for the session. It isn't saved to Boaz's passwords.
+
+**#341, skipped rows.** `PasswordCSV` also returns how many rows it left out. The result says "3 rows skipped", for a
+finished import and for a file with nothing to import.
+
+**Test:** unit tests for the hosts in the issue, wildcard and exception rules, and the skipped count; an iPhone UI test
+against a local page that asks for a sign-in (cancel, wrong, right).
 
 ## C. History storage
 
