@@ -97,4 +97,31 @@ final class TabSelectionUITests: BoazUITestCase {
         XCTAssertTrue(row("Today Tab").waitForExistence(timeout: 5), "The tab isn't in Personal")
         XCTAssertTrue(row("Today Tab").isSelected, "The moved tab isn't the open one")
     }
+
+    /// Another profile has its own session, so the tabs open again there: in order, open, and gone from here.
+    func testMovingTabsAndFoldersToAnotherProfile() {
+        launch(fixture: "two-profiles")
+        XCTAssertTrue(waitForSpace("Work"), "The fixture never seeded")
+        XCTAssertTrue(row("Tab C").waitForExistence(timeout: 5))
+        row("Tab C").click()
+        click("Tab D", .command)
+        row("Tab C").rightClick()
+        app.menuItems["Move to Space"].firstMatch.click()
+        app.menuItems["Home"].firstMatch.click()
+        XCTAssertTrue(waitForSpace("Home"), "The window stayed on Work")
+        XCTAssertTrue(row("Tab D").waitForExistence(timeout: 5), "The tabs aren't in Home")
+        XCTAssertEqual(today(), ["Tab C", "Tab D"])
+
+        app.typeKey("1", modifierFlags: .control)
+        XCTAssertTrue(waitForSpace("Work"))
+        XCTAssertEqual(today(), [], "The moved tabs are still in Work")
+        row("Reading List").rightClick()
+        app.menuItems["Move to"].firstMatch.click()
+        app.menuItems["Home"].firstMatch.click()
+        XCTAssertTrue(row("Reading List").waitForNonExistence(timeout: 5), "The folder is still in Work")
+        app.typeKey("2", modifierFlags: .control)
+        XCTAssertTrue(waitForSpace("Home"))
+        XCTAssertTrue(row("Reading List").waitForExistence(timeout: 5), "The folder isn't in Home")
+        XCTAssertTrue(row("Tab A").exists && row("Tab B").exists, "The folder came without its tabs")
+    }
 }

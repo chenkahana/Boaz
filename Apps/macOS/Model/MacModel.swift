@@ -838,10 +838,11 @@ final class MacModel {
         showToast(unpinning ? "Unpinned" : "Pinned")
     }
 
-    /// Moves a tab to another space, keeping it pinned or in Today.
-    func move(_ tab: SidebarItem, to space: Space) {
-        guard let target = sidebar.container(isPinned(tab) ? .pinned : .unpinned, in: space.id) else { return }
-        move(tab.id, into: target.id, before: nil)
+    /// Moves a tab or folder to another space, keeping it pinned or in Today. Returns it as it is there.
+    @discardableResult
+    func move(_ tab: SidebarItem, to space: Space) -> SidebarItem? {
+        guard let target = sidebar.container(isPinned(tab) ? .pinned : .unpinned, in: space.id) else { return nil }
+        return item(move(tab.id, into: target.id, before: nil))
     }
 
     func addToFavorites(_ tab: SidebarItem) {
@@ -942,17 +943,19 @@ final class MacModel {
     }
 
     /// Moves an item under `parentID`, before `beforeID` (or last). Keeps folders out of favorites and out of
-    /// their own subtree, and carries the space across for whole folders.
-    func move(_ id: String, into parentID: String, before beforeID: String?) {
+    /// their own subtree, and carries the space across for whole folders. Returns the item's id there, new when it
+    /// changed profile (`reopen`); nil when it can't go.
+    @discardableResult
+    func move(_ id: String, into parentID: String, before beforeID: String?) -> String? {
         guard id != parentID, id != beforeID, var item = self.item(id), item.kind != .container,
-              let parent = self.item(parentID) else { return }
+              let parent = self.item(parentID) else { return nil }
         var parentID = parentID, beforeID = beforeID
         let targetContainer = container(of: parent)
-        if item.kind == .folder, targetContainer?.containerKind == .favorites || isDescendant(parentID, of: id) { return }
+        if item.kind == .folder, targetContainer?.containerKind == .favorites || isDescendant(parentID, of: id) { return nil }
         // Groups don't nest: a folder dropped on a group, or on a row in one, lands before that group.
         if item.kind == .folder, targetContainer?.containerKind == .unpinned, parent.kind == .folder,
            let group = topLevelGroup(containing: parent), let today = group.parentID {
-            guard group.id != id else { return }
+            guard group.id != id else { return nil }
             parentID = today
             beforeID = group.id
         }
@@ -981,7 +984,37 @@ final class MacModel {
             changed += inside.map { var d = $0; d.spaceID = spaceID; if let device { d.deviceID = device }; return d }
         }
         changed[0].spaceID = spaceID
+        if item.profileID != parent.profileID { return reopen(changed, inProfile: parent.profileID) }
         commit(changed)
+        return id
+    }
+
+    /// A tab or folder that moved to another profile, as `moved` places it: a page can't change sessions, so its tabs
+    /// open again there as new ones and the old ones go. Windows showing one of them follow. A live folder's own tabs
+    /// aren't copied: it lists them again. Returns the first item's new id.
+    private func reopen(_ moved: [SidebarItem], inProfile profileID: String) -> String? {
+        let staying = moved.filter { $0.deletedAt == nil && !($0.id != moved[0].id && $0.isLiveChild(of: moved[0])
+                                                              && moved[0].liveSource != nil) }
+        let ids = Dictionary(uniqueKeysWithValues: staying.map { ($0.id, UUID().uuidString) })
+        let copies = staying.map { old in
+            var copy = old
+            copy.id = ids[old.id]!
+            copy.profileID = profileID
+            if let parent = old.parentID.flatMap({ ids[$0] }) { copy.parentID = parent }
+            return copy
+        }
+        let following = openBrowsers.compactMap { browser in
+            browser.activeTabID.flatMap { ids[$0] }.map { (browser, $0) }
+        }
+        for browser in openBrowsers {
+            if let split = browser.split, moved.contains(where: { split.contains($0.id) }) { browser.split = nil }
+            moved.filter { $0.kind == .tab }.map(\.id).forEach(browser.unload)
+        }
+        commit(copies + moved.compactMap { item($0.id) }.map { tombstone($0) })
+        copies.forEach(setSpaceOverride)
+        for (browser, id) in following { if let tab = item(id) { browser.activate(tab) } }
+        if moved[0].liveSource != nil { LiveFolderRefresher.shared.refreshNow() }
+        return ids[moved[0].id]
     }
 
     /// The group in Today that holds `item` (or is it).

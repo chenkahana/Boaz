@@ -201,7 +201,7 @@ extension BrowserState {
     func sendBack(_ tabID: String, to spaceID: String, select: Bool) {
         guard let tab = model.item(tabID), let target = model.space(spaceID) else { return }
         let sameProfile = tab.profileID == target.profileID
-        guard let moved = moved(tab, to: target), select || !sameProfile else { return }
+        guard let moved = model.move(tab, to: target), select || !sameProfile else { return }
         activate(moved)
     }
 
@@ -210,23 +210,8 @@ extension BrowserState {
         let open = activeTabID
         if let split, tabs.contains(where: { split.contains($0.id) }) { self.split = nil }
         for tab in tabs {
-            let moved = moved(tab, to: space)
+            let moved = model.move(tab, to: space)
             if tab.id == open, let moved { activate(moved) }
         }
-    }
-
-    /// `tab` in `target`: the same tab within a profile, or its address opened again in another profile's session.
-    private func moved(_ tab: SidebarItem, to target: Space) -> SidebarItem? {
-        guard tab.profileID != target.profileID else {
-            model.move(tab, to: target)
-            return model.item(tab.id)
-        }
-        let pinned = model.isInPinned(tab) ? model.sidebar.container(.pinned, in: target.id) : nil
-        guard let url = tab.url, let reopened = model.newTab(url, title: tab.title, in: target.id) else { return nil }
-        if let pinned { model.move(reopened.id, into: pinned.id, before: nil) }
-        model.setSpaceOverride(reopened)
-        unload(tab.id)
-        model.archive(tab, toast: false)
-        return model.item(reopened.id)
     }
 }
