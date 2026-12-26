@@ -183,7 +183,7 @@ The fold position comes from the system's reserved regions rather than from hard
 the folded layout.
 
 Unfolded, the system squeezes its status into a ring in the top corner, so Boaz hides it and draws its own:
-upright, a bar across the top like other iPhones' (`PortraitStatusBar`: time and network left, battery right);
+upright, a bar across the top like other iPhones' (`PortraitStatusBar`: time left, network and battery right);
 landscape, a floating, collapsible pill (`LandscapeStatusPill`). Both read `DeviceStatus`, which follows the
 battery's charge and charging state, Low Power Mode, the network path (Wi-Fi, cellular) and the cellular technology
 from the system's notifications. iOS exposes no signal strength, so the bars and the Wi-Fi fan always show full.

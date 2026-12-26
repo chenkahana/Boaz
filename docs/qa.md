@@ -35,8 +35,8 @@ The Mac container is your own Boaz data if you use Boaz day to day. Move it, don
 afterwards.
 
 **Devices.**
-- iPhone: a standard iPhone **and** an iPhone Duo. The iOS simulator only drives the Duo's folded cover screen, and
-  posture can't be changed there, so the open, book and laptop layouts need a real Duo.
+- iPhone: a standard iPhone **and** an iPhone Duo. The simulator starts folded; from Xcode 27.3 a UI test
+  unfolds it with `XCUIDevice.shared.hinge?.angle` (radians). How a real hinge moves in the hand needs a real Duo.
 - Mac: test once at the minimum window size (720 × 492) and once at full screen on a large display.
 - Run both apps in light and in dark appearance.
 

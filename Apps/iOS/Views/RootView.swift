@@ -217,6 +217,7 @@ private struct Pane: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.collapsesBar) private var collapsesBar
     @Environment(\.posture) private var posture
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(Preferences.tintWithSiteColorsKey) private var tintWithSiteColors = true
     let index: Int
     /// The side the next tab slides in from; set while the finger is still down, so the outgoing page
@@ -226,7 +227,13 @@ private struct Pane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if collapsesBar || posture.arrangement.isSplit { PortraitStatusBar(site: statusSite) }
+            if collapsesBar || posture.arrangement.isSplit {
+                if model.tab(inPane: index) == nil {
+                    PortraitStatusBar(site: nil, fill: .clear).environment(\.colorScheme, EmptyBackdrop.scheme(model, scheme))
+                } else {
+                    PortraitStatusBar(site: statusSite)
+                }
+            }
             ZStack {
                 if let tab = model.tab(inPane: index) {
                     TabBrowser(tab: tab, pageDirection: $pageDirection, bump: $bump)
@@ -246,6 +253,8 @@ private struct Pane: View {
                 .animation(carouselMotion, value: model.showsCoverFlow)
             }
         }
+        // Behind the status bar too, so an empty pane is one surface.
+        .background { if model.tab(inPane: index) == nil { EmptyBackdrop() } }
         .sensoryFeedback(Haptics.tabChanged.feedback, trigger: bump)
         .environment(\.paneIndex, index)
         .simultaneousGesture(TapGesture().onEnded { model.focusPane(index) }, including: model.isSplit ? .all : .subviews)
@@ -380,17 +389,31 @@ private struct EmptyBrowser: View {
         .opacity(model.searchTarget == nil ? 1 : 0)
         .accessibilityHidden(model.searchTarget != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            if incognito {
-                SiteEdges.incognito.page.color.ignoresSafeArea()
-            } else if let palette {
-                palette.ink(.background, contrast).ignoresSafeArea()
+        .environment(\.colorScheme, EmptyBackdrop.scheme(model, scheme))
+    }
+}
+
+/// What an empty pane stands on (`EmptyBrowser` and the status bar above it).
+private struct EmptyBackdrop: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    static func scheme(_ model: AppModel, _ system: ColorScheme) -> ColorScheme {
+        model.isIncognito ? .dark : SuiteThemeStore.shared.activePalette?.colorScheme ?? system
+    }
+
+    var body: some View {
+        Group {
+            if model.isIncognito {
+                SiteEdges.incognito.page.color
+            } else if let palette = SuiteThemeStore.shared.activePalette {
+                palette.ink(.background, contrast)
             } else {
-                RadialGradient(colors: [style.tint.opacity(scheme == .dark ? 0.22 : 0.14), .clear],
+                RadialGradient(colors: [SpaceStyle(nil, scheme: scheme).tint.opacity(scheme == .dark ? 0.22 : 0.14), .clear],
                                center: .center, startRadius: 0, endRadius: 420)
-                    .ignoresSafeArea()
             }
         }
-        .environment(\.colorScheme, incognito ? .dark : palette?.colorScheme ?? scheme)
+        .ignoresSafeArea()
     }
 }

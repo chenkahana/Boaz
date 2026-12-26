@@ -75,23 +75,27 @@ final class DeviceStatus {
 
 /// The unfolded inner screen held upright: the system squeezes its status into a ring in the top corner there, so
 /// Boaz draws the bar other iPhones have across the top, in the page's top edge color: the time on the left; signal,
-/// network and battery on the right.
+/// network and battery on the right. Sizes and gaps are measured from an iPhone 17's status bar (iOS 27.3).
 struct PortraitStatusBar: View {
     let site: SiteColor?
+    /// Without a site color.
+    var fill = Color(uiColor: .systemBackground)
 
     var body: some View {
         HStack(spacing: 7) {
-            StatusClock()
+            // Centered where other iPhones center it, so the time's width never moves it.
+            StatusClock().frame(width: 60)
             Spacer(minLength: 8)
             NetworkIndicator()
             BatteryIndicator()
         }
         .font(.system(size: 17, weight: .semibold))
-        .padding(.horizontal, 30)
-        .frame(height: 34)
-        .padding(.top, 14)
+        .padding(.leading, 44)
+        .padding(.trailing, 35)
+        .frame(height: 33)
+        .padding(.top, 16)
         .frame(maxWidth: .infinity)
-        .background(site?.color ?? Color(uiColor: .systemBackground))
+        .background(site?.color ?? fill)
         .chromeScheme(site)
     }
 }
@@ -99,7 +103,7 @@ struct PortraitStatusBar: View {
 struct StatusClock: View {
     var body: some View {
         TimelineView(.everyMinute) { context in
-            Text(context.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute()).monospacedDigit()
+            Text(context.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
         }
     }
 }
@@ -110,16 +114,15 @@ struct NetworkIndicator: View {
     private let status = DeviceStatus.shared
 
     var body: some View {
-        HStack(spacing: 5) {
-            if status.radio != nil { Image(systemName: "cellularbars") }
+        HStack(spacing: 6) {
+            if status.radio != nil { CellularBars() }
             switch status.network {
-            case .wifi: Image(systemName: "wifi")
+            case .wifi: Image(systemName: "wifi").resizable().scaledToFit().frame(width: 18.5)
             case .cellular: if let radio = status.radio { Text(radio).font(.system(size: 13, weight: .semibold)) }
             case .offline: if status.radio == nil { Image(systemName: "wifi.slash").foregroundStyle(.secondary) }
             case .other: EmptyView()
             }
         }
-        .imageScale(.small)
         .animation(.smooth(duration: 0.2), value: status.network)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
@@ -131,6 +134,17 @@ struct NetworkIndicator: View {
         case .cellular: Text("Cellular \(status.radio ?? "")")
         case .offline: Text("No Connection")
         case .other: Text("Connected")
+        }
+    }
+}
+
+/// The signal bars as the status bar draws them, taller and wider set than the `cellularbars` symbol.
+private struct CellularBars: View {
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach([19.0, 25, 32, 39], id: \.self) { height in
+                RoundedRectangle(cornerRadius: 1.3, style: .continuous).frame(width: 10 / 3, height: height / 3)
+            }
         }
     }
 }
@@ -164,10 +178,10 @@ struct BatteryIndicator: View {
                     .lineLimit(1)
                 }
                 .frame(width: 25, height: 13)
-            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 1.5,
-                                   topTrailingRadius: 1.5)
+            UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 2,
+                                   topTrailingRadius: 2)
                 .fill(.primary.opacity(0.35))
-                .frame(width: 1.5, height: 4)
+                .frame(width: 2, height: 13 / 3)
         }
         .animation(.smooth(duration: 0.3), value: level)
         .animation(.smooth(duration: 0.2), value: plugged)

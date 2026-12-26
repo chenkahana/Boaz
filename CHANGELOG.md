@@ -4,6 +4,18 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.30] - 2026-12-26
+
+### Changed
+
+- Mac: Boaz stays responsive when another app opens many links at once in a space with a site rule.
+
+### Fixed
+
+- iPhone Duo: Unfolded and upright, the status bar matches other iPhones': the clock, signal bars, Wi-Fi and battery have
+  the same size and place.
+- iPhone Duo: An empty side of a split view has one background, with no line under its status bar.
+
 ## [0.5.29] - 2026-12-25
 
 ### Added

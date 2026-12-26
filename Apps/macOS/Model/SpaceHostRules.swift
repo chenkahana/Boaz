@@ -162,8 +162,7 @@ extension MacModel {
     /// Links that match a rule: each opens as a Today tab in its rule's space, and the last active normal window
     /// switches to the last one's space in place (#2). A new window only when no normal window is visible.
     func openRouted(_ links: [(url: URL, space: Space)]) {
-        let tabs = links.compactMap { newTab($0.url, in: $0.space.id) }
-        guard let last = tabs.last else { return }
+        guard let last = newTabs(links).last else { return }
         guard let browser = visibleMainBrowser, let window = browser.window else { openInNewWindow(last); return }
         let previous = browser.spaceID
         browser.activate(last)
