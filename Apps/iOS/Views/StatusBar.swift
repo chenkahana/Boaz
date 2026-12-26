@@ -78,6 +78,8 @@ final class DeviceStatus {
 /// network and battery on the right. Sizes and gaps are measured from an iPhone 17's status bar (iOS 27.3).
 struct PortraitStatusBar: View {
     let site: SiteColor?
+    /// Without a site color.
+    var fill = Color(uiColor: .systemBackground)
 
     var body: some View {
         HStack(spacing: 7) {
@@ -93,7 +95,7 @@ struct PortraitStatusBar: View {
         .frame(height: 33)
         .padding(.top, 16)
         .frame(maxWidth: .infinity)
-        .background(site?.color ?? Color(uiColor: .systemBackground))
+        .background(site?.color ?? fill)
         .chromeScheme(site)
     }
 }

@@ -137,8 +137,12 @@ struct LibraryTests {
         for query in ["common", "needle"] {
             let clock = ContinuousClock()
             var before: [HistoryVisit] = [], after: [HistoryVisit] = []
-            let slow = try await clock.measure { before = try await old(query) }
-            let quick = try await clock.measure { after = try await store.historySuggestions(matching: query) }
+            // The best of five: other tests share the machine, and one run may wait for it.
+            var slow = Duration.seconds(60), quick = slow
+            for _ in 0..<5 {
+                slow = min(slow, try await clock.measure { before = try await old(query) })
+                quick = min(quick, try await clock.measure { after = try await store.historySuggestions(matching: query) })
+            }
             print("#336 200,000 visits, '\(query)': before \(slow), after \(quick)")
             #expect(after.count == 5)
             #expect(after.map(\.id) == before.map(\.id))
