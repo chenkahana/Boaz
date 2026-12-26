@@ -98,10 +98,11 @@ final class PageMemoryCapture {
     func forget(_ deletion: HistoryDeletion, in store: BoazStore?) {
         guard let store else { return }
         let retrieval = retrieval
+        let covers = deletion.pageMatcher()
         dropPendingReads { tabID in
             guard let tab = MacModel.shared.item(tabID), tab.profileID == deletion.profileID,
-                  let url = (Self.openPage(tabID)?.url ?? tab.url)?.absoluteString else { return false }
-            return deletion.urls.contains(url) || deletion.range != nil && deletion.rangeURLs?.contains(url) != false
+                  let url = Self.openPage(tabID)?.url ?? tab.url else { return false }
+            return covers(url)
         }
         Task {
             // Chromium reports a deletion once, so a failed one is tried again here.
@@ -197,31 +198,27 @@ final class PageMemoryCapture {
     func forgetAll() async {
         guard let retrieval else { return }
         UserDefaults.standard.set(Date.now, forKey: Self.summariesForgottenBeforeKey)
-        dropPendingReads()
+        dropPendingReads { _ in true }
         PageMemorySummarizer.shared.dropStates()
         try? await retrieval.forgetAll()
         Self.postChange()
     }
 
     /// Before a forget: a page still in its dwell, or being read, would be stored right after it. `matches` says
-    /// which tabs' pages are forgotten (all without it); the others are still read.
-    private func dropPendingReads(_ matches: ((String) -> Bool)? = nil) {
+    /// which tabs' pages are forgotten; the others are still read.
+    private func dropPendingReads(_ matches: (String) -> Bool) {
         generation += 1
         #if BOAZ_CHROMIUM
-        if let matches {
-            pending.removeAll { matches($0.tabID) }
-            // The read under way stops with this forget: a page it doesn't cover is read again.
-            if let reading, !matches(reading.tabID), !pending.contains(where: { $0.tabID == reading.tabID }) {
-                pending.append(reading)
-            }
-            // A page left open isn't remembered again until it's visited again.
-            for tab in MacModel.shared.sidebar.items where tab.kind == .tab {
-                if let page = Self.openPage(tab.id), matches(tab.id) { forgotten[tab.id] = page }
-            }
-        } else {
-            pending.removeAll()
+        pending.removeAll { matches($0.tabID) }
+        // The read under way stops with this forget: a page it doesn't cover is read again.
+        if let reading, !matches(reading.tabID), !pending.contains(where: { $0.tabID == reading.tabID }) {
+            pending.append(reading)
         }
-        PageStateCapture.shared.reset(matches ?? { _ in true })
+        // A page left open isn't remembered again until it's visited again.
+        for tab in MacModel.shared.sidebar.items where tab.kind == .tab {
+            if let page = Self.openPage(tab.id), matches(tab.id) { forgotten[tab.id] = page }
+        }
+        PageStateCapture.shared.reset(matches)
         #endif
     }
 

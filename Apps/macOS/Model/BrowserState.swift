@@ -382,8 +382,8 @@ final class BrowserState {
     @ObservationIgnored var chromiumSpaceChanged: (() -> Void)?
     /// A window shows the spaces of every profile, as in Arc, each with its own Chromium browser (its cookies,
     /// extensions and pages), opened the first time one of its spaces shows. This opens `profileID`'s and then
-    /// runs `then`; it returns false, without running it, when that browser is open already.
-    @ObservationIgnored var openChromiumProfile: ((_ profileID: String, _ then: @escaping () -> Void) -> Bool)?
+    /// runs `then`, with whether it opened; it returns false, without running it, when that browser is open already.
+    @ObservationIgnored var openChromiumProfile: ((_ profileID: String, _ then: @escaping (_ opened: Bool) -> Void) -> Bool)?
     /// The latest action waiting for a profile's browser (`awaitsChromiumProfile`); earlier ones give way to it.
     @ObservationIgnored private var awaitedChromiumProfile: UUID?
 
@@ -392,10 +392,10 @@ final class BrowserState {
         let id = profileID ?? "default"
         let token = UUID()
         awaitedChromiumProfile = nil
-        guard openChromiumProfile?(id, { [weak self] in
+        guard openChromiumProfile?(id, { [weak self] opened in
             guard let self, awaitedChromiumProfile == token else { return }
             awaitedChromiumProfile = nil
-            action()
+            if opened { action() }
         }) == true else { return false }
         awaitedChromiumProfile = token
         return true
@@ -1872,7 +1872,8 @@ final class BrowserState {
         } else if event == BOAZ_HOST_PAGE_CLOSED {
             let closingTab = pendingChromiumCloses.removeValue(forKey: id)
             pendingChromiumUnloads.remove(id)
-            model.reopenedTabClosed(id)
+            // Another window may still ask "Leave site?" for its own page of the tab.
+            if !model.openBrowsers.contains(where: { $0 !== self && $0.enginePages[id] != nil }) { model.reopenedTabClosed(id) }
             if pendingRemovals.contains(id), let tab = closingTab ?? tab(id) {
                 // Removed while a protected-video switch was closing it: archived, not reopened in WebKit.
                 pendingEngineSwitches.removeValue(forKey: id)

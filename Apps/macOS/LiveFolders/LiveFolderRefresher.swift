@@ -69,6 +69,15 @@ final class LiveFolderRefresher {
 
     func state(of folder: SidebarItem) -> LiveFolderState? { states[folder.id] }
 
+    /// A live folder reopened in another profile, with the new `ids` of it and its tabs: what it listed goes along, so
+    /// its next refresh can take out a pull request that closed meanwhile.
+    func moved(_ folderID: String, ids: [String: String]) {
+        guard var state = states[folderID], let newID = ids[folderID] else { return }
+        state.folderID = newID
+        state.items = Dictionary(uniqueKeysWithValues: state.items.compactMap { id, status in ids[id].map { ($0, status) } })
+        save(state)
+    }
+
     private func loop() async {
         while !Task.isCancelled {
             await refreshAll()

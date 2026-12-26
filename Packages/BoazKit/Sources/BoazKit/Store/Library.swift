@@ -359,4 +359,13 @@ public struct HistoryDeletion: Sendable {
     public init(profileID: String, urls: Set<String> = [], range: Range<Date>? = nil, rangeURLs: Set<String>? = nil) {
         self.profileID = profileID; self.urls = urls; self.range = range; self.rangeURLs = rangeURLs
     }
+
+    /// Tells whether an open page is one of those deleted. A jump to a `#fragment` stays on the page, as page memory
+    /// keeps it.
+    public func pageMatcher() -> (URL) -> Bool {
+        if range != nil, rangeURLs == nil { return { _ in true } }
+        let deleted = urls.union(range == nil ? [] : rangeURLs ?? [])
+        let pages = Set(deleted.compactMap { URL(string: $0).map(BoazStore.normalizedPageURL)?.absoluteString })
+        return { pages.contains(BoazStore.normalizedPageURL($0).absoluteString) }
+    }
 }

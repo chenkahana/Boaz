@@ -195,6 +195,8 @@ final class MacModel {
 
     /// Counts the library's copies shown, so a slower read of it never replaces a newer one.
     @ObservationIgnored private var snapshots = 0
+    /// The read after the latest failed save.
+    @ObservationIgnored private var recovery: Task<Void, Never>?
 
     /// Follows the library for the life of the app. Any database error ends an observation, so it starts again,
     /// backing off while the errors persist.
@@ -1025,6 +1027,7 @@ final class MacModel {
         }
         commit(copies + moved.compactMap { item($0.id) }.map { tombstone($0) })
         copies.forEach(setSpaceOverride)
+        live.forEach { LiveFolderRefresher.shared.moved($0.id, ids: ids) }
         for (browser, id) in following { if let tab = item(id) { browser.activate(tab) } }
         if !live.isEmpty { LiveFolderRefresher.shared.refreshNow() }
         return ids[moved[0].id]
@@ -1172,8 +1175,10 @@ final class MacModel {
             unsaved.drop(items)
             // Back to what the library has: no copy of it comes for a change that wasn't saved.
             let snapshots = snapshots
-            Task {
-                guard let saved = try? await self.store?.loadSidebar(), snapshots == self.snapshots else { return }
+            recovery?.cancel()
+            recovery = Task {
+                guard let saved = try? await self.store?.loadSidebar(), !Task.isCancelled,
+                      snapshots == self.snapshots else { return }
                 self.sidebar = self.unsaved.applied(to: saved)
             }
             showError("Couldn't save your changes. Try again.", error)
