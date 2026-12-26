@@ -5,6 +5,7 @@ import SwiftUI
 struct ChromiumTabPreview: ViewModifier {
     @Environment(BrowserState.self) private var browser
     let tabID: String
+    let page: ChromiumEnginePageAdapter?
     let title: String?
     let url: URL?
     let enabled: Bool
@@ -22,7 +23,7 @@ struct ChromiumTabPreview: ViewModifier {
         let url: URL?
         let hovering: Bool
     }
-    private var actualURL: URL? { browser.cachedChromiumPage(for: tabID)?.state.url ?? url }
+    private var actualURL: URL? { page?.state.url ?? url }
 
     func body(content: Content) -> some View {
         content

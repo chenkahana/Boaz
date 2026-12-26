@@ -102,6 +102,20 @@ public struct SidebarItem: Codable, Identifiable, Hashable, Sendable, FetchableR
         self.createdAt = createdAt; self.lastActiveAt = lastActiveAt; self.modifiedAt = modifiedAt; self.deletedAt = deletedAt
         self.deviceID = deviceID; self.liveSource = liveSource; self.icon = icon
     }
+
+    /// Equal but for the part of a date the library doesn't keep.
+    func isSame(as other: SidebarItem) -> Bool {
+        func same(_ a: Date?, _ b: Date?) -> Bool {
+            guard let a, let b else { return a == b }
+            return abs(a.timeIntervalSince(b)) < 0.001
+        }
+        guard same(createdAt, other.createdAt), same(lastActiveAt, other.lastActiveAt),
+              same(modifiedAt, other.modifiedAt), same(deletedAt, other.deletedAt) else { return false }
+        var copy = self
+        copy.createdAt = other.createdAt; copy.lastActiveAt = other.lastActiveAt
+        copy.modifiedAt = other.modifiedAt; copy.deletedAt = other.deletedAt
+        return copy == other
+    }
 }
 
 public struct ArchiveItem: Codable, Identifiable, Hashable, Sendable, FetchableRecord, PersistableRecord {

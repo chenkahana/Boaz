@@ -1,4 +1,5 @@
 #if BOAZ_CHROMIUM
+import BoazKit
 import Foundation
 
 struct ChromiumProfile: Equatable {
@@ -32,6 +33,8 @@ final class ChromiumRuntime {
     var passwordFocus: ((ChromiumEnginePageAdapter, UInt64, ChromiumCapturedDocument?, CGRect) -> Void)?
     /// The script a page's next document starts with, for its origin, or nil. Synchronous: Chromium commits right after.
     var documentStart: ((ChromiumEnginePageAdapter, URL) -> String?)?
+    /// A person deleted some of a profile's history in Chromium.
+    var historyDeleted: ((HistoryDeletion) -> Void)?
     var protectedMedia: ((BoazHostPage, UInt64, EngineProfileIdentity, ProtectedMediaService.KeySystem) -> Void)?
     /// A download began (not one already in the profile's history), once Chromium has named its file. Returns
     /// whether a window showed it; if none did, the next update of that download asks again.
@@ -219,6 +222,21 @@ final class ChromiumRuntime {
                     if !copied.removed { owner.offerThrow(copied, in: model, of: prepared.identity) }
                     owner.downloadsChanged?()
                 }
+            }
+        }
+        callbacks.history_deleted = { context, profile, pointer in
+            guard let context, let deletion = pointer?.pointee else { return }
+            func strings(_ list: UnsafePointer<UnsafePointer<CChar>?>?, _ count: Int) -> Set<String> {
+                Set(UnsafeBufferPointer(start: list, count: count).compactMap { $0.map { String(cString: $0) } })
+            }
+            let urls = strings(deletion.urls, deletion.url_count)
+            let range = deletion.begin < deletion.end
+                ? Date(timeIntervalSince1970: deletion.begin)..<Date(timeIntervalSince1970: deletion.end) : nil
+            let rangeURLs = deletion.range_restricted != 0 ? strings(deletion.range_urls, deletion.range_url_count) : nil
+            MainActor.assumeIsolated {
+                let owner = Unmanaged<ChromiumRuntime>.fromOpaque(context).takeUnretainedValue()
+                guard !owner.stopped, let identity = owner.preparedProfiles[profile]?.identity else { return }
+                owner.historyDeleted?(HistoryDeletion(profileID: identity.id, urls: urls, range: range, rangeURLs: rangeURLs))
             }
         }
         callbacks.ask_about_page = { context, page, selection in

@@ -200,15 +200,18 @@ extension BrowserState {
     /// the same profile it moves with its page; across profiles the URL reopens there (that profile's session).
     func sendBack(_ tabID: String, to spaceID: String, select: Bool) {
         guard let tab = model.item(tabID), let target = model.space(spaceID) else { return }
-        if tab.profileID == target.profileID {
-            model.move(tab, to: target)
-            if select, let moved = model.item(tabID) { activate(moved) }
-            return
+        let sameProfile = tab.profileID == target.profileID
+        guard let moved = model.move(tab, to: target), select || !sameProfile else { return }
+        activate(moved)
+    }
+
+    /// Moves tabs to another space. When the open one is among them, the window goes along.
+    func move(_ tabs: [SidebarItem], to space: Space) {
+        let open = activeTabID
+        if let split, tabs.contains(where: { split.contains($0.id) }) { self.split = nil }
+        for tab in tabs {
+            let moved = model.move(tab, to: space)
+            if tab.id == open, let moved { activate(moved) }
         }
-        guard let url = tab.url, let reopened = model.newTab(url, title: tab.title, in: target.id) else { return }
-        model.setSpaceOverride(reopened)
-        unload(tab.id)
-        model.archive(tab, toast: false)
-        activate(reopened)
     }
 }

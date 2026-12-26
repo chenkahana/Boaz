@@ -38,6 +38,7 @@ class NativeProfiles::Impl final : public ProfileObserver {
     bool is_private;
     std::unique_ptr<NativeDownloads> downloads;
     std::unique_ptr<NativeCacheClearer> cache_clearer;
+    std::unique_ptr<NativeHistory> history;
     bool cache_pending = false;
     bool release_requested = false;
     std::shared_ptr<AdblockProfileState> blocking = std::make_shared<AdblockProfileState>();
@@ -95,6 +96,8 @@ class NativeProfiles::Impl final : public ProfileObserver {
     entries_.emplace(id, Entry{profile, std::move(keep_alive), std::move(identifier),
                               private_session, std::move(downloads), nullptr});
     if (private_session) session_observations_.AddObservation(profile);
+    else entries_.at(id).history = std::make_unique<NativeHistory>(
+        profile, base::BindRepeating(&Impl::HistoryDeleted, weak_.GetWeakPtr(), id));
     return id;
   }
   void Acquire(std::string identifier, bool private_session, Completion callback) {
@@ -193,6 +196,10 @@ class NativeProfiles::Impl final : public ProfileObserver {
     auto observer = download_observer_;
     observer.Run(handle, std::move(snapshot));
   }
+  void HistoryDeleted(BoazHostProfile handle, NativeHistory::Deletion deletion) {
+    if (entries_.contains(handle) && history_observer_) history_observer_.Run(handle, std::move(deletion));
+  }
+  void SetHistoryObserver(HistoryObserver observer) { history_observer_ = std::move(observer); }
   void SetDownloadObserver(DownloadObserver observer) {
     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
     download_observer_ = std::move(observer);
@@ -279,6 +286,7 @@ class NativeProfiles::Impl final : public ProfileObserver {
   }
  private:
   DownloadObserver download_observer_;
+  HistoryObserver history_observer_;
   const base::FilePath root_;
   raw_ptr<Profile> primary_;
   std::map<BoazHostProfile, Entry> entries_;
@@ -302,6 +310,7 @@ NativeDownloads* NativeProfiles::Downloads(BoazHostProfile handle) const { retur
 void NativeProfiles::SetDownloadObserver(DownloadObserver observer) {
   impl_->SetDownloadObserver(std::move(observer));
 }
+void NativeProfiles::SetHistoryObserver(HistoryObserver observer) { impl_->SetHistoryObserver(std::move(observer)); }
 void NativeProfiles::Acquire(std::string identifier, bool private_session,
     base::OnceCallback<void(BoazHostResult, BoazHostProfile)> callback) {
   impl_->Acquire(std::move(identifier), private_session, std::move(callback));

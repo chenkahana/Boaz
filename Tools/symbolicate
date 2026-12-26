@@ -9,9 +9,8 @@ indexes Xcode's DerivedData and archives. Frames without a matching dSYM keep th
 or show image + offset. The report's own header (app, version, OS, device, exception) is printed first.
 
 Limits: needs Xcode's command line tools (atos, dwarfdump). The dSYM must come from the very build that crashed: a
-rebuild of the same commit has a different UUID and is not used. Chromium Framework frames resolve only when its
-dSYM was kept from that build (the DMG release does not keep one yet); otherwise they show the exported symbol
-macOS found, which for Chromium is usually just an offset. Inlined frames show the outer function. Text .crash
+rebuild of the same commit has a different UUID and is not used. The Chromium Framework's dSYM is stored with its
+Chromium base (docs/release.md), from 0.5.29 on; without it those frames are usually just an offset. Inlined frames show the outer function. Text .crash
 reports from before macOS 12 aren't read.
 """
 import argparse

@@ -281,8 +281,8 @@ struct PasswordsSettings: View {
             // The picker and drop share the same CSV parser and keep the security scope only for this import.
             do {
                 let data = try String(contentsOf: url, encoding: .utf8)
-                let items = try PasswordCSV.read(data)
-                return PasswordImportBatch.run(items, cancelled: { Task.isCancelled }, write: { item in
+                let export = try PasswordCSV.read(data)
+                return PasswordImportBatch.run(export.items, skipped: export.skipped, cancelled: { Task.isCancelled }, write: { item in
                     switch try SavedPasswords.save(item.entry, password: item.password) {
                     case .added: .added
                     case .updated: .updated

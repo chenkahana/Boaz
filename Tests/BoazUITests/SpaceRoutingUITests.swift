@@ -7,19 +7,19 @@ final class SpaceRoutingUITests: BoazUITestCase {
     private func openRoutedLink() {
         launch(fixture: "routing", arguments: ["-BoazUITestToastSeconds", "30"])
         XCTAssertTrue(waitForSpace("Personal"), "The routing fixture never seeded")
-        openFromAnotherApp(URL(string: "https://example.test/a")!)
+        openFromAnotherApp([URL(string: "https://example.test/a")!])
     }
 
     /// What Mail does with a link: Launch Services hands it to this build of Boaz (by path, so it never reaches
     /// another installed Boaz or the default browser).
-    private func openFromAnotherApp(_ url: URL) {
+    private func openFromAnotherApp(_ urls: [URL]) {
         let products = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()  // PlugIns
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()  // Products dir
         let appURL = ProcessInfo.processInfo.environment["BOAZ_UITEST_APP"].map(URL.init(fileURLWithPath:))
             ?? products.appendingPathComponent("Boaz.app")
         XCTAssertTrue(FileManager.default.fileExists(atPath: appURL.path), "No app at \(appURL.path)")
         let opened = expectation(description: "open")
-        NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, error in
             XCTAssertNil(error)
             opened.fulfill()
         }
@@ -40,6 +40,19 @@ final class SpaceRoutingUITests: BoazUITestCase {
         let toast = element("screen.toast")
         XCTAssertTrue(toast.waitForExistence(timeout: 5), "No toast after routing")
         XCTAssertTrue(toast.staticTexts["Opened in Work"].exists)
+    }
+
+    /// 150 links at once (#334): every one gets its tab in the sidebar. Its rows are lazy, so archiving them counts them.
+    func testEveryTabOfABurstIsListed() {
+        launch(fixture: "routing", arguments: ["-BoazUITestToastSeconds", "30"])
+        XCTAssertTrue(waitForSpace("Personal"), "The routing fixture never seeded")
+        openFromAnotherApp((1...150).map { URL(string: "https://example.test/\($0)")! })
+        XCTAssertTrue(waitForSpace("Work"), "The ruled links didn't switch the window to Work")
+        XCTAssertTrue(routedTab.waitForExistence(timeout: 10), "The last tab isn't in Work")
+        spaceHeader.rightClick()
+        app.menuItems["Archive Today's Tabs"].firstMatch.click()
+        XCTAssertTrue(element("screen.toast").staticTexts["Archived 150 tabs"].waitForExistence(timeout: 10),
+                      "The sidebar didn't list all 150 tabs")
     }
 
     /// Chen: site rules are for links from other apps only. A tab typed into the command bar by hand stays in the

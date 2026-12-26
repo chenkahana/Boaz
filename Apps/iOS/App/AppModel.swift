@@ -26,6 +26,7 @@ final class AppModel {
     static let incognitoParent = "incognito"
 
     var sidebar = Sidebar()
+    let signInPrompts = SignInPrompts()
     /// Counts snapshots from the live observation (see `reloadSidebar`).
     @ObservationIgnored private var sidebarGeneration = 0
     /// Counts sidebar saves, which show before they are written (see `reloadSidebar`).
@@ -468,7 +469,9 @@ final class AppModel {
             },
             onPopupBlocked: { [weak self] url in
                 self?.popupBlocked(url, tabID: tab.id)
-            })
+            },
+            onSignIn: { [weak self] in await self?.signInPrompts.credential(for: $0, tabID: tab.id) },
+            onPageLoad: { [weak self] in self?.signInPrompts.leavePage(in: tab.id) })
         let pictureInPicture = PictureInPicture.install(in: &configuration)
         let page = WebPage(configuration: configuration, navigationDecider: decider)
         // Safari's Develop menu on a Mac can inspect it.
@@ -548,6 +551,7 @@ final class AppModel {
     /// Ends a tab's live page and the subscriber following it.
     private func dropPage(_ id: String) {
         pages[id] = nil
+        signInPrompts.leavePage(in: id)
         navigationTasks.removeValue(forKey: id)?.cancel()
         waitingHosts[id] = nil
         pageRecency.removeAll { $0 == id }

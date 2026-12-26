@@ -4,11 +4,31 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.29] - 2026-12-24
+## [0.5.29] - 2026-12-25
 
 ### Added
 
 - iPhone Duo: Turn on Show Back Arrow in Settings while folded to add a Back arrow below the battery circle.
+- iPhone: Boaz asks for a name and password when a site needs one before it opens, such as a router or a staging site.
+- Password import says how many rows of the file it skipped.
+
+### Changed
+
+- Mac: The sidebar stays quick with hundreds of tabs open. Opening a tab with 200 open takes about a third of the time.
+- Address suggestions from a long history come up faster.
+
+### Fixed
+
+- Mac: History you delete is gone from address suggestions and Ask too. Pages you deleted before this update stay until
+  you delete them again.
+- Mac: Clearing browsing data from Chromium's settings no longer closes Boaz.
+- Mac: Tabs opened in a quick burst all show in the sidebar right away.
+- Mac: Moving the open tab to another space takes the window along.
+- Mac: Tabs and folders moved to a space of another profile use that profile's sign-ins, however you move them.
+- Mac: A folder's Move to menu names the spaces instead of showing only their icons.
+- Mac: A tab that couldn't be archived stays in the sidebar.
+- Saved passwords are offered only on their own site when many sites share an address, such as github.io.
+- Opening the same page in two profiles within ten minutes keeps it in both histories.
 
 ## [0.5.28] - 2026-12-24
 

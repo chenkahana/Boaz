@@ -298,6 +298,24 @@ BoazHostResult SetCallbacks(const BoazHostCallbacks* callbacks) {
         if (state && state->callbacks.download_changed)
           VisitDownload(profile, item, state->callbacks.download_changed, state->callbacks.context);
       }));
+  state->profiles->SetHistoryObserver(base::BindRepeating(
+      [](BoazHostProfile profile, NativeHistory::Deletion deletion) {
+        if (!state || !state->callbacks.history_deleted) return;
+        const auto pointers = [](const std::vector<std::string>& strings) {
+          std::vector<const char*> result;
+          for (const auto& string : strings) result.push_back(string.c_str());
+          return result;
+        };
+        const auto urls = pointers(deletion.urls), range_urls = pointers(deletion.range_urls);
+        // InSecondsFSinceUnixEpoch makes the null time 0, which here is the start of all time.
+        const double begin = deletion.begin.is_null() && deletion.end != deletion.begin
+            ? -std::numeric_limits<double>::infinity() : deletion.begin.InSecondsFSinceUnixEpoch();
+        const double end = deletion.end.is_max()
+            ? std::numeric_limits<double>::infinity() : deletion.end.InSecondsFSinceUnixEpoch();
+        const BoazHostHistoryDeletion item{sizeof(BoazHostHistoryDeletion), urls.data(), urls.size(), begin, end,
+            deletion.range_restricted, range_urls.data(), range_urls.size()};
+        Notify([&] { state->callbacks.history_deleted(state->callbacks.context, profile, &item); });
+      }));
   BoazHostCallbacks proxy = *callbacks;
   proxy.context = state;
   proxy.page_event = [](void*, BoazHostPageEvent event, const BoazHostPageState* page) {

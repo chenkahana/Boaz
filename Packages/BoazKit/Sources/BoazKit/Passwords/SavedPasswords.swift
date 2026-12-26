@@ -180,17 +180,27 @@ extension [SavedPassword] {
     }
 }
 
-/// The part of a host its owner registered: example.co.il for www.example.co.il. Without the public suffix list,
-/// a two-letter country code behind a short second level (co, com, org, net, ac, gov, edu) takes three labels.
+/// The part of a host its owner registered: example.co.il for www.example.co.il, and chen.github.io for itself, since
+/// GitHub gives each customer a name of their own there (`PublicSuffixes`).
 enum SiteDomain {
     static func of(_ host: String) -> String {
         let labels = host.lowercased().split(separator: ".")
         guard labels.count > 2, !host.contains(":"), !labels.allSatisfy({ $0.allSatisfy(\.isNumber) }) else {
             return host.lowercased()
         }
-        let secondLevels: Set<Substring> = ["co", "com", "org", "net", "ac", "gov", "edu"]
-        let keep = labels.last!.count == 2 && secondLevels.contains(labels[labels.count - 2]) ? 3 : 2
-        return labels.suffix(keep).joined(separator: ".")
+        return labels.suffix(suffixLength(labels) + 1).joined(separator: ".")
+    }
+
+    /// How many labels at the end belong to a registry or a shared host: the longest rule wins, and an exception (`!`)
+    /// is one label shorter than its rule.
+    private static func suffixLength(_ labels: [Substring]) -> Int {
+        for count in stride(from: labels.count, to: 1, by: -1) {
+            let name = labels.suffix(count).joined(separator: ".")
+            if PublicSuffixes.rules.contains("!" + name) { return count - 1 }
+            let parent = labels.suffix(count - 1).joined(separator: ".")
+            if PublicSuffixes.rules.contains(name) || PublicSuffixes.rules.contains("*." + parent) { return count }
+        }
+        return 1
     }
 }
 

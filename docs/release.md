@@ -72,6 +72,14 @@ release, review the one that is out:
   Tools/symbolicate Chromium-2026-11-26-101500.ips /tmp/dsyms
   ```
 
+  Frames in the Chromium Framework need its own dSYM, stored with the Chromium base from 0.5.29 on. In a checkout of
+  the release's tag, before running `symbolicate`:
+
+  ```sh
+  gh release download "$(Tools/chromium/chromium-base.py key)" --pattern chromium-base-dSYM.tar.gz --dir /tmp/dsyms
+  tar -xzf /tmp/dsyms/chromium-base-dSYM.tar.gz -C /tmp/dsyms
+  ```
+
 A **crash cluster** is two or more reports whose crashed thread stops in the same Boaz function, or any one crash at
 launch. The gate: the release being cut ships only if the current release has no cluster that is new since the
 previous release or growing; when one exists, its fix is the only thing that ships next. Write the result in the

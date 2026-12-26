@@ -92,6 +92,71 @@ struct LibraryTests {
         #expect(try store.archivedItems().count == 2)
     }
 
+    @Test func eachProfileRecordsItsOwnVisit() async throws {
+        let store = try BoazStore.inMemory()
+        let url = URL(string: "https://example.com")!
+        store.recordVisit(profileID: "p1", url: url, title: nil, at: t0)
+        store.recordVisit(profileID: "p2", url: url, title: nil, at: t0.addingTimeInterval(60))
+        store.recordVisit(profileID: "p1", url: url, title: nil, at: t0.addingTimeInterval(120))
+        let visits = try await store.history()
+        #expect(visits.map(\.profileID) == ["p1", "p2"])
+        #expect(visits.first?.visitedAt == t0.addingTimeInterval(120))
+    }
+
+    @Test func suggestionsListEachAddressOnceNewestFirst() async throws {
+        let store = try BoazStore.inMemory()
+        for (minute, page) in ["a", "b", "a", "c", "b", "b"].enumerated() {
+            store.recordVisit(profileID: "p1", url: URL(string: "https://example.com/\(page)")!, title: "\(page) \(minute)",
+                              at: t0.addingTimeInterval(Double(minute) * 1_000))
+        }
+        #expect(try await store.historySuggestions(matching: "example", limit: 2).map(\.title) == ["b 5", "c 3"])
+        #expect(try await store.historySuggestions(matching: "example").map(\.title) == ["b 5", "c 3", "a 2"])
+    }
+
+    /// The same 200,000 visits (#336), against the query suggestions used to run.
+    @Test func suggestionsStayQuickInALongHistory() async throws {
+        let store = try BoazStore.inMemory()
+        try await store.writer.write { db in
+            try db.execute(sql: """
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000)
+                INSERT INTO historyVisit (id, profileID, url, title, visitedAt)
+                SELECT 'v' || i, 'p1', 'https://site.test/page/' || (i % 50000),
+                       CASE WHEN i % 40000 = 7 THEN 'needle ' ELSE 'common ' END || i,
+                       strftime('%Y-%m-%d %H:%M:%f', 1700000000 + i, 'unixepoch') FROM n
+                """)
+        }
+        func old(_ query: String) async throws -> [HistoryVisit] {
+            try await store.writer.read { db in
+                try HistoryVisit.fetchAll(db, sql: """
+                    SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
+                    WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
+                    GROUP BY url ORDER BY visitedAt DESC LIMIT 5
+                    """, arguments: ["%\(query)%", "%\(query)%"])
+            }
+        }
+        for query in ["common", "needle"] {
+            let clock = ContinuousClock()
+            var before: [HistoryVisit] = [], after: [HistoryVisit] = []
+            let slow = try await clock.measure { before = try await old(query) }
+            let quick = try await clock.measure { after = try await store.historySuggestions(matching: query) }
+            print("#336 200,000 visits, '\(query)': before \(slow), after \(quick)")
+            #expect(after.count == 5)
+            #expect(after.map(\.id) == before.map(\.id))
+            // A rare word still reads the whole history, so only the common one has to be quicker.
+            if query == "common" { #expect(quick * 3 < slow) }
+        }
+    }
+
+    @Test func deletedPagesMatchOpenOnesWithoutTheirFragment() {
+        let open = URL(string: "https://example.com/a#part")!, other = URL(string: "https://example.com/b")!
+        let page = HistoryDeletion(profileID: "p1", urls: ["https://example.com/a"]).pageMatcher()
+        #expect(page(open) && !page(other))
+        let range = Date.distantPast..<Date.distantFuture
+        #expect(HistoryDeletion(profileID: "p1", range: range).pageMatcher()(other))
+        let ranged = HistoryDeletion(profileID: "p1", range: range, rangeURLs: ["https://example.com/a#top"]).pageMatcher()
+        #expect(ranged(open) && !ranged(other))
+    }
+
     @Test func recordVisitCoalescesWithinTenMinutes() async throws {
         let store = try BoazStore.inMemory()
         let url = URL(string: "https://example.com")!

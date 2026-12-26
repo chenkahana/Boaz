@@ -1,5 +1,6 @@
 import BoazKit
 import Foundation
+import SQLite3
 
 /// Seeds a fresh store from the JSON fixture named by `BOAZ_UITEST_FIXTURES` (`UITestMode.fixturesURL`), so
 /// BoazUITests always sees the same library. Inert unless UI test mode is active; see `Tests/BoazUITests/Fixtures`.
@@ -17,6 +18,8 @@ enum UITestFixtures {
         var icon: String?
         /// A `SpacePalette` id; none leaves the space without a theme.
         var palette: String?
+        /// The name of the space's profile, when it isn't the fixture's own.
+        var profile: String?
         var pinned: [Tab]?
         var folders: [Tab]?
         var today: [Tab]?
@@ -50,6 +53,8 @@ enum UITestFixtures {
         var favorites: [Tab]?
         var archived: [ArchivedFixture]?
         var history: [HistoryFixture]?
+        /// Every archive write fails once the library is seeded, as on a full disk.
+        var failsArchiving: Bool?
     }
 
     private static let profileID = "fixture-default"
@@ -67,7 +72,11 @@ enum UITestFixtures {
 
         var spaces: [Space] = []
         var items: [SidebarItem] = []
+        for name in Set((root.spaces ?? []).compactMap(\.profile)) {
+            try store.save([Profile(id: name, name: name, isDefault: false, modifiedAt: now)])
+        }
         for (index, space) in (root.spaces ?? []).enumerated() {
+            let profileID = space.profile ?? profileID
             let theme = space.palette.flatMap { id in SpacePalette.all.first { $0.id == id } }?.themeJSON
             spaces.append(Space(id: space.id, title: space.name, icon: space.icon, themeJSON: theme, profileID: profileID,
                                 position: Double(index), modifiedAt: now))
@@ -79,15 +88,15 @@ enum UITestFixtures {
             items.append(SidebarItem(id: todayID, spaceID: space.id, profileID: profileID, parentID: nil,
                                      kind: .container, containerKind: .unpinned, position: 1,
                                      createdAt: now, modifiedAt: now))
-            appendTabs(space.pinned ?? [], spaceID: space.id, parentID: pinnedID, deviceID: nil, now: now, into: &items)
-            appendFolders(space.folders ?? [], spaceID: space.id, parentID: pinnedID, now: now, into: &items)
-            appendTabs(space.today ?? [], spaceID: space.id, parentID: todayID, deviceID: deviceID, now: now, into: &items)
+            appendTabs(space.pinned ?? [], profileID: profileID, spaceID: space.id, parentID: pinnedID, deviceID: nil, now: now, into: &items)
+            appendFolders(space.folders ?? [], profileID: profileID, spaceID: space.id, parentID: pinnedID, now: now, into: &items)
+            appendTabs(space.today ?? [], profileID: profileID, spaceID: space.id, parentID: todayID, deviceID: deviceID, now: now, into: &items)
         }
         if let favorites = root.favorites, !favorites.isEmpty {
             items.append(SidebarItem(id: "fixture-favorites", spaceID: nil, profileID: profileID, parentID: nil,
                                      kind: .container, containerKind: .favorites, position: 0,
                                      createdAt: now, modifiedAt: now))
-            appendTabs(favorites, spaceID: nil, parentID: "fixture-favorites", deviceID: nil, now: now, into: &items)
+            appendTabs(favorites, profileID: profileID, spaceID: nil, parentID: "fixture-favorites", deviceID: nil, now: now, into: &items)
         }
         try store.save(spaces)
         try store.save(items)
@@ -114,9 +123,20 @@ enum UITestFixtures {
             store.recordVisit(profileID: profileID, url: historyURL, title: entry.title, at: visitedAt)
         }
         if !historyFixtures.isEmpty { await store.waitForQueuedWrites() }
+        if root.failsArchiving == true { failArchiving() }
     }
 
-    private static func appendTabs(_ tabs: [Tab], spaceID: String?, parentID: String?, deviceID: String?,
+    private static func failArchiving() {
+        guard let path = UITestMode.storeDirectory?.appendingPathComponent("Boaz/boaz.sqlite").path else { return }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        guard sqlite3_open(path, &database) == SQLITE_OK, sqlite3_exec(database, """
+            CREATE TRIGGER uitest_fail_archive BEFORE INSERT ON archiveItem
+            BEGIN SELECT RAISE(ABORT, 'UI test: disk full'); END
+            """, nil, nil, nil) == SQLITE_OK else { fatalError("The archive can't be made to fail") }
+    }
+
+    private static func appendTabs(_ tabs: [Tab], profileID: String, spaceID: String?, parentID: String?, deviceID: String?,
                                    now: Date, into items: inout [SidebarItem]) {
         for (index, tab) in tabs.enumerated() {
             items.append(SidebarItem(id: tab.id, spaceID: spaceID, profileID: profileID, parentID: parentID, kind: .tab,
@@ -125,13 +145,13 @@ enum UITestFixtures {
         }
     }
 
-    private static func appendFolders(_ folders: [Tab], spaceID: String, parentID: String?, now: Date,
+    private static func appendFolders(_ folders: [Tab], profileID: String, spaceID: String, parentID: String?, now: Date,
                                       into items: inout [SidebarItem]) {
         for (index, folder) in folders.enumerated() {
             items.append(SidebarItem(id: folder.id, spaceID: spaceID, profileID: profileID, parentID: parentID,
                                      kind: .folder, title: folder.title, position: Double(index),
                                      createdAt: now, modifiedAt: now))
-            appendTabs(folder.children ?? [], spaceID: spaceID, parentID: folder.id, deviceID: nil, now: now, into: &items)
+            appendTabs(folder.children ?? [], profileID: profileID, spaceID: spaceID, parentID: folder.id, deviceID: nil, now: now, into: &items)
         }
     }
 }

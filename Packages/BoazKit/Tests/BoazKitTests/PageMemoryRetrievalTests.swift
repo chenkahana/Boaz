@@ -12,6 +12,40 @@ struct PageMemoryRetrievalTests {
         PageMemoryRetrieval(store: try BoazStore.inMemory(), embedder: FakeEmbedder(languageOverride: { _ in nil }))
     }
 
+    /// History deleted in Chromium: named pages, a range (whole, or of some pages), or everything; one profile's only.
+    @Test func deletedHistoryIsForgottenWithItsPages() async throws {
+        let store = try BoazStore.inMemory()
+        let retrieval = PageMemoryRetrieval(store: store, embedder: FakeEmbedder(languageOverride: { _ in nil }))
+        func pages(_ profileID: String) async throws -> [String] {
+            let visited = try await store.recentHistory(profileID: profileID).map(\.url.lastPathComponent).sorted()
+            let remembered = try await retrieval.search("harbour", profileID: profileID, preferSpaceID: nil, limit: 20, now: t0)
+                .map(\.page.url.lastPathComponent).sorted()
+            #expect(visited == remembered)
+            return visited
+        }
+        for (hour, page) in ["a", "b", "c", "d", "e"].enumerated() {
+            for profileID in ["p1", "p2"] {
+                let url = URL(string: "https://example.com/\(page)?q=x|y#part")!, date = t0.addingTimeInterval(Double(hour) * 3600)
+                store.recordVisit(profileID: profileID, url: url, title: page, at: date)
+                try await retrieval.remember(profileID: profileID, spaceID: nil, url: url, title: page, host: "example.com",
+                                             text: "The harbour at noon, page \(page).", at: date)
+            }
+        }
+        #expect(try await pages("p1") == ["a", "b", "c", "d", "e"])
+        try await retrieval.forget(HistoryDeletion(profileID: "p1", urls: ["https://example.com/a?q=x|y#part"]))
+        #expect(try await pages("p1") == ["b", "c", "d", "e"])
+        let twoHours = t0.addingTimeInterval(3600)..<t0.addingTimeInterval(3 * 3600)
+        try await retrieval.forget(HistoryDeletion(profileID: "p1", range: twoHours, rangeURLs: ["https://example.com/c?q=x|y#part"]))
+        #expect(try await pages("p1") == ["b", "d", "e"])
+        let sinceD = t0.addingTimeInterval(3 * 3600)..<Date(timeIntervalSince1970: .infinity)
+        try await retrieval.forget(HistoryDeletion(profileID: "p1", range: sinceD))
+        #expect(try await pages("p1") == ["b"])
+        let always = Date(timeIntervalSince1970: -.infinity)..<Date(timeIntervalSince1970: .infinity)
+        try await retrieval.forget(HistoryDeletion(profileID: "p1", range: always))
+        #expect(try await pages("p1").isEmpty)
+        #expect(try await pages("p2") == ["a", "b", "c", "d", "e"])
+    }
+
     // MARK: T9
 
     @Test func titleHitOutranksTextOnlyHit() async throws {

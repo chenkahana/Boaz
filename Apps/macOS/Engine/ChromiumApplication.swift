@@ -177,6 +177,7 @@ private final class ChromiumApplication: NSObject {
             ChromiumPasswordSuggestions.shared.focus(page: page, sequence: sequence,
                 target: target, screenBounds: bounds, window: window)
         }
+        runtime.historyDeleted = { PageMemoryCapture.shared.forget($0, in: MacModel.shared.store) }
         runtime.documentStart = { page, origin in SiteStyles.shared.documentStart(page, origin: origin) }
         runtime.protectedMedia = { [weak self] page, navigation, profile, key in
             self?.windows.forEach {
@@ -602,7 +603,7 @@ private final class ChromiumApplication: NSObject {
         }
     }
 
-    private func open(_ profileID: String, in window: ChromiumAppWindow, then: @escaping () -> Void) async {
+    private func open(_ profileID: String, in window: ChromiumAppWindow, then: @escaping (Bool) -> Void) async {
         do {
             try await runtime.prepareBlockingAssets()
             let profile = try await runtime.prepareProfile(.init(id: profileID, isPrivate: false))
@@ -618,8 +619,11 @@ private final class ChromiumApplication: NSObject {
                     throw error
                 }
             }
-            then()
-        } catch { model.showToast(error.localizedDescription) }
+            then(true)
+        } catch {
+            model.showToast(error.localizedDescription)
+            then(false)
+        }
     }
 
     private func present<Content: View>(_ content: Content, title: String) {

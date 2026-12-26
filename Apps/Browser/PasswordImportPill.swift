@@ -204,10 +204,12 @@ struct PasswordImportPill: View {
     private var detail: String? {
         switch phase {
         case .result(.completed(let p)):
-            if p.total == 0 { return "The file contains no website passwords." }
-            if p.changed == 0 { return "Boaz already has these passwords." }
+            let skipped = p.skipped == 0 ? ""
+                : String(inflecting: " ^[\(p.skipped) row](inflect: true) without a website password skipped.")
+            if p.total == 0 { return "The file contains no website passwords." + skipped }
+            if p.changed == 0 { return "Boaz already has these passwords." + skipped }
             return String(inflecting: "^[\(p.changed) password](inflect: true) imported.")
-                + (p.updated > 0 ? " \(p.updated) updated." : "")
+                + (p.updated > 0 ? " \(p.updated) updated." : "") + skipped
         case .result(.cancelled(let p)):
             return p.changed == 0 ? nil : String(inflecting: "^[\(p.changed) password](inflect: true) already saved.")
         case .result(.writeFailed(let p)):

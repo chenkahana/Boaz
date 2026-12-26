@@ -44,9 +44,11 @@ public final class BoazStore: Sendable {
 
     // MARK: Reads
 
-    /// Live snapshot of the whole sidebar; emits on every committed change that alters it.
+    /// Live snapshot of the whole sidebar; emits on every committed change that alters it. A reader that falls behind
+    /// gets only the newest.
     public func sidebarUpdates() -> AsyncValueObservation<Sidebar> {
-        ValueObservation.tracking(Sidebar.fetch).removeDuplicates().values(in: writer)
+        ValueObservation.tracking(Sidebar.fetch).removeDuplicates()
+            .values(in: writer, bufferingPolicy: .bufferingNewest(1))
     }
 
     public func sidebar() throws -> Sidebar {
@@ -542,11 +544,31 @@ extension BoazStore {
 public struct Sidebar: Equatable, Sendable {
     public var profiles: [Profile]
     public var spaces: [Space]
-    public var items: [SidebarItem]
+    public var items: [SidebarItem] { didSet { index = Index(items) } }
     public var devices: [Device]
+    private var index: Index
+
+    /// Where each item is in `items`: a sidebar row looks up several on every redraw.
+    private struct Index: Sendable {
+        var byID: [String: Int] = [:]
+        var children: [String: [Int]] = [:]
+
+        init(_ items: [SidebarItem]) {
+            byID.reserveCapacity(items.count)
+            for (offset, item) in items.enumerated() {
+                if byID[item.id] == nil { byID[item.id] = offset }
+                if let parent = item.parentID { children[parent, default: []].append(offset) }
+            }
+        }
+    }
+
+    public static func == (a: Sidebar, b: Sidebar) -> Bool {
+        a.items == b.items && a.spaces == b.spaces && a.profiles == b.profiles && a.devices == b.devices
+    }
 
     public init(profiles: [Profile] = [], spaces: [Space] = [], items: [SidebarItem] = [], devices: [Device] = []) {
         self.profiles = profiles; self.spaces = spaces; self.items = items; self.devices = devices
+        index = Index(items)
     }
 
     static func fetch(_ db: Database) throws -> Sidebar {
@@ -570,8 +592,17 @@ public struct Sidebar: Equatable, Sendable {
             .sorted { ($0.lastActiveAt ?? $0.createdAt, $0.id) > ($1.lastActiveAt ?? $1.createdAt, $1.id) }
     }
 
+    public func item(_ id: String) -> SidebarItem? { index.byID[id].map { items[$0] } }
+
     public func children(of parentID: String) -> [SidebarItem] {
-        items.filter { $0.parentID == parentID }
+        (index.children[parentID] ?? []).map { items[$0] }
+    }
+
+    /// Whether `other` would show the same: the order of items under different parents doesn't count, nor does the part
+    /// of a date the library doesn't keep.
+    public func shows(_ other: Sidebar) -> Bool {
+        items.count == other.items.count && spaces == other.spaces && profiles == other.profiles && devices == other.devices
+            && items.allSatisfy { item in other.item(item.id).map { item.isSame(as: $0) } ?? false }
     }
 
     public func container(_ kind: SidebarItem.ContainerKind, in spaceID: String) -> SidebarItem? {
@@ -584,14 +615,19 @@ public struct Sidebar: Equatable, Sendable {
     }
 
     /// Inserts or replaces an item locally, so the UI reflects a write before the observation fires.
-    public mutating func upsert(_ item: SidebarItem) {
-        items.removeAll { $0.id == item.id }
-        if item.deletedAt == nil {
+    public mutating func upsert(_ item: SidebarItem) { upsert([item]) }
+
+    public mutating func upsert(_ changed: [SidebarItem]) {
+        var items = items
+        for item in changed {
+            items.removeAll { $0.id == item.id }
+            guard item.deletedAt == nil else { continue }
             // In the snapshot's order (position, then id), so a tab sharing its position with others stays where it was.
             let index = items.firstIndex { $0.parentID == item.parentID && ($0.position, $0.id) > (item.position, item.id) }
                 ?? items.endIndex
             items.insert(item, at: index)
         }
+        self.items = items
     }
 
     public func favoritesContainer(profileID: String) -> SidebarItem? {

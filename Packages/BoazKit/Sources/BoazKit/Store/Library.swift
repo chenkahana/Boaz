@@ -48,12 +48,13 @@ public enum ArchiveOutcome: Sendable {
 extension BoazStore {
     // MARK: History
 
-    /// Records a visit. Repeated loads of the same URL within ten minutes update the existing visit. Queued like
+    /// Records a visit. Repeated loads of the same URL in the same profile within ten minutes update the existing visit. Queued like
     /// `saveInBackground`, so navigating never waits on the database.
     public func recordVisit(profileID: String, url: URL, title: String?, at date: Date = .now) {
         writeInBackground { db in
-            if var last = try HistoryVisit.order(Column("visitedAt").desc).fetchOne(db),
-               last.url == url, date.timeIntervalSince(last.visitedAt) < 600 {
+            if var last = try HistoryVisit
+                .filter(Column("profileID") == profileID && Column("visitedAt") > date.addingTimeInterval(-600))
+                .order(Column("visitedAt").desc).fetchOne(db), last.url == url {
                 if let title, !title.isEmpty { last.title = title }
                 last.visitedAt = date
                 try last.update(db)
@@ -97,15 +98,20 @@ extension BoazStore {
     }
 
     /// One entry per address, most recently visited first, for search suggestions. Runs on the database's queue.
+    /// Reads from the newest visit back and stops at `limit` addresses: grouping them in SQL reads the whole history.
     public func historySuggestions(matching query: String, limit: Int = 5) async throws -> [HistoryVisit] {
         guard !query.isEmpty else { return [] }
         let pattern = Self.containsPattern(query)
         return try await writer.read { db in
-            try HistoryVisit.fetchAll(db, sql: """
-                SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
-                WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
-                GROUP BY url ORDER BY visitedAt DESC LIMIT ?
-                """, arguments: [pattern, pattern, limit])
+            let visits = try HistoryVisit.fetchCursor(db, sql: """
+                SELECT * FROM historyVisit WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
+                ORDER BY visitedAt DESC
+                """, arguments: [pattern, pattern])
+            var found: [HistoryVisit] = []
+            while found.count < limit, let visit = try visits.next() {
+                if !found.contains(where: { $0.url == visit.url }) { found.append(visit) }
+            }
+            return found
         }
     }
 
@@ -159,6 +165,40 @@ extension BoazStore {
 
     public func clearHistory() throws {
         _ = try writer.write { db in try HistoryVisit.deleteAll(db) }
+    }
+
+    /// Deletes the visits `deletion` names, and what page memory kept of those pages on this device: Ask reads both.
+    /// Pages read on other devices stay.
+    public func deleteHistory(_ deletion: HistoryDeletion) async throws {
+        try await writer.write { db in
+            for (table, date, own) in [("historyVisit", "visitedAt", ""), ("pageMemoryState", "lastSeenAt", ""),
+                                       ("pageMemory", "lastVisitedAt", " AND syncedSummaryID IS NULL"),
+                                       ("pageSummary", "visitedAt",
+                                        " AND deviceID = (SELECT deviceID FROM localDevice WHERE id = 1)")] {
+                let delete = "DELETE FROM \(table) WHERE profileID = ?\(own)"
+                // Addresses are stored as `URL` spells them ("|" as "%7C"), in page memory without the fragment.
+                func stored(_ urls: Set<String>) -> Set<String> {
+                    let urls = urls.compactMap { URL(string: $0) }
+                    return Set((table == "historyVisit" ? urls : urls.map(Self.normalizedPageURL)).map(\.absoluteString))
+                }
+                for url in stored(deletion.urls) {
+                    try db.execute(sql: delete + " AND url = ?", arguments: [deletion.profileID, url])
+                }
+                guard let range = deletion.range else { continue }
+                // Open ends stay out of the query: dates are stored as text, which can't hold them.
+                let from = range.lowerBound.timeIntervalSince1970.isFinite ? range.lowerBound : nil
+                let to = range.upperBound.timeIntervalSince1970.isFinite ? range.upperBound : nil
+                let within = " AND (? IS NULL OR \(date) >= ?) AND (? IS NULL OR \(date) < ?)"
+                let arguments: StatementArguments = [deletion.profileID, from, from, to, to]
+                if let urls = deletion.rangeURLs {
+                    for url in stored(urls) { try db.execute(sql: delete + within + " AND url = ?", arguments: arguments + [url]) }
+                } else {
+                    try db.execute(sql: delete + within, arguments: arguments)
+                }
+            }
+        }
+        // Deleted text doesn't linger in `boaz.sqlite-wal`.
+        try await writer.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") }
     }
 
     // MARK: Archive
@@ -305,5 +345,27 @@ extension BoazStore {
                                title: tab.title, url: url, archivedAt: date, reason: reason, modifiedAt: date)
         try item.insert(db)
         return .archived(item)
+    }
+}
+
+/// What a person deleted from one profile's history: every visit of `urls`, and the visits in `range`, only those of
+/// `rangeURLs` when given.
+public struct HistoryDeletion: Sendable {
+    public var profileID: String
+    public var urls: Set<String>
+    public var range: Range<Date>?
+    public var rangeURLs: Set<String>?
+
+    public init(profileID: String, urls: Set<String> = [], range: Range<Date>? = nil, rangeURLs: Set<String>? = nil) {
+        self.profileID = profileID; self.urls = urls; self.range = range; self.rangeURLs = rangeURLs
+    }
+
+    /// Tells whether an open page is one of those deleted. A jump to a `#fragment` stays on the page, as page memory
+    /// keeps it.
+    public func pageMatcher() -> (URL) -> Bool {
+        if range != nil, rangeURLs == nil { return { _ in true } }
+        let deleted = urls.union(range == nil ? [] : rangeURLs ?? [])
+        let pages = Set(deleted.compactMap { URL(string: $0).map(BoazStore.normalizedPageURL)?.absoluteString })
+        return { pages.contains(BoazStore.normalizedPageURL($0).absoluteString) }
     }
 }

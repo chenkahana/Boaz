@@ -1,0 +1,43 @@
+{
+  "spaces": [
+    {
+      "id": "space-work",
+      "name": "Work",
+      "folders": [
+        {
+          "id": "folder-reading",
+          "title": "Reading List",
+          "children": [
+            {
+              "id": "folder-a",
+              "title": "Tab A",
+              "url": "data:text/html,<title>Tab A</title><h1>Tab A</h1>"
+            },
+            {
+              "id": "folder-b",
+              "title": "Tab B",
+              "url": "data:text/html,<title>Tab B</title><h1>Tab B</h1>"
+            }
+          ]
+        }
+      ],
+      "today": [
+        {
+          "id": "today-c",
+          "title": "Tab C",
+          "url": "data:text/html,<title>Tab C</title><h1>Tab C</h1>"
+        },
+        {
+          "id": "today-d",
+          "title": "Tab D",
+          "url": "data:text/html,<title>Tab D</title><h1>Tab D</h1>"
+        }
+      ]
+    },
+    {
+      "id": "space-home",
+      "name": "Home",
+      "profile": "Other"
+    }
+  ]
+}

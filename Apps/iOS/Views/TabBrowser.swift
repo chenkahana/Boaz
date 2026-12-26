@@ -225,6 +225,7 @@ struct TabBrowser: View {
             .findNavigator(isPresented: $findVisible)
             .overlay { PasswordSuggestions(tabID: tab.id, page: page) }
             .overlay(alignment: .top) { SavePasswordPrompt(tabID: tab.id) }
+            .background { SignInPrompt(tabID: tab.id) }
             .animation(.smooth(duration: 0.25), value: PasswordAutofill.shared.offer)
             .modifier(RelayoutCover(page: page, scroll: scroll, snapshot: { [tab] in model.snapshots[tab.id] },
                                     background: edges?.page.color ?? Color(.systemBackground),

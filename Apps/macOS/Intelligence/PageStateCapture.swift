@@ -58,8 +58,9 @@ final class PageStateCapture {
         }
     }
 
-    /// A forget: every page counts from zero again, so nothing forgotten comes back before it's viewed anew.
-    func reset() { followed.removeAll() }
+    /// A forget: the pages of the tabs that match count from zero again, so nothing forgotten comes back before it's
+    /// viewed anew.
+    func reset(_ matches: (String) -> Bool) { followed = followed.filter { !matches($0.key) } }
 
     private func sample() async {
         guard PageMemoryCapture.shared.isEnabled else {
@@ -122,7 +123,5 @@ final class PageStateCapture {
             excerpt: excerpt, visible: visible, previous: previous, fingerprint: fingerprint, capturedAt: now,
             forgetCount: forgetCount)
     }
-    #else
-    func reset() {}
     #endif
 }

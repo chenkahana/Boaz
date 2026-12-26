@@ -43,6 +43,8 @@ struct CommandBar: View {
     @State private var askClock = AskCapsuleClock()
     /// The deterministic matches shown while asking, clickable whatever the model does.
     @State private var askRows: [AskRow] = []
+    /// Goes up when history is deleted while the bar is open, so its rows are looked up again.
+    @State private var historyDeletions = 0
     /// The current space's conversation, taken when Ask mode begins.
     @State private var conversation: AskConversation?
 
@@ -266,7 +268,27 @@ struct CommandBar: View {
             }
         }
         // History is looked up once typing pauses, off the main thread.
-        .task(id: query) {
+        .onReceive(NotificationCenter.default.publisher(for: PageMemoryCapture.didForgetHistory)) { _ in
+            // A deleted page can't stay listed, not even in the rows kept for a preview.
+            history = []
+            memory = []
+            askRows = []
+            if asking {
+                // A question under way could still open a deleted page.
+                stopAsking()
+                askClock.resolve(.cancelled, at: AskCapsuleClock.now)
+                askStatus = nil
+            }
+            if frozen != nil {
+                frozen = nil
+                frozenScope = nil
+                selection = asking ? -1 : 0
+                text = query
+                showTextInField()
+            }
+            historyDeletions += 1
+        }
+        .task(id: "\(historyDeletions) \(query)") {
             let query = self.query.trimmingCharacters(in: .whitespaces)
             guard !browser.isIncognito, query.count >= 2 else { history = []; memory = []; return }
             // Until the lookup lands, only rows that still match are offered.
@@ -277,18 +299,21 @@ struct CommandBar: View {
             }
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
+            // What was looked up before a deletion can still hold what it deleted.
+            let deletions = historyDeletions
             let found = await model.historySuggestions(query)
-            if !Task.isCancelled { history = found }
+            if !Task.isCancelled, deletions == historyDeletions { history = found }
             let pages = await PageMemoryCapture.shared.search(query, in: browser.currentSpace)
-            if !Task.isCancelled { memory = pages }
+            if !Task.isCancelled, deletions == historyDeletions { memory = pages }
         }
         // While asking, the rows are the deterministic candidates, looked up once typing pauses.
-        .task(id: asking ? query : nil) {
+        .task(id: asking ? "\(historyDeletions) \(query)" : nil) {
             guard asking, let conversation else { askRows = []; return }
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
+            let deletions = historyDeletions
             let rows = await conversation.rows(for: query)
-            if !Task.isCancelled { askRows = rows }
+            if !Task.isCancelled, deletions == historyDeletions { askRows = rows }
         }
     }
 

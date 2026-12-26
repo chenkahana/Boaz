@@ -120,7 +120,7 @@ struct TabSelectionMenu: View {
             if !kinds.contains(.favorites), !otherSpaces.isEmpty {
                 Menu {
                     ForEach(otherSpaces) { space in
-                        Button(space.title) { withMotion(.standard) { tabs.forEach { model.move($0, to: space) } } }
+                        Button(space.title) { withMotion(.standard) { browser.move(tabs, to: space) } }
                     }
                 } label: { Label("Move to Space", systemImage: "square.grid.2x2") }
             }

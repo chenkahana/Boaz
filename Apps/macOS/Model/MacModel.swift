@@ -51,6 +51,7 @@ final class MacModel {
     }
 
     var sidebar = Sidebar()
+    @ObservationIgnored private var unsaved = UnsavedItems()
     var loadError: String?
     var toast: Toast?
     /// Site rules, in list order (`SpaceRoute`, synced). See `SpaceHostRules.swift`.
@@ -192,6 +193,11 @@ final class MacModel {
         #endif
     }
 
+    /// Counts the library's copies shown, so a slower read of it never replaces a newer one.
+    @ObservationIgnored private var snapshots = 0
+    /// The read after the latest failed save.
+    @ObservationIgnored private var recovery: Task<Void, Never>?
+
     /// Follows the library for the life of the app. Any database error ends an observation, so it starts again,
     /// backing off while the errors persist.
     private func observeSidebar(_ store: BoazStore) async {
@@ -201,14 +207,17 @@ final class MacModel {
             do {
                 for try await snapshot in store.sidebarUpdates() {
                     failures = 0
+                    snapshots += 1
                     let removed = sidebar.profiles.filter { old in
                         !snapshot.profiles.contains { $0.id == old.id || $0.dataStoreID == old.dataStoreID }
                     }
                     let removedIDs = Set(removed.map(\.id))
                     // Read before the snapshot: a profile deleted on another device arrives without its tabs.
                     let removedTabs = sidebar.items.filter { removedIDs.contains($0.profileID) }.map(\.id)
-                    sidebar = snapshot
-                    pageStates.prune(keeping: Set(snapshot.items.map(\.id)))
+                    let current = unsaved.applied(to: snapshot)
+                    // Every change comes back as a snapshot: one already on screen must not redraw the window.
+                    if !current.shows(sidebar) { sidebar = current }
+                    pageStates.prune(keeping: Set(current.items.map(\.id)))
                     if !removed.isEmpty { closePages(of: removedIDs, tabIDs: removedTabs) }
                     removeSiteData(removed.map(\.dataStoreID))
                     guard !loaded else { continue }
@@ -533,7 +542,7 @@ final class MacModel {
     // MARK: Reads
 
     func space(_ id: String?) -> Space? { id.flatMap { id in sidebar.spaces.first { $0.id == id } } }
-    func item(_ id: String?) -> SidebarItem? { id.flatMap { id in sidebar.items.first { $0.id == id } } }
+    func item(_ id: String?) -> SidebarItem? { id.flatMap(sidebar.item) }
 
     func pinnedItems(in space: Space) -> [SidebarItem] {
         let items = sidebar.container(.pinned, in: space.id).map { sidebar.children(of: $0.id) } ?? []
@@ -733,17 +742,15 @@ final class MacModel {
     private func archiveEntry(_ tab: SidebarItem, reason: String) -> (tab: SidebarItem, archiveID: String?)? {
         // A second close of the same tab (a double click, say) would archive it twice.
         guard item(tab.id) != nil else { return nil }
-        var removed = tab
-        removed.deletedAt = .now
-        sidebar.upsert(removed)
-        do {
-            // Undo after the sweep got there first would bring back a tab that is also in the archive.
-            guard case .archived(let entry)? = try store?.archive(tab, reason: reason) else { return nil }
-            return (tab, entry?.id)
-        } catch {
+        let outcome: ArchiveOutcome?
+        do { outcome = try store?.archive(tab, reason: reason) } catch {
             showError("Couldn't archive this tab. Try again.", error)
             return nil
         }
+        show([tombstone(tab)])
+        // Undo after the sweep got there first would bring back a tab that is also in the archive.
+        guard case .archived(let entry)? = outcome else { return nil }
+        return (tab, entry?.id)
     }
 
     /// Archives every Today tab as one batch, so Undo brings them all back.
@@ -773,7 +780,7 @@ final class MacModel {
     private func archiveBatch(_ tabs: [SidebarItem], removing folders: [SidebarItem], reason: String, toast: String) {
         guard let store else { return }
         let now = Date.now
-        let emptied = folders.map { var folder = $0; folder.deletedAt = now; folder.modifiedAt = now; return folder }
+        let emptied = folders.map { tombstone($0, at: now) }
         let archived: [ArchiveOutcome]
         do {
             archived = try store.archive(tabs, reason: reason, saving: emptied, at: now)
@@ -781,9 +788,7 @@ final class MacModel {
             showError("Couldn't archive these tabs. Try again.", error)
             return
         }
-        var updated = sidebar
-        for item in tabs.map({ var tab = $0; tab.deletedAt = now; return tab }) + emptied { updated.upsert(item) }
-        sidebar = updated
+        show(tabs.map { tombstone($0, at: now) } + emptied)
         // Tabs the sweep archived first stay archived on Undo.
         let entries = zip(tabs, archived).compactMap { tab, outcome -> (tab: SidebarItem, archiveID: String?)? in
             guard case .archived(let entry) = outcome else { return nil }
@@ -839,10 +844,11 @@ final class MacModel {
         showToast(unpinning ? "Unpinned" : "Pinned")
     }
 
-    /// Moves a tab to another space, keeping it pinned or in Today.
-    func move(_ tab: SidebarItem, to space: Space) {
-        guard let target = sidebar.container(isPinned(tab) ? .pinned : .unpinned, in: space.id) else { return }
-        move(tab.id, into: target.id, before: nil)
+    /// Moves a tab or folder to another space, keeping it pinned or in Today. Returns it as it is there.
+    @discardableResult
+    func move(_ tab: SidebarItem, to space: Space) -> SidebarItem? {
+        guard let target = sidebar.container(isPinned(tab) ? .pinned : .unpinned, in: space.id) else { return nil }
+        return item(move(tab.id, into: target.id, before: nil))
     }
 
     func addToFavorites(_ tab: SidebarItem) {
@@ -917,20 +923,17 @@ final class MacModel {
         let tabs = inside.filter { $0.kind == .tab }
         for browser in openBrowsers { tabs.map(\.id).forEach(browser.unload) }
         let now = Date.now
-        func tombstone(_ item: SidebarItem) -> SidebarItem { var item = item; item.deletedAt = now; item.modifiedAt = now; return item }
-        let folders = ([folder] + inside.filter { $0.kind == .folder }).map(tombstone)
+        let folders = ([folder] + inside.filter { $0.kind == .folder }).map { tombstone($0, at: now) }
         let isLive = { (tab: SidebarItem) in folder.liveSource != nil && tab.isLiveChild(of: folder) }
         let live = tabs.filter(isLive)
         let archived = tabs.filter { !isLive($0) }
         do {
-            try store.archive(archived, reason: "closed", saving: folders + live.map(tombstone), at: now)
+            try store.archive(archived, reason: "closed", saving: folders + live.map { tombstone($0, at: now) }, at: now)
         } catch {
             showError("Couldn't delete this folder. Try again.", error)
             return
         }
-        var updated = sidebar
-        for item in folders + tabs.map(tombstone) { updated.upsert(item) }
-        sidebar = updated
+        show(folders + tabs.map { tombstone($0, at: now) })
     }
 
     /// A new folder around `tab`, in the tab's own container (Today or Pinned); the tab moves inside.
@@ -946,17 +949,19 @@ final class MacModel {
     }
 
     /// Moves an item under `parentID`, before `beforeID` (or last). Keeps folders out of favorites and out of
-    /// their own subtree, and carries the space across for whole folders.
-    func move(_ id: String, into parentID: String, before beforeID: String?) {
+    /// their own subtree, and carries the space across for whole folders. Returns the item's id there, new when it
+    /// changed profile (`reopen`); nil when it can't go.
+    @discardableResult
+    func move(_ id: String, into parentID: String, before beforeID: String?) -> String? {
         guard id != parentID, id != beforeID, var item = self.item(id), item.kind != .container,
-              let parent = self.item(parentID) else { return }
+              let parent = self.item(parentID) else { return nil }
         var parentID = parentID, beforeID = beforeID
         let targetContainer = container(of: parent)
-        if item.kind == .folder, targetContainer?.containerKind == .favorites || isDescendant(parentID, of: id) { return }
+        if item.kind == .folder, targetContainer?.containerKind == .favorites || isDescendant(parentID, of: id) { return nil }
         // Groups don't nest: a folder dropped on a group, or on a row in one, lands before that group.
         if item.kind == .folder, targetContainer?.containerKind == .unpinned, parent.kind == .folder,
            let group = topLevelGroup(containing: parent), let today = group.parentID {
-            guard group.id != id else { return }
+            guard group.id != id else { return nil }
             parentID = today
             beforeID = group.id
         }
@@ -985,7 +990,75 @@ final class MacModel {
             changed += inside.map { var d = $0; d.spaceID = spaceID; if let device { d.deviceID = device }; return d }
         }
         changed[0].spaceID = spaceID
+        if item.profileID != parent.profileID { return reopen(changed, inProfile: parent.profileID) }
         commit(changed)
+        return id
+    }
+
+    /// A tab or folder that moved to another profile, as `moved` places it: a page can't change sessions, so its tabs
+    /// open again there as new ones and the old ones go. Windows showing one of them follow. A live folder's own tabs
+    /// get the ids its next refresh gives them, so it doesn't list them twice. Returns the first item's new id.
+    private func reopen(_ moved: [SidebarItem], inProfile profileID: String) -> String? {
+        let live = moved.filter { $0.liveSource != nil }
+        let staying = moved.filter { $0.deletedAt == nil }
+        var ids = Dictionary(uniqueKeysWithValues: staying.map { ($0.id, UUID().uuidString) })
+        for tab in staying {
+            guard let folder = live.first(where: tab.isLiveChild), let folderID = ids[folder.id], let url = tab.url else { continue }
+            ids[tab.id] = SidebarItem.liveChildID(folderID: folderID, url: url)
+        }
+        let copies = staying.map { old in
+            var copy = old
+            copy.id = ids[old.id]!
+            copy.profileID = profileID
+            if let parent = old.parentID.flatMap({ ids[$0] }) { copy.parentID = parent }
+            return copy
+        }
+        let following = openBrowsers.compactMap { browser in
+            browser.activeTabID.flatMap { ids[$0] }.map { (browser, $0) }
+        }
+        for browser in openBrowsers {
+            if let split = browser.split, moved.contains(where: { split.contains($0.id) }) { browser.split = nil }
+            moved.filter { $0.kind == .tab }.map(\.id).forEach(browser.unload)
+        }
+        for old in moved.compactMap({ item($0.id) }) where old.kind == .tab {
+            // Moved again before its first page closed: that page's replacement is now this copy.
+            for (id, moved) in reopened where moved.copyID == old.id { reopened[id]?.copyID = ids[old.id] }
+            keepUntilClosed(old, copyID: ids[old.id])
+        }
+        commit(copies + moved.compactMap { item($0.id) }.map { tombstone($0) })
+        copies.forEach(setSpaceOverride)
+        live.forEach { LiveFolderRefresher.shared.moved($0.id, ids: ids) }
+        for (browser, id) in following { if let tab = item(id) { browser.activate(tab) } }
+        if !live.isEmpty { LiveFolderRefresher.shared.refreshNow() }
+        return ids[moved[0].id]
+    }
+
+    /// Tabs `reopen` removed whose page is still closing, by id: where each was, and its replacement if it has one.
+    @ObservationIgnored private var reopened: [String: (tab: SidebarItem, containerID: String, copyID: String?)] = [:]
+
+    private func keepUntilClosed(_ tab: SidebarItem, copyID: String?) {
+        guard let container = container(of: tab), openBrowsers.contains(where: { $0.hasOpenPage(tab.id) }) else { return }
+        reopened[tab.id] = (tab, container.id, copyID)
+    }
+
+    func reopenedTabClosed(_ tabID: String) { reopened[tabID] = nil }
+
+    /// The user kept a page open ("Leave site?", Cancel) whose tab moved to another profile: the tab goes back to
+    /// where it was, and its replacement goes. Returns the tab.
+    func undoReopen(_ tabID: String) -> SidebarItem? {
+        guard item(tabID) == nil, let moved = reopened.removeValue(forKey: tabID),
+              item(moved.containerID) != nil else { return nil }
+        var tab = moved.tab
+        // Its folder moved without it.
+        if item(tab.parentID) == nil { tab.parentID = moved.containerID }
+        let copy = moved.copyID.flatMap(item)
+        if let copy {
+            // Its page can be kept open the same way; then it stays too.
+            keepUntilClosed(copy, copyID: nil)
+            openBrowsers.forEach { $0.unload(copy.id) }
+        }
+        commit([tab] + [copy].compactMap { $0 }.map { tombstone($0) })
+        return item(tabID)
     }
 
     /// The group in Today that holds `item` (or is it).
@@ -1094,10 +1167,35 @@ final class MacModel {
     func commit(_ items: [SidebarItem]) {
         let items = items.map { var item = $0; item.modifiedAt = .now; return item }
         let wasPinned = Set(items.filter { item($0.id).map(isInPinned) == true }.map(\.id))
-        for item in items { sidebar.upsert(item) }
+        show(items)
         PinnedTabNamer.shared.committed(items, wasPinned: wasPinned)
         // Every tab click and navigation lands here, so the write never holds up the main thread.
-        store?.saveInBackground(items) { [weak self] error in self?.showError("Couldn't save your changes. Try again.", error) }
+        store?.saveInBackground(items) { [weak self] error in
+            guard let self else { return }
+            unsaved.drop(items)
+            // Back to what the library has: no copy of it comes for a change that wasn't saved.
+            let snapshots = snapshots
+            recovery?.cancel()
+            recovery = Task {
+                guard let saved = try? await self.store?.loadSidebar(), !Task.isCancelled,
+                      snapshots == self.snapshots else { return }
+                self.sidebar = self.unsaved.applied(to: saved)
+            }
+            showError("Couldn't save your changes. Try again.", error)
+        }
+    }
+
+    /// Shows changes at once, and keeps them until the library's copies have them.
+    private func show(_ items: [SidebarItem]) {
+        unsaved.add(items)
+        sidebar.upsert(items)
+    }
+
+    private func tombstone(_ item: SidebarItem, at date: Date = .now) -> SidebarItem {
+        var item = item
+        item.deletedAt = date
+        item.modifiedAt = date
+        return item
     }
 
     /// A failure in plain words; the system's own description goes to the log, where it helps, not the toast.

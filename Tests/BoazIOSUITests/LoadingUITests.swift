@@ -81,7 +81,42 @@ final class LoadingUITests: XCTestCase {
         try useBar(stillLoading: false)
     }
 
+    /// A site that wants a name and password first (HTTP 401): Cancel shows its own page, a wrong password asks again.
+    func testSignInPrompt() throws {
+        open(server.address("/protected"))
+        let prompt = app.alerts["Sign in to 127.0.0.1"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 30), "The site's sign-in never showed")
+        XCTAssertTrue(prompt.staticTexts["Your password will be sent without encryption."].exists)
+        prompt.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Members only"].firstMatch.waitForExistence(timeout: 10), "Cancel hid the site's page")
+
+        button("Page Settings").tap()
+        app.descendants(matching: .any)["Reload"].firstMatch.tap()
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10), "Loading the page again didn't ask again")
+        signIn(prompt, password: "wrong")
+        XCTAssertTrue(prompt.staticTexts["That name or password didn\u{2019}t work. Your password will be sent without encryption."]
+            .waitForExistence(timeout: 10), "A wrong password didn't ask again")
+        signIn(prompt, password: "right")
+        XCTAssertTrue(app.staticTexts["Welcome"].firstMatch.waitForExistence(timeout: 10), "The right password didn't open the page")
+    }
+
     // MARK: Helpers
+
+    private func signIn(_ prompt: XCUIElement, password: String) {
+        type("chen", in: prompt.textFields.firstMatch)
+        type(password, in: prompt.secureTextFields.firstMatch)
+        prompt.buttons["Sign In"].tap()
+    }
+
+    /// The prompt moves as the keyboard comes up, so the first tap can miss.
+    private func type(_ text: String, in field: XCUIElement) {
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        for _ in 0..<3 where !focused.evaluate(with: field) {
+            field.tap()
+            _ = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: focused, object: field)], timeout: 2)
+        }
+        field.typeText(text)
+    }
 
     /// From the Tabs button's value, "3 open".
     private var openTabs: Int {
@@ -205,6 +240,12 @@ private final class StalledSite: @unchecked Sendable {
         case "/trickle":
             var chunk = head + text
             while send(chunk, to: client) { chunk = "<p>More</p>"; usleep(200_000) }
+        case "/protected":
+            // "chen:right"
+            let signedIn = request.contains("Basic Y2hlbjpyaWdodA==")
+            let refused = head.replacingOccurrences(
+                of: "200 OK", with: "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Router\"")
+            _ = send(signedIn ? head + "<p>Welcome</p>" : refused + "<p>Members only</p>", to: client)
         case "/stalled":
             // Until Boaz hangs up.
             _ = read(client, &buffer, buffer.count)

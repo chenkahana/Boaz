@@ -3,16 +3,16 @@ import XCTest
 /// Live folders against canned github.com answers (`Fixtures/github-pulls.json`, read through `BOAZ_GITHUB_FIXTURE`).
 /// `BOAZ_GITHUB_SIGNED_OUT` answers as if no one is signed in to github.com.
 final class LiveFolderUITests: BoazUITestCase {
-    private func launchSignedIn(signedIn: Bool = true) {
-        guard let fixture = Bundle(for: Self.self).url(forResource: "github-pulls", withExtension: "json", subdirectory: "Fixtures")
+    private func launchSignedIn(signedIn: Bool = true, fixture library: String = "standard", answers: URL? = nil, arguments: [String] = []) {
+        guard let fixture = answers ?? Bundle(for: Self.self).url(forResource: "github-pulls", withExtension: "json", subdirectory: "Fixtures")
             ?? Bundle(for: Self.self).url(forResource: "github-pulls", withExtension: "json") else {
             XCTFail("Missing Fixtures/github-pulls.json")
             return
         }
         var environment = ["BOAZ_GITHUB_FIXTURE": fixture.path]
         if !signedIn { environment["BOAZ_GITHUB_SIGNED_OUT"] = "1" }
-        // Live folders are off per profile until turned on; the fixture's only profile is "fixture-default".
-        launch(fixture: "standard", environment: environment, arguments: ["-liveFoldersEnabled.fixture-default", "YES"])
+        // Live folders are off per profile until turned on; the fixtures' own profile is "fixture-default".
+        launch(fixture: library, environment: environment, arguments: ["-liveFoldersEnabled.fixture-default", "YES"] + arguments)
     }
 
     /// The space's menu (right-click its title in the sidebar, "Work" in the standard fixture) ▸ New Live Folder ▸
@@ -87,6 +87,55 @@ final class LiveFolderUITests: BoazUITestCase {
         let picker = app.descendants(matching: .any)["screen.iconPicker"].firstMatch
         XCTAssertTrue(picker.waitForExistence(timeout: 3))
         assertScreenIntact(picker, name: "icon-picker")
+    }
+
+    /// Moved to another profile's space, the folder keeps its pull requests, each once.
+    func testMovingTheFolderToAnotherProfileKeepsItsPullRequests() {
+        launchSignedIn(fixture: "two-profiles", arguments: ["-liveFoldersEnabled.Other", "YES"])
+        newPullRequestsFolder()
+        XCTAssertTrue(folder.waitForExistence(timeout: 5), "The Pull Requests folder never appeared")
+        let title = "Docker: keep pnpm store between builds"
+        XCTAssertTrue(mainWindow.buttons[title].waitForExistence(timeout: 10), "\(title) isn't listed")
+
+        folder.rightClick()
+        let move = app.menuItems["Move to"].firstMatch
+        move.click()
+        move.menuItems["Home"].firstMatch.click()
+        XCTAssertTrue(folder.waitForNonExistence(timeout: 5), "The folder is still in Work")
+        app.typeKey("2", modifierFlags: .control)
+        XCTAssertTrue(waitForSpace("Home"))
+        XCTAssertTrue(folder.waitForExistence(timeout: 5), "The folder isn't in Home")
+        XCTAssertTrue(mainWindow.buttons[title].waitForExistence(timeout: 10), "The folder came without its pull requests")
+        XCTAssertEqual(mainWindow.buttons.matching(NSPredicate(format: "label == %@", title)).count, 1)
+    }
+
+    /// A pull request that closes before the move is gone from the folder in its new profile.
+    func testAPullRequestClosedBeforeTheMoveLeaves() throws {
+        let bundle = Bundle(for: Self.self)
+        let source = try XCTUnwrap(bundle.url(forResource: "github-pulls", withExtension: "json", subdirectory: "Fixtures")
+            ?? bundle.url(forResource: "github-pulls", withExtension: "json"))
+        let answers = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        try FileManager.default.copyItem(at: source, to: answers)
+        defer { try? FileManager.default.removeItem(at: answers) }
+        launchSignedIn(fixture: "two-profiles", answers: answers, arguments: ["-liveFoldersEnabled.Other", "YES"])
+        newPullRequestsFolder()
+        let open = "Docker: keep pnpm store between builds", closed = "Exclude testKit from the bundle"
+        XCTAssertTrue(mainWindow.buttons[closed].waitForExistence(timeout: 10), "\(closed) isn't listed")
+
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: answers)) as? [String: Any])
+        let searches = try XCTUnwrap(root["searches"] as? [String: [[String: Any]]])
+        root["searches"] = searches.mapValues { $0.filter { $0["title"] as? String != closed } }
+        try JSONSerialization.data(withJSONObject: root).write(to: answers)
+
+        folder.rightClick()
+        let move = app.menuItems["Move to"].firstMatch
+        move.click()
+        move.menuItems["Home"].firstMatch.click()
+        XCTAssertTrue(folder.waitForNonExistence(timeout: 5), "The folder is still in Work")
+        app.typeKey("2", modifierFlags: .control)
+        XCTAssertTrue(waitForSpace("Home"))
+        XCTAssertTrue(mainWindow.buttons[open].waitForExistence(timeout: 10), "The folder came without its pull requests")
+        XCTAssertTrue(mainWindow.buttons[closed].waitForNonExistence(timeout: 10), "The closed pull request is still listed")
     }
 
     func testSignedOutFolderAsksToSignIn() {

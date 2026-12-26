@@ -938,7 +938,7 @@ private struct FavoriteTile: View {
                 ChromiumAudioButton(page: page).padding(2)
             }
         }
-        .modifier(ChromiumTabPreview(tabID: tab.id, title: tab.title, url: tab.url, enabled: drag.held == nil))
+        .modifier(ChromiumTabPreview(tabID: tab.id, page: browser.cachedChromiumPage(for: tab.id), title: tab.title, url: tab.url, enabled: drag.held == nil))
         #else
         activationTile
         #endif
@@ -1054,6 +1054,8 @@ private func place(of aim: SidebarRows.Aim, model: MacModel) -> SidebarRows.Gap?
 
 /// A level of the list, with the held row taken out and the gap open where it would land.
 private struct RowList: View {
+    @Environment(MacModel.self) private var model
+    @Environment(BrowserState.self) private var browser
     @Environment(TileDrag.self) private var drag
     let items: [SidebarItem]
     let parent: String
@@ -1065,6 +1067,21 @@ private struct RowList: View {
         var id: String { if case .row(let item) = self { item.id } else { "sidebar.gap" } }
     }
 
+    /// The open tab's row, or the collapsed group's that holds it.
+    private func isActive(_ item: SidebarItem) -> Bool {
+        let activeID = browser.activeTabID
+        guard item.kind == .folder else { return activeID == item.id || browser.split?.contains(item.id) == true }
+        return !item.isExpanded && model.isGroup(item) && activeID.flatMap(model.item)?.parentID == item.id
+    }
+
+    private func chromiumPage(_ item: SidebarItem) -> ChromiumRowPage? {
+        #if BOAZ_CHROMIUM
+        browser.cachedChromiumPage(for: item.id)
+        #else
+        nil
+        #endif
+    }
+
     private var cells: [Cell] {
         var cells = items.filter { $0.id != drag.held?.tab.id }.map(Cell.row)
         if let gap = drag.gap, gap.parent == parent {
@@ -1074,9 +1091,18 @@ private struct RowList: View {
     }
 
     var body: some View {
+        let parentItem = model.item(parent)
+        let section = parentItem.flatMap(model.container)?.containerKind
         ForEach(cells) { cell in
             switch cell {
-            case .row(let item): ItemRow(item: item, depth: depth, tint: tint)
+            case .row(let item):
+                ItemRow(item: item, depth: depth, tint: tint, section: section,
+                        liveFolder: parentItem?.liveSource == nil ? nil : parentItem, active: isActive(item),
+                        openTabID: item.kind == .tab ? item.id : browser.activeTabID ?? item.id,
+                        focused: browser.activeTabID == item.id,
+                        picked: item.kind == .tab && browser.tabSelection.ids.contains(item.id),
+                        wandered: item.kind == .tab && section != .unpinned && browser.hasWandered(item),
+                        page: item.kind == .tab ? chromiumPage(item) : nil)
             case .gap:
                 RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
                     // Only room, while the drop would go in a folder.
@@ -1397,6 +1423,23 @@ private struct EmptyGroupRow: View {
 
 // MARK: Rows
 
+#if BOAZ_CHROMIUM
+typealias ChromiumRowPage = ChromiumEnginePageAdapter
+#else
+typealias ChromiumRowPage = Never
+#endif
+
+/// A tab's menu, or its selection's. Its own view, so only an open menu follows the library.
+private struct RowTabMenu: View {
+    @Environment(BrowserState.self) private var browser
+    let tab: SidebarItem
+
+    var body: some View {
+        let tabs = browser.selection(around: tab)
+        if tabs.count > 1 { TabSelectionMenu(tabs: tabs) } else { TabMenu(tab: tab) }
+    }
+}
+
 /// A pinned or Today row; folders expand in place. Drop between rows inserts there, on a folder moves inside.
 struct ItemRow: View {
     @Environment(MacModel.self) private var model
@@ -1410,6 +1453,19 @@ struct ItemRow: View {
     let item: SidebarItem
     let depth: Int
     let tint: Color
+    // What a tab's row shows of the window and the library comes from its list. Read here, each would redraw every row
+    // on every change: the library and the open tab are one value each.
+    let section: SidebarItem.ContainerKind?
+    let liveFolder: SidebarItem?
+    /// Drawn as the open tab: it, its Split View companion, or a collapsed group holding it.
+    let active: Bool
+    /// The tab whose site colors the row's selection: its own, or a collapsed group's open tab.
+    let openTabID: String
+    /// The open tab itself.
+    let focused: Bool
+    let picked: Bool
+    let wandered: Bool
+    let page: ChromiumRowPage?
     @State private var hovering = false
     /// The selection is on its way to this row: its ink waits for it, then crossfades.
     @State private var awaitingSelection = false
@@ -1420,12 +1476,14 @@ struct ItemRow: View {
 
     /// This tab's status in its live folder, if it is one of a live folder's tabs.
     private var liveStatus: LiveFolderState.ItemStatus?? {
-        guard item.kind == .tab, let parent = model.item(item.parentID), parent.liveSource != nil else { return nil }
-        return .some(LiveFolderRefresher.shared.state(of: parent)?.items[item.id])
+        guard item.kind == .tab, let liveFolder else { return nil }
+        return .some(LiveFolderRefresher.shared.state(of: liveFolder)?.items[item.id])
     }
 
     /// A folder in Today (`MacModel.isGroup`).
-    private var isGroup: Bool { model.isGroup(item) }
+    private var isGroup: Bool { item.kind == .folder && model.isGroup(item) }
+    /// A pinned or favorite tab: closing it only unloads it.
+    private var pinned: Bool { section == .pinned || section == .favorites }
 
 
     var body: some View {
@@ -1447,14 +1505,7 @@ struct ItemRow: View {
     }
 
     private var row: some View {
-        let activeID = browser.activeTabID
-        // A collapsed group holding the active tab wears its selection.
-        let active = item.kind == .tab ? (activeID == item.id || browser.split?.contains(item.id) == true)
-            : isGroup && !item.isExpanded && activeID.flatMap(model.item)?.parentID == item.id
-        // The tab whose site colors the row's selection: its own, or a collapsed group's open tab.
-        let openTabID = item.kind == .tab ? item.id : activeID ?? item.id
         let inked = active && !awaitingSelection
-        let picked = item.kind == .tab && browser.tabSelection.ids.contains(item.id)
         // A collapsed group's tab count; none for an empty one.
         let collapsedCount = isGroup && !item.isExpanded ? model.sidebar.children(of: item.id).count(where: { $0.kind == .tab }) : 0
         return HStack(spacing: 8) {
@@ -1489,11 +1540,10 @@ struct ItemRow: View {
             // The row's everyday actions in VoiceOver's Actions rotor, not only behind the context menu.
             .accessibilityActions {
                 if item.kind == .tab {
-                    let pinned = model.isPinned(item)
                     Button(pinned ? "Unload" : "Archive") { browser.close(item) }
-                    if browser.canRemove(item) { Button("Remove") { browser.remove(item) } }
+                    if pinned, liveFolder == nil { Button("Remove") { browser.remove(item) } }
                     if !browser.isPrivate(item) {
-                        Button(pinned && !model.isFavorite(item) ? "Unpin Tab" : "Pin Tab") { browser.togglePin(item) }
+                        Button(section == .pinned ? "Unpin Tab" : "Pin Tab") { browser.togglePin(item) }
                         Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
                     }
                     Button("Open in Split View") { browser.openInSplit(item) }
@@ -1506,7 +1556,7 @@ struct ItemRow: View {
                 }
             }
             .help(liveStatus??.detail ?? "")
-            if item.kind == .tab, browser.hasWandered(item) {
+            if wandered {
                 HoverIconButton(symbol: "arrow.uturn.backward", help: "Back to Pinned Page", size: 20) {
                     browser.returnToPinnedPage(item)
                 }
@@ -1514,12 +1564,9 @@ struct ItemRow: View {
                 .transition(.opacity)
             }
             #if BOAZ_CHROMIUM
-            if item.kind == .tab, let page = browser.cachedChromiumPage(for: item.id) {
-                ChromiumAudioButton(page: page)
-            }
+            if let page { ChromiumAudioButton(page: page) }
             #endif
             if hovering, item.kind == .tab {
-                let pinned = model.isPinned(item)
                 HoverIconButton(symbol: pinned ? "minus" : "xmark", help: pinned ? "Unload" : "Archive",
                                 hint: pinned ? "Unload" : model.keyBindings.hint("Archive", .closeTab), size: 20) {
                     browser.close(item)
@@ -1537,7 +1584,7 @@ struct ItemRow: View {
         .anchorPreference(key: OpenTabAnchors.self, value: .bounds) {
             active ? OpenTabAnchors(tabs: [.init(id: item.id, tabID: openTabID, bounds: $0)]) : OpenTabAnchors()
         }
-        .background { wash(picked: picked && activeID != item.id, active: active) }
+        .background { wash(picked: picked && !focused, active: active) }
         // Going along with the one held.
         .opacity(drag.carries(item.id) ? 0.4 : 1)
         .onChange(of: active) { _, active in awaitingSelection = active && !reduceMotion }
@@ -1556,7 +1603,7 @@ struct ItemRow: View {
         }
         .contentShape(Rectangle())
         #if BOAZ_CHROMIUM
-        .modifier(ChromiumTabPreview(tabID: item.id, title: item.title, url: item.url, enabled: item.kind == .tab && drag.held == nil))
+        .modifier(ChromiumTabPreview(tabID: item.id, page: page, title: item.title, url: item.url, enabled: item.kind == .tab && drag.held == nil))
         #endif
         .onHover { inside in withAnimation(SidebarStyle.motion) { hovering = inside } }
         .animation(SidebarStyle.motion, value: active)
@@ -1571,7 +1618,7 @@ struct ItemRow: View {
             if item.kind == .folder {
                 FolderMenu(folder: item) { choosingIcon = true }
             } else {
-                tabMenu
+                RowTabMenu(tab: item)
             }
         }
         .popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item) }
@@ -1585,11 +1632,6 @@ struct ItemRow: View {
         } else if hovering && !active {
             shape.fill(SidebarStyle.hover)
         }
-    }
-
-    @ViewBuilder private var tabMenu: some View {
-        let tabs = browser.selection(around: item)
-        if tabs.count > 1 { TabSelectionMenu(tabs: tabs) } else { TabMenu(tab: item) }
     }
 
     /// What a press does as the button goes down; nil for a folder, or under the command bar.
@@ -1727,7 +1769,7 @@ struct TabMenu: View {
             if !model.isFavorite(tab), !otherSpaces.isEmpty {
                 Menu {
                     ForEach(otherSpaces) { space in
-                        Button(space.title) { withAnimation { model.move(tab, to: space) } }
+                        Button(space.title) { withAnimation { browser.move([tab], to: space) } }
                     }
                 } label: { Label("Move to Space", systemImage: "square.grid.2x2") }
             }
