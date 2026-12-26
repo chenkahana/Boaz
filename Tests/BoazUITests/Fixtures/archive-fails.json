@@ -1,0 +1,26 @@
+{
+  "failsArchiving": true,
+  "spaces": [
+    {
+      "id": "space-work",
+      "name": "Work",
+      "icon": "💼",
+      "palette": "sky",
+      "pinned": [],
+      "folders": [],
+      "today": [
+        {
+          "id": "today-a",
+          "title": "Tab A",
+          "url": "data:text/html,<title>Tab A</title><h1>Tab A</h1>"
+        },
+        {
+          "id": "today-b",
+          "title": "Tab B",
+          "url": "data:text/html,<title>Tab B</title><h1>Tab B</h1>"
+        }
+      ]
+    }
+  ],
+  "favorites": []
+}

@@ -113,6 +113,50 @@ struct LibraryTests {
         #expect(try await store.historySuggestions(matching: "example").map(\.title) == ["b 5", "c 3", "a 2"])
     }
 
+    /// The same 200,000 visits (#336), against the query suggestions used to run.
+    @Test func suggestionsStayQuickInALongHistory() async throws {
+        let store = try BoazStore.inMemory()
+        try await store.writer.write { db in
+            try db.execute(sql: """
+                WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200000)
+                INSERT INTO historyVisit (id, profileID, url, title, visitedAt)
+                SELECT 'v' || i, 'p1', 'https://site.test/page/' || (i % 50000),
+                       CASE WHEN i % 40000 = 7 THEN 'needle ' ELSE 'common ' END || i,
+                       strftime('%Y-%m-%d %H:%M:%f', 1700000000 + i, 'unixepoch') FROM n
+                """)
+        }
+        func old(_ query: String) async throws -> [HistoryVisit] {
+            try await store.writer.read { db in
+                try HistoryVisit.fetchAll(db, sql: """
+                    SELECT id, profileID, url, title, MAX(visitedAt) AS visitedAt FROM historyVisit
+                    WHERE url LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\'
+                    GROUP BY url ORDER BY visitedAt DESC LIMIT 5
+                    """, arguments: ["%\(query)%", "%\(query)%"])
+            }
+        }
+        for query in ["common", "needle"] {
+            let clock = ContinuousClock()
+            var before: [HistoryVisit] = [], after: [HistoryVisit] = []
+            let slow = try await clock.measure { before = try await old(query) }
+            let quick = try await clock.measure { after = try await store.historySuggestions(matching: query) }
+            print("#336 200,000 visits, '\(query)': before \(slow), after \(quick)")
+            #expect(after.count == 5)
+            #expect(after.map(\.id) == before.map(\.id))
+            // A rare word still reads the whole history, so only the common one has to be far quicker.
+            if query == "common" { #expect(quick * 10 < slow) }
+        }
+    }
+
+    @Test func deletedPagesMatchOpenOnesWithoutTheirFragment() {
+        let open = URL(string: "https://example.com/a#part")!, other = URL(string: "https://example.com/b")!
+        let page = HistoryDeletion(profileID: "p1", urls: ["https://example.com/a"]).pageMatcher()
+        #expect(page(open) && !page(other))
+        let range = Date.distantPast..<Date.distantFuture
+        #expect(HistoryDeletion(profileID: "p1", range: range).pageMatcher()(other))
+        let ranged = HistoryDeletion(profileID: "p1", range: range, rangeURLs: ["https://example.com/a#top"]).pageMatcher()
+        #expect(ranged(open) && !ranged(other))
+    }
+
     @Test func recordVisitCoalescesWithinTenMinutes() async throws {
         let store = try BoazStore.inMemory()
         let url = URL(string: "https://example.com")!

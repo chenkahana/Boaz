@@ -132,4 +132,22 @@ final class TabSelectionUITests: BoazUITestCase {
         XCTAssertTrue(row("Reading List").waitForNonExistence(timeout: 5), "The folder is still in Work")
         XCTAssertEqual(today(), [], "Its tabs are still in Work")
     }
+
+    /// The Archive couldn't be written (#338): a tab closed in the background stays listed, and the toast says why.
+    func testTabStaysListedWhenArchivingFails() {
+        launch(fixture: "archive-fails", arguments: ["-BoazUITestToastSeconds", "30"])
+        XCTAssertTrue(waitForSpace("Work"), "The fixture never seeded")
+        XCTAssertTrue(row("Tab B").waitForExistence(timeout: 5))
+        click("Tab B")
+        XCTAssertTrue(waitFor(["Tab B"], picked))
+        click("Tab A")
+        XCTAssertTrue(waitFor(["Tab A"], picked))
+
+        row("Tab B").rightClick()
+        app.menuItems["Archive Tab"].firstMatch.click()
+        XCTAssertTrue(element("screen.toast").staticTexts["Couldn't archive this tab. Try again."].waitForExistence(timeout: 5),
+                      "Nothing says the tab wasn't archived")
+        XCTAssertFalse(row("Tab B").waitForNonExistence(timeout: 3), "The tab left the sidebar without being archived")
+        XCTAssertEqual(today(), ["Tab A", "Tab B"])
+    }
 }

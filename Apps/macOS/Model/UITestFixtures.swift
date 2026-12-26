@@ -1,5 +1,6 @@
 import BoazKit
 import Foundation
+import SQLite3
 
 /// Seeds a fresh store from the JSON fixture named by `BOAZ_UITEST_FIXTURES` (`UITestMode.fixturesURL`), so
 /// BoazUITests always sees the same library. Inert unless UI test mode is active; see `Tests/BoazUITests/Fixtures`.
@@ -52,6 +53,8 @@ enum UITestFixtures {
         var favorites: [Tab]?
         var archived: [ArchivedFixture]?
         var history: [HistoryFixture]?
+        /// Every archive write fails once the library is seeded, as on a full disk.
+        var failsArchiving: Bool?
     }
 
     private static let profileID = "fixture-default"
@@ -120,6 +123,17 @@ enum UITestFixtures {
             store.recordVisit(profileID: profileID, url: historyURL, title: entry.title, at: visitedAt)
         }
         if !historyFixtures.isEmpty { await store.waitForQueuedWrites() }
+        if root.failsArchiving == true { failArchiving() }
+    }
+
+    private static func failArchiving() {
+        guard let path = UITestMode.storeDirectory?.appendingPathComponent("Boaz/boaz.sqlite").path else { return }
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        guard sqlite3_open(path, &database) == SQLITE_OK, sqlite3_exec(database, """
+            CREATE TRIGGER uitest_fail_archive BEFORE INSERT ON archiveItem
+            BEGIN SELECT RAISE(ABORT, 'UI test: disk full'); END
+            """, nil, nil, nil) == SQLITE_OK else { fatalError("The archive can't be made to fail") }
     }
 
     private static func appendTabs(_ tabs: [Tab], profileID: String, spaceID: String?, parentID: String?, deviceID: String?,
