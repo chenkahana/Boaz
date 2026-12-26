@@ -647,6 +647,22 @@ final class MacModel {
         return tab
     }
 
+    /// `newTab` for several links at once, the last one on top. One change to the sidebar and the library: a change
+    /// per link redraws the window for each.
+    func newTabs(_ links: [(url: URL, space: Space)]) -> [SidebarItem] {
+        var tops: [String: Double] = [:]
+        let tabs = links.compactMap { url, space -> SidebarItem? in
+            guard let box = sidebar.container(.unpinned, in: space.id) else { return nil }
+            let position = tops[box.id].map { $0 - 1 } ?? newTabPosition(in: box.id, below: nil)
+            tops[box.id] = position
+            return SidebarItem(id: UUID().uuidString, spaceID: space.id, profileID: space.profileID, parentID: box.id,
+                               kind: .tab, title: url.host(), url: url, position: position, lastActiveAt: .now,
+                               deviceID: deviceID)
+        }
+        if !tabs.isEmpty { commit(tabs) }
+        return tabs
+    }
+
     /// The user's iPhones, iPads and other Macs, for Send to Your Devices.
     var otherDevices: [Device] { sidebar.devices.filter { $0.id != deviceID } }
 
