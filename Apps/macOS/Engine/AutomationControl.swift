@@ -139,6 +139,12 @@ final class AutomationControl {
     private var browsers: () -> [BrowserState] = { [] }
     private var quit: () -> Void = {}
     private var openPrivate: (URL) async -> Void = { _ in }
+    /// Tabs whose ids are given out but which aren't open yet (`openSoon`).
+    private var queued: [(id: String, url: URL, spaceID: String)] = []
+    private var opening: Task<Void, Never>?
+    /// Queued tabs open once no more have come for this long, or after the limit while they keep coming.
+    private static let burstPause = Duration.milliseconds(50)
+    private static let burstLimit = Duration.seconds(1)
 
     private var channel: String? { Bundle.main.object(forInfoDictionaryKey: "BoazDistributionChannel") as? String }
     private var automationReady: Bool { ChromiumAutomation.shared.status?.state == .ready }
@@ -287,6 +293,41 @@ final class AutomationControl {
         ["id": tab.id, "url": tab.url?.absoluteString ?? "", "title": tab.title ?? "", "selected": tab.id == active]
     }
 
+    /// Opens `url` with the tabs that come right after it, in one change with the last one shown, so a client that opens
+    /// many isn't kept waiting while the window redraws and loads a page for each. Returns the tab's id.
+    private func openSoon(_ url: URL, in spaceID: String) -> String {
+        let id = UUID().uuidString
+        queued.append((id, url, spaceID))
+        if opening == nil {
+            opening = Task {
+                let deadline = ContinuousClock.now + Self.burstLimit
+                var held: Int
+                repeat {
+                    held = queued.count
+                    try? await Task.sleep(for: Self.burstPause)
+                } while queued.count > held && ContinuousClock.now < deadline && !Task.isCancelled
+                if !Task.isCancelled { openQueued() }
+            }
+        }
+        return id
+    }
+
+    private func openQueued() {
+        opening?.cancel()
+        opening = nil
+        let model = MacModel.shared
+        var links: [(url: URL, space: Space)] = []
+        var ids: [String] = []
+        for tab in queued {
+            guard let space = model.space(tab.spaceID) else { continue }
+            links.append((tab.url, space))
+            ids.append(tab.id)
+        }
+        queued = []
+        guard let last = model.newTabs(links, ids: ids).last else { return }
+        browsers().first { !$0.isIncognito }?.activate(last)
+    }
+
     private func handle(_ line: Data) async -> (Data, (@MainActor @Sendable () -> Void)?) {
         func failure(_ message: String) -> (Data, (@MainActor @Sendable () -> Void)?) {
             (AutomationControlProtocol.reply(["ok": false, "error": message]), nil)
@@ -294,6 +335,8 @@ final class AutomationControl {
         guard source != nil, automationReady else { return failure("Local Automation is not running") }
         let command: AutomationControlProtocol.Command
         do { command = try AutomationControlProtocol.parse(line) } catch { return failure(error.message) }
+        // Every other command finds the tabs opened before it.
+        if case .open = command {} else { openQueued() }
         if command == .quit {
             // The ⌘Q path, so the saved windows restore on the next launch as they do for a user.
             return (AutomationControlProtocol.reply(["ok": true]), { AutomationControl.shared.quit() })
@@ -362,8 +405,9 @@ final class AutomationControl {
         let model = browser.model
         switch command {
         case let .open(url, space):
-            if let space {
+            if let space, space != browser.spaceID {
                 guard model.space(space) != nil else { return failure("No space \(space)") }
+                openQueued()
                 browser.switchSpace(to: space)
                 // The switch waits for the space's profile to start the first time.
                 for _ in 0..<100 where browser.spaceID != space { try? await Task.sleep(for: .milliseconds(100)) }
@@ -372,9 +416,7 @@ final class AutomationControl {
             guard let current = browser.currentSpace else { return failure("No space is open") }
             BurstStages.begin("ControlOpen")
             defer { BurstStages.end() }
-            let before = Set(model.todayTabs(in: current).map(\.id))
-            browser.openTab(url)
-            let opened = model.todayTabs(in: current).first { !before.contains($0.id) }?.id
+            let opened = model.sidebar.container(.unpinned, in: current.id).map { _ in openSoon(url, in: current.id) }
             return (AutomationControlProtocol.reply(["ok": true, "tab": opened ?? NSNull(), "space": current.id]), nil)
         default:
             return failure("Unreachable")

@@ -663,15 +663,16 @@ final class MacModel {
     }
 
     /// `newTab` for several links at once, the last one on top. One change to the sidebar and the library: a change
-    /// per link redraws the window for each.
-    func newTabs(_ links: [(url: URL, space: Space)]) -> [SidebarItem] {
+    /// per link redraws the window for each. `ids`: the tabs' ids, one per link, when they are already given out.
+    func newTabs(_ links: [(url: URL, space: Space)], ids: [String]? = nil) -> [SidebarItem] {
         var tops: [String: Double] = [:]
-        let tabs = links.compactMap { url, space -> SidebarItem? in
+        let tabs = links.enumerated().compactMap { index, link -> SidebarItem? in
+            let (url, space) = link
             guard let box = sidebar.container(.unpinned, in: space.id) else { return nil }
             let position = tops[box.id].map { $0 - 1 } ?? newTabPosition(in: box.id, below: nil)
             tops[box.id] = position
-            return SidebarItem(id: UUID().uuidString, spaceID: space.id, profileID: space.profileID, parentID: box.id,
-                               kind: .tab, title: url.host(), url: url, position: position, lastActiveAt: .now,
+            return SidebarItem(id: ids?[index] ?? UUID().uuidString, spaceID: space.id, profileID: space.profileID,
+                               parentID: box.id, kind: .tab, title: url.host(), url: url, position: position, lastActiveAt: .now,
                                deviceID: deviceID)
         }
         if !tabs.isEmpty { commit(tabs) }

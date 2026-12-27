@@ -155,7 +155,8 @@ class Control:
 
     def open(self, url, space=None, private=False):
         """Opens `url` as a new Today tab in `space` (default: the current one), or with `private` as a tab in the
-        Incognito window (opening one if none is open); returns the new tab's id."""
+        Incognito window (opening one if none is open); returns the new tab's id. Tabs opened one right after
+        another appear together, with only the last one shown and loaded; the next other command finds them all."""
         extra = {"private": True} if private else ({"space": space} if space else {})
         return self.call("open", url=url, **extra)["tab"]
 
