@@ -322,6 +322,12 @@ def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer,
             for name, value in _burst(app, root, options, pages, route).items()}
 
 
+def shown_waits(waits: list[float]) -> dict:
+    """The longest waits of the app's own test events, and how many went over 100 and 250 ms."""
+    return {"longest": [round(wait) for wait in sorted(waits, reverse=True)[:8]],
+            "over_100": sum(wait > 100 for wait in waits), "over_250": sum(wait > 250 for wait in waits)}
+
+
 def stages(report: Path, began: float) -> dict:
     """What `BurstStages` wrote about the burst that began at `began` (`time.time()`): the main thread's working time by
     stage, and its longest stretches. Instants are milliseconds from the start of the burst."""
@@ -340,6 +346,7 @@ def stages(report: Path, began: float) -> dict:
             all_["first"] = min(all_["first"], one["first"])
     for one in found.values():
         one["first"], one["last"] = one["first"] - began, one["last"] - began
+    waits = [wait for line in lines for due, wait in line.get("inputs", []) if due + wait >= began]
     busy = sum(turn["length"] for turn in turns)
     named: Counter = Counter()
     for turn in turns:
@@ -350,6 +357,7 @@ def stages(report: Path, began: float) -> dict:
 
     longest = sorted(turns, key=lambda turn: -turn["length"])[:6]
     return {"turns": len(turns), "busy": shown(busy), "draw": shown(sum(turn["draw"] for turn in turns)),
+            "probes": sum(line.get("probes", 0) for line in lines), "input_waits": shown_waits(waits),
             "in_stages": shown(dict(named.most_common())), "stages": shown(found),
             "longest_turns": [shown({**turn, "start": turn["start"] - began}) for turn in longest]}
 
@@ -391,6 +399,7 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
         else:
             for url in urls:
                 control.open(url)
+        probe = dict.fromkeys(("input_longest_ms", "input_over_100", "input_over_250"))
         sent = time.monotonic() - began
         longest, left, behind = 0.0, None, None
         # A frozen window holds up this answer too, so it counts as a hold.
@@ -406,8 +415,14 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
         asked = [first_asked[path] for url in urls if (path := "/" + url.rsplit("/", 1)[1]) in first_asked]
         if "-BoazBurstStages" in options:
             time.sleep(3)
-            print(f"STAGES {root.name} {route} {json.dumps(stages(report, clock))}", flush=True)
-        return {"sent_ms": ms(sent), "all_listed_ms": ms(listed), "answers_ms": ms(quiet),
+            found = stages(report, clock)
+            print(f"STAGES {root.name} {route} {json.dumps(found)}", flush=True)
+            # Too few test events handled means the probe didn't run, not that nothing waited.
+            if found["probes"] >= 50:
+                waited = found["input_waits"]
+                probe = {"input_longest_ms": max(waited["longest"], default=0), "input_over_100": waited["over_100"],
+                         "input_over_250": waited["over_250"]}
+        return {**probe, "sent_ms": ms(sent), "all_listed_ms": ms(listed), "answers_ms": ms(quiet),
                 "longest_hold_ms": ms(max(longest, hold)), "missing_when_sent": behind, "missing_after_90_s": left,
                 "pages_loaded": len(asked), "first_page_asked_ms": ms(min(asked) - clock) if asked else None}
     finally:
@@ -494,11 +509,13 @@ def summary(rounds: dict[str, list[dict]]) -> dict:
     result: dict = {}
     for name in rounds["released"][0]:
         taken = {arm: [one.get(name) for one in each] for arm, each in rounds.items()}
-        if not all(isinstance(value, (int, float)) for values in taken.values() for value in values):
+        taken = {arm: values for arm, values in taken.items() if all(isinstance(value, (int, float)) for value in values)}
+        if not taken:
             continue
         entry: dict = {arm: {"median": round(statistics.median(values), 1), "min": min(values), "max": max(values)}
                        for arm, values in taken.items()}
-        for arm, base in (("branch", "released"), ("signposts", "branch"), ("whole", "released"), ("branch", "whole")):
+        for arm, base in (("branch", "released"), ("signposts", "branch"), ("signposts", "old"), ("whole", "old"),
+                          ("small", "old"), ("signposts", "whole"), ("small", "signposts")):
             if arm in taken and base in taken:
                 gaps = [round(a - b, 1) for a, b in zip(taken[arm], taken[base])]
                 entry[f"{arm} - {base}"] = {"median": round(statistics.median(gaps), 1), "rounds": gaps,
@@ -530,7 +547,9 @@ def main() -> None:
         branch = perf.stage_isolated_copy(dmg, root / "app-branch")
         use_library(branch, args.ui_library)
         arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"]),
-                 "whole": (branch, ["-BoazLinkSlice", "10000"])}
+                 "old": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000", "-BoazLinksAtOnce", "YES"]),
+                 "whole": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000"]),
+                 "small": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10"])}
     before, preferences = perf.run_precheck_guards(released)
     results: dict = {"build": args.dmg_tag, "machine": machine(), "started": datetime.now(timezone.utc).isoformat(), "rows": {}}
     failed = []

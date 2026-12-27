@@ -402,10 +402,11 @@ final class MacModel {
             while !pendingExternalURLs.isEmpty {
                 let deadline = ContinuousClock.now + Self.linkBurstLimit
                 var held: Int
-                repeat {
+                // Benchmark only: `-BoazLinksAtOnce YES` opens what is there, as 0.5.31 does.
+                if !UserDefaults.standard.bool(forKey: "BoazLinksAtOnce") { repeat {
                     held = pendingExternalURLs.count
                     try? await Task.sleep(for: Self.linkBurstPause)
-                } while pendingExternalURLs.count > held && ContinuousClock.now < deadline
+                } while pendingExternalURLs.count > held && ContinuousClock.now < deadline }
                 let pending = pendingExternalURLs
                 pendingExternalURLs = []
                 await openPending(pending)

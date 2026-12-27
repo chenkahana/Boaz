@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Where the time of a burst of new tabs goes (#334), for `Tools/perf/bench.py`. Off unless the app is launched with
@@ -16,6 +17,12 @@ enum BurstStages {
     private static var turn: Turn?
     private static var drawing: Double?
     private static var latest = 0.0
+    /// How long input waits: an event of our own through the app's event queue, as a click takes, one every 10 ms.
+    private static var inputs: [[Double]] = []
+    private static var probes = 0
+    private static var probeDue = 0.0
+    private static var monitor: Any?
+    private static let probeMark = 0xB0A2
 
     nonisolated static var now: Double { Date().timeIntervalSince1970 * 1000 }
 
@@ -80,6 +87,29 @@ enum BurstStages {
             MainActor.assumeIsolated { writeIfQuiet() }
         }
         RunLoop.main.add(timer, forMode: .common)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .applicationDefined) { event in
+            guard event.data1 == probeMark else { return event }
+            let waited = now - probeDue
+            probes += 1
+            if waited >= 16 { inputs.append([probeDue, waited]) }
+            probe()
+            return nil
+        }
+        probe()
+    }
+
+    /// From when the event was due, so a main thread too busy to send it counts too.
+    private static func probe() {
+        probeDue = now + 10
+        let timer = Timer(timeInterval: 0.01, repeats: false) { _ in
+            MainActor.assumeIsolated {
+                guard let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0,
+                                                     windowNumber: 0, context: nil, subtype: 0, data1: probeMark, data2: 0)
+                else { return }
+                NSApp.postEvent(event, atStart: false)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private static func observe(_ activity: CFRunLoopActivity, order: CFIndex, _ work: @escaping @MainActor () -> Void) {
@@ -95,7 +125,10 @@ enum BurstStages {
             "stages": stages.mapValues { ["count": Double($0.count), "total": $0.total, "own": $0.own, "longest": $0.longest,
                                           "first": $0.first, "last": $0.last] },
             "turns": turns.map { ["start": $0.start, "length": $0.length, "draw": $0.draw, "own": $0.own] as [String: Any] },
+            "inputs": inputs, "probes": probes,
         ]
+        inputs = []
+        probes = 0
         stages = [:]
         turns = []
         guard var data = try? JSONSerialization.data(withJSONObject: line) else { return }
