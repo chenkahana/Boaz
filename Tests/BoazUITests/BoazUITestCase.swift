@@ -23,8 +23,9 @@ class BoazUITestCase: XCTestCase {
     }
 
     /// Launches the app for a test. `fixture` names a JSON file in `Fixtures/` (without its extension), copied
-    /// into the test bundle's resources. `arguments`/`environment` are merged in on top of the test-mode defaults.
-    func launch(fixture: String = "standard", appearance: Appearance = .light,
+    /// into the test bundle's resources; `generated` is a fixture the test wrote itself. `arguments`/`environment` are
+    /// merged in on top of the test-mode defaults.
+    func launch(fixture: String = "standard", generated: URL? = nil, appearance: Appearance = .light,
                environment: [String: String] = [:], arguments: [String] = []) {
         self.appearance = appearance
 
@@ -37,7 +38,7 @@ class BoazUITestCase: XCTestCase {
         app = application
 
         let bundle = Bundle(for: Self.self)
-        guard let fixtureURL = bundle.url(forResource: fixture, withExtension: "json", subdirectory: "Fixtures")
+        guard let fixtureURL = generated ?? bundle.url(forResource: fixture, withExtension: "json", subdirectory: "Fixtures")
             ?? bundle.url(forResource: fixture, withExtension: "json") else {
             XCTFail("Missing fixture '\(fixture)'; add Tests/BoazUITests/Fixtures/\(fixture).json")
             return

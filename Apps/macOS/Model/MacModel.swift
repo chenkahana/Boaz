@@ -207,6 +207,7 @@ final class MacModel {
         while !Task.isCancelled {
             do {
                 for try await snapshot in store.sidebarUpdates() {
+                    PerformanceSignposts.untilDrawn("LibraryUpdate")
                     failures = 0
                     snapshots += 1
                     let removed = sidebar.profiles.filter { old in
