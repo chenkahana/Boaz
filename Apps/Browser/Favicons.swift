@@ -89,13 +89,14 @@ final class Favicons {
 
     /// For `page.callJavaScript`, which runs this as a function BODY (no implicit return, and no outer
     /// `(function(){...})()` wrapper — see the note on `Reader.lengthEstimateScript`). Picks the
-    /// `link[rel~=icon]` / `apple-touch-icon` with the largest declared `sizes`.
+    /// `link[rel~=icon]` / `apple-touch-icon` with the largest declared `sizes`, passing over SVG icons, which don't
+    /// decode as bitmaps on every platform.
     static let discoveryScript = """
     var links = document.querySelectorAll("link[rel~='icon'], link[rel~='apple-touch-icon']");
     var best = null, bestSize = 0;
     for (var i = 0; i < links.length; i++) {
       var href = links[i].getAttribute('href');
-      if (!href) continue;
+      if (!href || /svg/i.test(links[i].getAttribute('type') || '') || /\\.svg([?#]|$)/i.test(href)) continue;
       var rel = (links[i].getAttribute('rel') || '').toLowerCase();
       var match = (links[i].getAttribute('sizes') || '').match(/(\\d+)x(\\d+)/);
       var size = match ? parseInt(match[1], 10) : (rel.indexOf('apple-touch-icon') !== -1 ? 180 : 32);
@@ -107,6 +108,8 @@ final class Favicons {
     /// Observed per host, so an icon arriving redraws only the tiles showing that site.
     @ObservationIgnored private let resolved = ObservedDictionary<String, Favicon>()
 
+    /// Hosts of the pages tabs have opened, which name their icons themselves (`learn`).
+    @ObservationIgnored private var opened: Set<String> = []
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var negativeCache: [String: Date] = [:]
     @ObservationIgnored private let diskDirectory: URL?
@@ -135,7 +138,8 @@ final class Favicons {
 
     /// Kicks off a lookup for `url`'s host if nothing is cached, already in flight, or recently failed.
     /// Checks disk before spending a network round trip, then tries `apple-touch-icon.png` and
-    /// `favicon.ico` directly, then the icons `url`'s page names in its markup if those are missing or small. Safe to call on every render — it no-ops once a result (or a miss) is known.
+    /// `favicon.ico` directly, then the icons `url`'s page names in its markup if those are missing or small and no tab
+    /// has opened a page there. Safe to call on every render — it no-ops once a result (or a miss) is known.
     /// In private browsing it only reads what's already cached: no request goes out and nothing is written,
     /// so private hosts leave no trace on disk.
     func request(_ url: URL?, isPrivate: Bool = false) {
@@ -154,7 +158,9 @@ final class Favicons {
             if let onDisk, onDisk.image.width >= 32 { return }
             var icon = await self.fetchWellKnownIcon(host: host)
             // A page never opened here (a tab picked from the Mac's sidebar, say) names its icon only in its markup.
-            if icon.map({ $0.image.width < 64 }) ?? true, let url, let declared = await self.fetchDeclaredIcon(of: url),
+            // One a tab has opened reports it as it loads (`learn`): fetching it here would load it twice.
+            if icon.map({ $0.image.width < 64 }) ?? true, !self.opened.contains(host), let url,
+               let declared = await self.fetchDeclaredIcon(of: url),
                declared.image.width > icon?.image.width ?? 0 {
                 icon = declared
             }
@@ -162,8 +168,14 @@ final class Favicons {
                 if onDisk == nil { self.negativeCache[host] = .now }
                 return
             }
-            if icon.image.width > onDisk?.image.width ?? 0 { self.keep(icon, for: host) }
+            // The page may have named a sharper one meanwhile (`learn`).
+            if icon.image.width > self.resolved[host]?.image.width ?? 0 { self.keep(icon, for: host) }
         }
+    }
+
+    /// A tab, not a private one, opened the page at `url`: its site's icon comes from the page (`learn`).
+    func pageOpened(at url: URL?) {
+        if let host = Self.hostKey(url) { opened.insert(host) }
     }
 
     /// Called from the page-load-finished hooks with the icon URL scraped from the loaded page's markup.

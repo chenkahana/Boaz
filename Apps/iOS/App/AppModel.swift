@@ -494,6 +494,7 @@ final class AppModel {
             }
         }
         pages[tab.id] = page
+        if !tabIsPrivate { Favicons.shared.pageOpened(at: tab.url) }
         navigationTasks[tab.id] = followNavigations(of: page, tabID: tab.id)
         if let state = pageStates(tabIsPrivate)[tab.id], tab.url?.isSamePage(as: state.url) == true {
             armRestore(state, for: tab.id)
