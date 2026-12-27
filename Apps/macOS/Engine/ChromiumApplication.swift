@@ -243,6 +243,7 @@ private final class ChromiumApplication: NSObject {
         }
         runtime.externalURLs = { [weak self] urls in
             guard let self else { return }
+            MainThreadSamples.start()
             BurstStages.count("LinksReceived")
             externalURLBatches.append(urls)
             drainExternalURLs()

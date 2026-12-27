@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import statistics
 import subprocess
@@ -33,7 +34,7 @@ import perf
 COUNTS = (10, 50, 150)
 #: Rounds that must all agree: by chance, six do for one difference in 32.
 ROUNDS = 6
-ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "links", "fetches", "map")
+ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "links", "why", "fetches", "map")
 #: A count and a live page, not timings to compare: the first round is enough.
 ONCE = ("fetches", "map")
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
@@ -201,6 +202,87 @@ def footprint(app: Path) -> dict:
             "processes": len(snapshot["per_process"])}
 
 
+# MARK: Where a burst's time goes
+
+DRAWS = re.compile(r"ViewGraph|GraphHost|NSHostingView|CA::|NSDisplayCycle|layoutSubtree|layoutIfNeeded|displayIfNeeded|updateConstraints")
+LOOP = re.compile(r"^(__CFRunLoop|__CFRUNLOOP_IS|_CFRunLoopRun|CFRunLoopRun|RunCurrentEventLoop)")
+
+
+def named_frames(pid: int, addresses: list[str]) -> dict[str, tuple[str, str]]:
+    """Each address's (image, symbol), by `atos` on the running app."""
+    names: dict[str, tuple[str, str]] = {}
+    for at in range(0, len(addresses), 2000):
+        part = addresses[at:at + 2000]
+        said = subprocess.run(["atos", "-p", str(pid), *(f"0x{a}" for a in part)], capture_output=True, text=True, timeout=300)
+        lines = said.stdout.splitlines()
+        if len(lines) != len(part):
+            raise RuntimeError(f"atos named {len(lines)} of {len(part)}: {said.stderr[:300]}")
+        for address, line in zip(part, lines):
+            match = re.match(r"(.*?)\s+\(in ([^)]*)\)(?: \+ (\d+))?", line)
+            symbol, image = (match[1], match[2]) if match else (line, "?")
+            names[address] = (image, f"{symbol}+{match[3]}" if match and symbol == "ChromeMain" else symbol)
+    return names
+
+
+def kind(image: str, symbol: str) -> str:
+    if "libBoaz" in image or image.startswith("Boaz"):
+        return "Boaz"
+    if "Chromium" in image:
+        return "Chromium"
+    return "drawing" if DRAWS.search(symbol) else ""
+
+
+def why(pid: int, report: Path, began: float) -> dict:
+    """Milliseconds of the main thread's work, by who called whom under the run loop, and by function (with everything
+    it called). `began` is the burst's start in `time.time()`."""
+    taken = []
+    for line in report.read_text().splitlines():
+        at, *frames = line.split()
+        taken.append((float(at) - began * 1000, frames))
+    names = named_frames(pid, sorted({frame for _, frames in taken for frame in frames}))
+    chains: Counter = Counter()
+    windows: dict[int, Counter] = {}
+    functions: Counter = Counter()
+    waiting = 0.0
+    for i, (at, frames) in enumerate(taken):
+        spent = min(taken[i + 1][0] - at, 25) if i + 1 < len(taken) else 1
+        stack = [names[frame] for frame in frames]
+        loop = next((n for n, (_, symbol) in enumerate(stack) if LOOP.match(symbol)), len(stack))
+        if stack and stack[0][1].startswith(WAITS) and loop <= 5:
+            waiting += spent
+            continue
+        inside = stack[:loop]
+        chain: list[str] = []
+        for image, symbol in reversed(inside):
+            if (one := kind(image, symbol)) and (not chain or chain[-1] != one):
+                chain.append(one)
+        label = " > ".join(chain[:4]) or "system"
+        chains[label] += spent
+        windows.setdefault(int(at // 100) * 100, Counter())[label] += spent
+        for name in {f"{symbol} ({image})" for image, symbol in inside}:
+            functions[name] += spent
+    return {"samples": len(taken), "waiting": waiting, "chains": chains, "windows": windows, "functions": functions}
+
+
+def shown_why(launches: list[dict]) -> str:
+    """The mean of the launches, and each launch's milliseconds for the chains."""
+    count = len(launches)
+    out = [f"WHY samples {[one['samples'] for one in launches]} waiting {[round(one['waiting']) for one in launches]}"]
+    chains = sum((one["chains"] for one in launches), Counter())
+    out += [f"WHY chain {total / count:7.1f} ms {[round(one['chains'][label]) for one in launches]} {label}"
+            for label, total in chains.most_common(20)]
+    for at in sorted({at for one in launches for at in one["windows"]}):
+        window = sum((one["windows"].get(at, Counter()) for one in launches), Counter())
+        parts = ", ".join(f"{label} {total / count:.0f}" for label, total in window.most_common(5))
+        out.append(f"WHY at {at:5} ms: {parts}")
+    functions = sum((one["functions"] for one in launches), Counter())
+    out += [f"WHY boaz {total / count:7.1f} ms {name[:170]}"
+            for name, total in functions.most_common() if "libBoaz" in name and total / count >= 1][:70]
+    out += [f"WHY else {total / count:7.1f} ms {name[:170]}"
+            for name, total in functions.most_common() if "libBoaz" not in name and total / count >= 6][:140]
+    return "\n".join(out)
+
+
 # MARK: Launch
 
 def launch(app: Path, root: Path, options: list[str]) -> dict:
@@ -364,7 +446,7 @@ def stages(report: Path, began: float) -> dict:
 
 
 def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, route: str,
-           profiled: bool = False) -> dict:
+           profiled: bool = False, explained: list | None = None) -> dict:
     """`profiled` prints what the app's threads did over the burst's first ten seconds: its timings don't count."""
     home = root / f"homes/burst-{route}"
     perf.seed_home(home, today_tabs=1, route_host=BURST_HOST)
@@ -372,6 +454,9 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
     report = root / f"stages-{route}.jsonl"
     if "-BoazPerformanceSignposts" in options:
         options = [*options, "-BoazBurstStages", str(report)]
+    samples = root / f"samples-{route}.txt"
+    if explained is not None:
+        options = [*options, "-BoazMainSamples", str(samples)]
     pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
     try:
         control = perf._automation_client().Control(pid, timeout=120)
@@ -411,6 +496,13 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
             behind = left if behind is None else behind
             time.sleep(0.02)
         listed = time.monotonic() - began
+        if explained is not None:
+            # Nothing else is asked of the app until the samples are in.
+            for _ in range(200):
+                if samples.exists():
+                    break
+                time.sleep(0.1)
+            explained.append(why(pid, samples, clock))
         quiet, hold = settle(control, began, quiet=1, limit=120)
         # The burst's own pages: how many tabs really loaded, and when the first asked its server.
         asked = [first_asked[path] for url in urls if (path := "/" + url.rsplit("/", 1)[1]) in first_asked]
@@ -574,6 +666,16 @@ def main() -> None:
             rounds: dict[str, list[dict]] = {arm: [] for arm in arms}
             # One row that can't be measured doesn't lose the others, but the run still fails.
             try:
+                if row == "why":
+                    app, options = arms["whole"]
+                    explained: list[dict] = []
+                    for turn in range(args.rounds):
+                        where = root / f"why-links-{turn}"
+                        where.mkdir(parents=True, exist_ok=True)
+                        print(f"ROUND {turn} why {json.dumps(_burst(app, where, options, pages, 'links', explained=explained))}", flush=True)
+                        shutil.rmtree(where / "homes", ignore_errors=True)
+                    print(shown_why(explained), flush=True)
+                    continue
                 for turn in range(1 if row in ONCE else args.rounds):
                     order = list(arms)[turn % len(arms):] + list(arms)[:turn % len(arms)]
                     for arm in order:
