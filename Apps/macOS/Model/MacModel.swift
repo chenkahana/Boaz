@@ -492,6 +492,10 @@ final class MacModel {
         if !isQuitting { saveOpenWindows() }
     }
 
+    /// Whether the user defaults are changing only because `saveOpenWindows` writes there, on every tab switch: no
+    /// setting changed.
+    @ObservationIgnored private(set) var isSavingOpenWindows = false
+
     /// Saves the open main windows, back to front, for the next launch.
     func saveOpenWindows() {
         // Until every saved window is back, the list on disk is still the one to restore.
@@ -508,6 +512,8 @@ final class MacModel {
                                minimized: $0.window?.isMiniaturized,
                                devToolsDockSide: $0.devToolsDockSide,
                                devToolsLastDockSide: $0.devToolsLastDockSide) }
+        isSavingOpenWindows = true
+        defer { isSavingOpenWindows = false }
         UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: SavedWindow.key)
     }
 
