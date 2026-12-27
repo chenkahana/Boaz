@@ -33,7 +33,7 @@ import perf
 COUNTS = (10, 50, 150)
 #: Rounds that must all agree: by chance, six do for one difference in 32.
 ROUNDS = 6
-ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "fetches", "map")
+ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "selection", "fetches", "map")
 #: A count and a live page, not timings to compare: the first round is enough.
 ONCE = ("fetches", "map")
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
@@ -42,6 +42,8 @@ FRAME = 0.016
 #: Links opened at once in the burst row (#334), at a host Chromium itself takes to be this Mac.
 BURST = 150
 BURST_HOST = "burst.localhost"
+#: Tabs switched through without waiting in the selection row.
+QUICK = 30
 MAP_PAGE = "https://www.yad2.co.il/realestate/map"
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Perf {label}</title></head><body>
@@ -413,6 +415,33 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
         perf.quit_app(app, pid)
 
 
+def selection(app: Path, root: Path, options: list[str]) -> dict:
+    """QUICK tabs selected one right after another, then ten seconds of watching which one the window shows: it must stay
+    on the last. `wrong_ms` is when another was last seen, `jumps` how often the selection changed by itself."""
+    home = root / "homes/selection"
+    perf.seed_home(home, today_tabs=QUICK)
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
+    try:
+        control = perf._automation_client().Control(pid, timeout=120)
+        control.wait()
+        time.sleep(5)
+        settle(control, time.monotonic())
+        for i in range(QUICK):
+            control.select(f"perf-today-{i}")
+        last, began = f"perf-today-{QUICK - 1}", time.monotonic()
+        shown, jumps, wrong = last, 0, 0.0
+        while time.monotonic() - began < 10:
+            now = next(window["selected"] for window in control.windows() if not window["private"])
+            jumps += now != shown
+            shown = now
+            if now != last:
+                wrong = time.monotonic() - began
+            time.sleep(0.01)
+        return {"wrong_ms": ms(wrong), "jumps": jumps, "ends_elsewhere": int(shown != last)}
+    finally:
+        perf.quit_app(app, pid)
+
+
 def fetches(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> dict:
     """How often one new tab's page is fetched, and by whom: its site has no icon. `localhost`, because Boaz
     remembers that the seeded tab's host has none."""
@@ -542,6 +571,8 @@ def main() -> None:
             return tabs(app, where, options, pages, int(row[5:]), args.samples, first)
         if row == "burst":
             return burst(app, where, options, pages)
+        if row == "selection":
+            return selection(app, where, options)
         return fetches(app, where, options, pages) if row == "fetches" else map_page(app, where, options)
 
     try:
