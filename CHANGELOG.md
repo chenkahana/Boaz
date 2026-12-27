@@ -10,6 +10,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 - Mac: Opening many links at once from another app freezes the window for less time: the sidebar only builds the tabs you
   can see.
+- Mac: Links that arrive together from another app open together, so the window is ready sooner. A single link opens 0.05
+  seconds later.
 
 ## [0.5.31] - 2026-12-27
 
