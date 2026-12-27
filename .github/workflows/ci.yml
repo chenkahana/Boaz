@@ -161,8 +161,22 @@ jobs:
           make mac-webkit-dmg
           ! grep -n -E 'release-webkit-mac|--webkit' .github/workflows/release.yml
 
-  uitest:
-    name: Mac UI tests
+  uitest-half:
+    # Two runners share the suite. The first runs only the classes in UITEST_FIRST_GROUP and the second skips exactly
+    # those, so a new test class always runs in the second. About equal by the measured time of each class.
+    name: Mac UI tests (${{ matrix.half }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - half: first group
+            flag: -only-testing
+            results: UITestResults-first
+          - half: everything else
+            flag: -skip-testing
+            results: UITestResults-rest
+    env:
+      UITEST_FIRST_GROUP: ScreenTests TabGroupUITests SpaceRoutingUITests
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -197,7 +211,10 @@ jobs:
         run: sudo automationmodetool enable-automationmode-without-authentication
 
       - name: Run BoazUITests
-        run: make uitest
+        run: |
+          filter=""
+          for class in $UITEST_FIRST_GROUP; do filter+=" ${{ matrix.flag }}:BoazUITests/$class"; done
+          make uitest UITEST_FILTER="$filter"
 
       - name: Summarize the test results
         # Counts and the names of failed and skipped tests, so a green tick shows what ran (docs/qa.md §5).
@@ -218,7 +235,7 @@ jobs:
                       why = next((c["name"] for c in n.get("children", []) if c.get("nodeType") in ("Failure Message", "Skip Message")), "")
                       yield n["nodeIdentifier"], why
                   yield from cases(n.get("children", []), result)
-          print(f"### Mac UI tests: {s['result']}\n")
+          print(f"### Mac UI tests (${{ matrix.half }}): {s['result']}\n")
           print(f"{s['passedTests']} passed, {s['failedTests']} failed, {s['skippedTests']} skipped\n")
           for result in ("Failed", "Skipped"):
               rows = list(cases(tests, result))
@@ -258,7 +275,22 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: UITestResults
+          name: ${{ matrix.results }}
           path: build/UITestResults.xcresult
           retention-days: ${{ job.status == 'success' && 3 || 7 }}
           if-no-files-found: ignore
+
+  uitest:
+    # Keeps the check name: green only when both halves passed.
+    name: Mac UI tests
+    needs: uitest-half
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both halves
+        env:
+          RESULT: ${{ needs.uitest-half.result }}
+        run: |
+          echo "Mac UI test halves: $RESULT"
+          [ "$RESULT" = success ]
