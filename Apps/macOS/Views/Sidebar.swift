@@ -459,9 +459,7 @@ private struct PillProgress: View {
     /// the held tile's cell closes; on the tile it would end with it.
     @ObservationIgnored var tiles: [String: CGRect] = [:]
     /// Each row of the list, by item id, and the tops of the first pinned and the first Today row.
-    @ObservationIgnored private(set) var rows: [String: CGRect] = [:]
-    /// The view that gave each row's frame: a tab that changes lists has two for a moment.
-    @ObservationIgnored private var rowViews: [String: UUID] = [:]
+    @ObservationIgnored var rows: [String: CGRect] = [:]
     @ObservationIgnored var pinnedTop: CGFloat = 0
     @ObservationIgnored var todayTop: CGFloat = 0
     @ObservationIgnored weak var browser: BrowserState?
@@ -569,18 +567,6 @@ private struct PillProgress: View {
     }
 
     // MARK: Rows
-
-    func place(_ id: String, at frame: CGRect, by view: UUID) {
-        rows[id] = frame
-        rowViews[id] = view
-    }
-
-    /// A row scrolled out of sight has no view, and its last frame would catch another row's clicks.
-    func forget(_ id: String, by view: UUID) {
-        guard rowViews[id] == view else { return }
-        rows[id] = nil
-        rowViews[id] = nil
-    }
 
     /// Whether a row's click falls between rows at `point`, on the list's empty space.
     func isEmptySpace(at point: CGPoint) -> Bool {
@@ -1208,10 +1194,7 @@ private struct SpaceColumn: View {
                             drag.todayTop = $0 + SidebarStyle.rowSpacing
                         }
                     LaneSlot(lane: .today)
-                    // Only the rows in sight: hundreds of tabs opened at once would otherwise hold up the window.
-                    LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
-                        RowList(items: today, parent: todayBox?.id ?? "", depth: 0, tint: tint)
-                    }
+                    RowList(items: today, parent: todayBox?.id ?? "", depth: 0, tint: tint)
                     // Room to drop a tab last.
                     Color.clear.frame(height: 80)
                 }
@@ -1483,7 +1466,6 @@ struct ItemRow: View {
     let picked: Bool
     let wandered: Bool
     let page: ChromiumRowPage?
-    @State private var viewID = UUID()
     @State private var hovering = false
     /// The selection is on its way to this row: its ink waits for it, then crossfades.
     @State private var awaitingSelection = false
@@ -1546,10 +1528,8 @@ struct ItemRow: View {
             // Where a press can pick the row up: not on its buttons.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { frame in
                 let indent = CGFloat(depth) * 14
-                drag.place(item.id, at: CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height),
-                           by: viewID)
+                drag.rows[item.id] = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
             }
-            .onDisappear { drag.forget(item.id, by: viewID) }
             .sidebarPress(onMouseDown: mouseDown, onRelease: release, action: open)
             .accessibilityLabel(spokenTitle)
             .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
