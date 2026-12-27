@@ -736,7 +736,8 @@ private final class ChromiumApplication: NSObject {
         }
     }
     private func defaultsChanged() {
-        guard !finished else { return }
+        // Posted while the defaults are written, so this is the write's own notification.
+        guard !finished, !model.isSavingOpenWindows else { return }
         applyPageAssistantPreference()
         applyMenuShortcuts()
         applicationMenu?.refreshHidden()
