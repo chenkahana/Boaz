@@ -32,7 +32,9 @@ final class PinnedTabNamer {
 
     func committed(_ items: [SidebarItem], wasPinned: Set<String>) {
         #if BOAZ_CHROMIUM
-        guard let model, isEnabled else { return }
+        // Every tab switch commits its tab, so asking for Apple Intelligence's status waits for a newly pinned one.
+        guard let model, items.contains(where: { !wasPinned.contains($0.id) && model.isInPinned($0) }),
+              isEnabled else { return }
         var seen = Set<String>()
         func visit(_ item: SidebarItem) {
             guard item.deletedAt == nil, seen.insert(item.id).inserted,
