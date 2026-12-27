@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       bench_rows:
-        description: With bench, only these rows (launch,tabs,fetches,map)
+        description: With bench, only these rows (launch,tabs,burst,fetches,map)
         default: ""
 
 # One run per commit, as in ci.yml: a later push never cancels an earlier commit's evidence.
@@ -114,10 +114,15 @@ jobs:
           # The harness backs these defaults up and restores them, so they have to exist.
           defaults write com.chenkahana.boaz.chromium.dev bench -bool YES
           status=0
-          python3 Tools/perf/bench.py --dmg-tag "$TAG" --label released ${ROWS:+--only "$ROWS"} \
-            --run-dir "$RUNNER_TEMP/bench-released" || status=1
+          # Several tags, separated by spaces, are measured in turn on this Mac ("v0.5.30 v0.5.31").
+          turn=0
+          for tag in $TAG; do
+            turn=$((turn + 1))
+            python3 Tools/perf/bench.py --dmg-tag "$tag" --label "released-$tag" ${ROWS:+--only "$ROWS"} \
+              --run-dir "$RUNNER_TEMP/bench-$turn-$tag" || status=1
+          done
           if [ "$BRANCH" = true ]; then
-            python3 Tools/perf/bench.py --dmg-tag "$TAG" --label branch ${ROWS:+--only "$ROWS"} \
+            python3 Tools/perf/bench.py --dmg-tag "${TAG%% *}" --label branch ${ROWS:+--only "$ROWS"} \
               --ui-library build/chromium-app/DerivedData/Build/Products/Release/libBoazApplicationUI.dylib \
               --run-dir "$RUNNER_TEMP/bench-branch" || status=1
           fi

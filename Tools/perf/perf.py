@@ -331,7 +331,7 @@ def build_seed_tool() -> Path:
 
 
 def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: str = "Perf",
-              url_base: str | None = None) -> dict:
+              url_base: str | None = None, route_host: str | None = None) -> dict:
     home.mkdir(parents=True, exist_ok=True)
     seed_bin = build_seed_tool()
     args = [str(seed_bin), "--home", str(home), "--bundle-id", DEV_BUNDLE_ID, "--space-title", space_title,
@@ -342,6 +342,8 @@ def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: 
         args += ["--today-tabs", str(today_tabs)]
     if url_base:
         args += ["--url-base", url_base]
+    if route_host:
+        args += ["--route-host", route_host]
     result = subprocess.run(args, check=True, capture_output=True, text=True)
     report = json.loads(result.stdout.strip().splitlines()[-1])
     log(f"seeded {home.name}: {report}")

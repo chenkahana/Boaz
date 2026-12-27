@@ -29,6 +29,9 @@ COUNTS = (10, 50, 150)
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
 RING = 8
 FRAME = 0.016
+#: Links opened at once in the burst row (#334), at a host Chromium itself takes to be this Mac.
+BURST = 150
+BURST_HOST = "burst.localhost"
 MAP_PAGE = "https://www.yad2.co.il/realestate/map"
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Perf {label}</title></head><body>
@@ -293,6 +296,59 @@ def tabs(app: Path, root: Path, pages: perf.PageServer, count: int, samples: int
     return result
 
 
+def burst(app: Path, root: Path, pages: perf.PageServer, samples: int) -> dict:
+    """BURST links at once, until every one is in the sidebar and the window answers within a frame again (#334).
+
+    `links` come from the system, as another app's do, and a site rule puts them in the open space (without one, each
+    opens a Quick Window). `socket` opens them with the control socket's own command, as #334 was reported: that
+    opens tabs one by one and never takes the path of links from other apps."""
+    return {route: _burst(app, root, pages, route, samples) for route in ("links", "socket")}
+
+
+def _burst(app: Path, root: Path, pages: perf.PageServer, route: str, samples: int) -> dict:
+    sent, listed, answered, held, behind, lost = [], [], [], [], [], []
+    for sample in range(samples):
+        home = root / f"homes/burst-{route}-{sample}"
+        perf.seed_home(home, today_tabs=1, route_host=BURST_HOST)
+        urls = [f"http://{BURST_HOST}:{pages.port}/burst-{route}-{sample}-{i}" for i in range(BURST)]
+        pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES")
+        try:
+            control = perf._automation_client().Control(pid, timeout=120)
+            control.wait()
+            time.sleep(5)
+            settle(control, time.monotonic())
+
+            def missing() -> int:
+                shown = {tab["url"] for space in control.list() for tab in space["tabs"]}
+                return sum(url not in shown for url in urls)
+
+            began = time.monotonic()
+            if route == "links":
+                subprocess.run(["open", "-a", str(app), *urls], check=True)
+            else:
+                for url in urls:
+                    control.open(url)
+            sent.append(time.monotonic() - began)
+            longest, left = 0.0, None
+            # A frozen window holds up this answer too, so it counts as a hold.
+            while left != 0 and time.monotonic() - began < 90:
+                asked = time.monotonic()
+                left = missing()
+                longest = max(longest, time.monotonic() - asked)
+                if len(behind) == sample:
+                    behind.append(left)
+                time.sleep(0.02)
+            lost.append(left)
+            listed.append(time.monotonic() - began)
+            quiet, hold = settle(control, began, quiet=1, limit=120)
+            answered.append(quiet)
+            held.append(max(longest, hold))
+        finally:
+            perf.quit_app(app, pid)
+    return {"sent": spread(sent), "all_listed": spread(listed), "answers": spread(answered),
+            "longest_hold": spread(held), "missing_when_sent": behind, "missing_after_90_s": lost}
+
+
 def fetches(app: Path, root: Path, pages: perf.PageServer) -> dict:
     """How often one new tab's page is fetched, and by whom: its site has no icon. `localhost`, because Boaz
     remembers that the seeded tab's host has none."""
@@ -375,10 +431,10 @@ def main() -> None:
     parser.add_argument("--label", default="released")
     parser.add_argument("--samples", type=int, default=20)
     parser.add_argument("--launches", type=int, default=5)
-    parser.add_argument("--only", help="comma-separated rows: launch, tabs, fetches, map")
+    parser.add_argument("--only", help="comma-separated rows: launch, tabs, burst, fetches, map")
     parser.add_argument("--run-dir", type=Path)
     args = parser.parse_args()
-    rows = set(args.only.split(",")) if args.only else {"launch", "tabs", "fetches", "map"}
+    rows = set(args.only.split(",")) if args.only else {"launch", "tabs", "burst", "fetches", "map"}
     root = args.run_dir or perf.DEFAULT_RUN_ROOT / datetime.now(timezone.utc).strftime(f"%Y%m%dT%H%M%SZ-{args.label}")
     root.mkdir(parents=True, exist_ok=True)
 
@@ -407,6 +463,8 @@ def main() -> None:
         if "tabs" in rows:
             for count in COUNTS:
                 row(f"tabs_{count}", lambda count=count: tabs(app, root, pages, count, args.samples))
+        if "burst" in rows:
+            row("burst", lambda: burst(app, root, pages, 3))
         if "fetches" in rows:
             row("fetches", lambda: fetches(app, root, pages))
         if "map" in rows:

@@ -17,6 +17,7 @@ import GRDB
 //   --visits      History rows to write via `recordVisit`, Zipf-weighted over ~8,000 hosts, spread over 90 days.
 //   --today-tabs  Tabs to add to the Personal space's Today (unpinned) container.
 //   --url-base    Where those tabs point (default http://127.0.0.1:0/, which never loads).
+//   --route-host  A site rule: links to this host from other apps open in the Personal space.
 //   --space-title Renames the Personal space (public `updateSpace`), so perf.py's UI automation can find a known
 //                 sidebar row by name instead of guessing "Personal" in a locale- or future-default-dependent way.
 //   --verify      Print `{"spaces":N,"todayTabs":N,"visits":N}` after seeding (or against an existing store if the
@@ -27,6 +28,7 @@ struct Options {
     var visits = 0
     var todayTabs = 0
     var urlBase = "http://127.0.0.1:0/"
+    var routeHost: String?
     var spaceTitle: String?
     var verify = false
 }
@@ -41,6 +43,7 @@ func parseArguments(_ arguments: [String]) -> Options {
         case "--visits": options.visits = iterator.next().flatMap(Int.init) ?? 0
         case "--today-tabs": options.todayTabs = iterator.next().flatMap(Int.init) ?? 0
         case "--url-base": options.urlBase = iterator.next() ?? options.urlBase
+        case "--route-host": options.routeHost = iterator.next()
         case "--space-title": options.spaceTitle = iterator.next()
         case "--verify": options.verify = true
         default:
@@ -131,6 +134,10 @@ struct Seed {
 
         if let spaceTitle = options.spaceTitle, spaceTitle != space.title {
             try store.updateSpace(space.id, title: spaceTitle, icon: space.icon, themeJSON: nil)
+        }
+
+        if let routeHost = options.routeHost {
+            try store.addSpaceRoute(host: routeHost, spaceID: space.id, profileID: profile.id)
         }
 
         if options.visits > 0 {
