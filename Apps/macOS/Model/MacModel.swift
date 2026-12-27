@@ -429,8 +429,6 @@ final class MacModel {
 
     private func openPending(_ urls: [URL]) async {
         guard let openWindowAction else { return }
-        BurstStages.begin("LinksRouted")
-        defer { BurstStages.end() }
         var routed: [(url: URL, space: Space)] = []
         for url in urls {
             if !url.isFileURL, let space = routedSpace(for: url) { routed.append((url, space)) }

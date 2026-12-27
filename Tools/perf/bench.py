@@ -33,7 +33,7 @@ import perf
 COUNTS = (10, 50, 150)
 #: Rounds that must all agree: by chance, six do for one difference in 32.
 ROUNDS = 6
-ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "fetches", "map")
+ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "links", "fetches", "map")
 #: A count and a live page, not timings to compare: the first round is enough.
 ONCE = ("fetches", "map")
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
@@ -311,13 +311,14 @@ def tabs(app: Path, root: Path, options: list[str], pages: perf.PageServer, coun
     return result
 
 
-def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> dict:
+def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer,
+          routes: tuple[str, ...] = ("links", "socket")) -> dict:
     """BURST links at once, until every one is in the sidebar and the window answers within a frame again (#334).
 
     `links` come from the system, as another app's do, and a site rule puts them in the open space (without one, each
     opens a Quick Window). `socket` opens them with the control socket's own command, as #334 was reported: that
     opens tabs one by one and never takes the path of links from other apps."""
-    return {f"{route}_{name}": value for route in ("links", "socket")
+    return {f"{route}_{name}": value for route in routes
             for name, value in _burst(app, root, options, pages, route).items()}
 
 
@@ -497,8 +498,8 @@ def summary(rounds: dict[str, list[dict]]) -> dict:
             continue
         entry: dict = {arm: {"median": round(statistics.median(values), 1), "min": min(values), "max": max(values)}
                        for arm, values in taken.items()}
-        for arm, base in (("branch", "released"), ("signposts", "branch")):
-            if arm in taken:
+        for arm, base in (("branch", "released"), ("signposts", "branch"), ("whole", "released"), ("branch", "whole")):
+            if arm in taken and base in taken:
                 gaps = [round(a - b, 1) for a, b in zip(taken[arm], taken[base])]
                 entry[f"{arm} - {base}"] = {"median": round(statistics.median(gaps), 1), "rounds": gaps,
                                             "agree": len(gaps) >= ROUNDS and (min(gaps) > 0 or max(gaps) < 0)}
@@ -528,7 +529,8 @@ def main() -> None:
     if args.ui_library:
         branch = perf.stage_isolated_copy(dmg, root / "app-branch")
         use_library(branch, args.ui_library)
-        arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"])}
+        arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"]),
+                 "whole": (branch, ["-BoazLinkSlice", "10000"])}
     before, preferences = perf.run_precheck_guards(released)
     results: dict = {"build": args.dmg_tag, "machine": machine(), "started": datetime.now(timezone.utc).isoformat(), "rows": {}}
     failed = []
@@ -542,6 +544,8 @@ def main() -> None:
             return tabs(app, where, options, pages, int(row[5:]), args.samples, first)
         if row == "burst":
             return burst(app, where, options, pages)
+        if row == "links":
+            return burst(app, where, options, pages, ("links",))
         return fetches(app, where, options, pages) if row == "fetches" else map_page(app, where, options)
 
     try:

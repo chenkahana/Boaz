@@ -159,7 +159,9 @@ extension MacModel {
         ([lastActiveBrowser].compactMap { $0 } + openBrowsers).first { !$0.isIncognito && $0.window?.isVisible == true }
     }
 
-    private static let linkSlice = 25
+    /// Benchmark only: `-BoazLinkSlice 10000` opens them all at once, to compare on the same build.
+    private static let linkSlice = UserDefaults.standard.integer(forKey: "BoazLinkSlice") > 0
+        ? UserDefaults.standard.integer(forKey: "BoazLinkSlice") : 25
 
     /// Links that match a rule: each opens as a Today tab in its rule's space, and the last active normal window
     /// switches to the last one's space in place (#2). A new window only when no normal window is visible.
@@ -168,7 +170,9 @@ extension MacModel {
         var last: SidebarItem?
         for start in stride(from: 0, to: links.count, by: Self.linkSlice) {
             if start > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            BurstStages.begin("LinksRouted")
             last = newTabs(Array(links[start..<min(start + Self.linkSlice, links.count)])).last ?? last
+            BurstStages.end()
         }
         guard let last else { return }
         guard let browser = visibleMainBrowser, let window = browser.window else { openInNewWindow(last); return }
