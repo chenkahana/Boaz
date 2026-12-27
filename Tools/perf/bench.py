@@ -3,11 +3,16 @@
 
 Runs a published DMG as perf.py does (a copy under the development identity, in a throwaway HOME) and drives it
 through its development-only control socket, so every tab is a real Today tab. `open -a <copy> <url>`, which perf.py's
-newtab and tabs rows use, opens Quick Windows instead. `--ui-library` puts another build's libBoazApplicationUI.dylib in
-the copy, which compares a branch's interface with the released one on the same engine and machine.
+newtab and tabs rows use, opens Quick Windows instead.
+
+The same build measured twice differs by more than most changes do, between Macs and between launches. So every row is
+taken in rounds, each with the app freshly launched, and a number is the spread of the rounds. `--ui-library` adds two
+arms on the same engine and Mac: `branch`, with another build's libBoazApplicationUI.dylib, and `signposts`, the same with
+its performance signposts on. Each round measures every arm, in an order that turns from round to round. A difference
+counts only if all the rounds agree on its direction ("agree" in the PAIRED lines).
 
 No Accessibility grant and no synthetic input. Stdlib only. Usage:
-    python3 Tools/perf/bench.py --dmg-tag v0.5.30 [--ui-library path/to/libBoazApplicationUI.dylib] [--label name]
+    python3 Tools/perf/bench.py --dmg-tag v0.5.30 [--ui-library path/to/libBoazApplicationUI.dylib] [--only tabs_150]
 """
 from __future__ import annotations
 
@@ -26,6 +31,11 @@ from pathlib import Path
 import perf
 
 COUNTS = (10, 50, 150)
+#: Rounds that must all agree: by chance, six do for one difference in 32.
+ROUNDS = 6
+ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "fetches", "map")
+#: A count and a live page, not timings to compare: the first round is enough.
+ONCE = ("fetches", "map")
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
 RING = 8
 FRAME = 0.016
@@ -189,55 +199,54 @@ def footprint(app: Path) -> dict:
 
 # MARK: Launch
 
-def launch(app: Path, root: Path, samples: int) -> dict:
-    """Process start to first window on screen. Cold drops the disk cache first (`purge`, where sudo needs no password)."""
-    window_wait = root / "window-wait"
-    subprocess.run(["swiftc", "-O", str(perf.WINDOW_WAIT), "-o", str(window_wait)], check=True)
+def launch(app: Path, root: Path, options: list[str]) -> dict:
+    """Process start to first window on screen. Cold drops the disk cache first (`purge`, where sudo needs no password);
+    warm follows it, so the caches are filled."""
+    window_wait = root.parent / "window-wait"
+    if not window_wait.exists():
+        subprocess.run(["swiftc", "-O", str(perf.WINDOW_WAIT), "-o", str(window_wait)], check=True)
     home = root / "homes/launch"
     perf.seed_home(home, today_tabs=50)
-    result = {}
-    for kind in ("cold", "warm"):
-        times, phases = [], {}
-        # A warm run's first launch only fills the caches.
-        for index in range(samples + (kind == "warm")):
-            if kind == "cold" and subprocess.run(["sudo", "-n", "purge"], capture_output=True).returncode != 0:
-                break
-            trace = root / f"launch-{kind}-{index}.txt"
-            began = time.monotonic()
-            pid = start(app, home, env={"BOAZ_LAUNCH_TRACE": trace})
-            waited = subprocess.run([str(window_wait), str(pid), "60"], capture_output=True, text=True)
-            elapsed = time.monotonic() - began
-            if waited.returncode != 0:
-                raise perf.Abort(waited.stderr.strip())
-            time.sleep(2)
-            perf.quit_app(app, pid)
-            if kind == "warm" and index == 0:
-                continue
-            times.append(elapsed)
-            seen = set()
-            for line in trace.read_text().splitlines() if trace.exists() else []:
-                at, _, name = line.partition(" ")
-                if name not in seen:
-                    seen.add(name)
-                    phases.setdefault(name, []).append(int(at))
-        if times:
-            result[kind] = spread(times) | {"phases_ms": {n: round(statistics.median(v)) for n, v in phases.items()}}
+    result: dict = {}
+    # The first launch in a new home also creates the profile, so it isn't counted.
+    for kind in ("first", "cold", "warm"):
+        if kind == "cold" and subprocess.run(["sudo", "-n", "purge"], capture_output=True).returncode != 0:
+            continue
+        trace = root / f"launch-{kind}.txt"
+        began = time.monotonic()
+        pid = start(app, home, *options, env={"BOAZ_LAUNCH_TRACE": trace})
+        waited = subprocess.run([str(window_wait), str(pid), "60"], capture_output=True, text=True)
+        elapsed = time.monotonic() - began
+        if waited.returncode != 0:
+            raise perf.Abort(waited.stderr.strip())
+        time.sleep(2)
+        perf.quit_app(app, pid)
+        if kind == "first":
+            continue
+        result[f"{kind}_ms"] = ms(elapsed)
+        seen = set()
+        for line in trace.read_text().splitlines() if trace.exists() else []:
+            at, _, name = line.partition(" ")
+            if name not in seen:
+                seen.add(name)
+                result[f"{kind}_phase_{name}"] = int(at)
     return result
 
 
 # MARK: Tabs
 
-def tabs(app: Path, root: Path, pages: perf.PageServer, count: int, samples: int) -> dict:
+def tabs(app: Path, root: Path, options: list[str], pages: perf.PageServer, count: int, samples: int, profiled: bool) -> dict:
     home = root / f"homes/tabs-{count}"
     perf.seed_home(home, today_tabs=count, url_base=f"http://127.0.0.1:{pages.port}/")
-    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES")
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
     result: dict = {}
     try:
         control = perf._automation_client().Control(pid)
         control.wait()
         perf.wait_for_automation_record(home)
         time.sleep(5)
-        result["memory_restored"] = footprint(app)
+        memory = footprint(app)
+        result |= {"restored_total_mb": memory["total_mb"], "restored_app_mb": memory["app_mb"]}
         # From the middle, so rows above and below the open tab are in play.
         ring = [f"perf-today-{(count // 2 + i) % count}" for i in range(min(RING, count))]
         for tab in ring:
@@ -245,124 +254,121 @@ def tabs(app: Path, root: Path, pages: perf.PageServer, count: int, samples: int
             time.sleep(1)
         settle(control, time.monotonic())
 
-        reply, settled, held = [], [], []
+        settled, held = [], []
         for i in range(samples):
             began = time.monotonic()
             control.select(ring[i * 3 % len(ring)])
-            reply.append(time.monotonic() - began)
+            reply = time.monotonic() - began
             quiet, longest = settle(control, began)
             settled.append(quiet)
-            held.append(max(longest, reply[-1]))
-        result["switch"] = {"reply": spread(reply), "settled": spread(settled), "longest_hold": spread(held)}
+            held.append(max(longest, reply))
+        result["switch_settled_ms"] = ms(statistics.median(settled))
+        result["switch_longest_hold_ms"] = ms(statistics.median(held))
 
         # Without pings, which cost the main thread too.
         before = cpu(pid)
         for i in range(samples):
             control.select(ring[i * 3 % len(ring)])
             time.sleep(0.5)
-        result["switch"]["cpu_ms_each"] = round((cpu(pid) - before) * 1000 / samples, 1)
+        result["switch_cpu_ms"] = round((cpu(pid) - before) * 1000 / samples, 1)
 
         def switching() -> None:
             for i in range(10):
                 control.select(ring[i * 3 % len(ring)])
                 time.sleep(0.5)
-        print(f"PROFILE switching among {count} tabs\n"
-              + sampled(pid, 5, root / f"switch-{count}.sample.txt", switching), flush=True)
+        if profiled:
+            print(f"PROFILE {root.name} switching among {count} tabs\n"
+                  + sampled(pid, 5, root / f"switch-{count}.sample.txt", switching), flush=True)
 
-        opened, titled, settled = [], [], []
-        for i in range(6):
+        titled, settled = [], []
+        for i in range(4):
             label = f"new-{count}-{i}"
             began = time.monotonic()
             control.open(pages.url(label))
-            opened.append(time.monotonic() - began)
             titled.append(perf._wait_for_title(home, f"Perf {label}", began))
             settled.append(settle(control, began)[0])
-        result["new_tab"] = {"reply": spread(opened[1:]), "page_title": spread(titled[1:]), "settled": spread(settled[1:])}
+        # The first one also warms up what new tabs need.
+        result["new_tab_title_ms"] = ms(statistics.median(titled[1:]))
+        result["new_tab_settled_ms"] = ms(statistics.median(settled[1:]))
 
+        time.sleep(5)
         before = cpu(pid)
         time.sleep(10)
         result["idle_cpu_percent"] = round((cpu(pid) - before) * 10, 1)
 
-        print(f"PROFILE idle with {count} tabs\n"
-              + sampled(pid, 5, root / f"idle-{count}.sample.txt", lambda: None), flush=True)
-
         for i in range(count):
             control.select(f"perf-today-{i}")
-            time.sleep(0.4)
-        time.sleep(10)
-        result["memory_all_visited"] = footprint(app)
+            time.sleep(0.3)
+        time.sleep(5)
+        memory = footprint(app)
+        result |= {"visited_total_mb": memory["total_mb"], "visited_app_mb": memory["app_mb"]}
     finally:
         perf.quit_app(app, pid)
     return result
 
 
-def burst(app: Path, root: Path, pages: perf.PageServer, samples: int) -> dict:
+def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> dict:
     """BURST links at once, until every one is in the sidebar and the window answers within a frame again (#334).
 
     `links` come from the system, as another app's do, and a site rule puts them in the open space (without one, each
     opens a Quick Window). `socket` opens them with the control socket's own command, as #334 was reported: that
     opens tabs one by one and never takes the path of links from other apps."""
-    return {route: _burst(app, root, pages, route, samples) for route in ("links", "socket")}
+    return {f"{route}_{name}": value for route in ("links", "socket")
+            for name, value in _burst(app, root, options, pages, route).items()}
 
 
-def _burst(app: Path, root: Path, pages: perf.PageServer, route: str, samples: int) -> dict:
-    sent, listed, answered, held, behind, lost = [], [], [], [], [], []
-    for sample in range(samples):
-        home = root / f"homes/burst-{route}-{sample}"
-        perf.seed_home(home, today_tabs=1, route_host=BURST_HOST)
-        urls = [f"http://{BURST_HOST}:{pages.port}/burst-{route}-{sample}-{i}" for i in range(BURST)]
-        pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES")
-        try:
-            control = perf._automation_client().Control(pid, timeout=120)
-            control.wait()
-            time.sleep(5)
-            settle(control, time.monotonic())
+def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, route: str) -> dict:
+    home = root / f"homes/burst-{route}"
+    perf.seed_home(home, today_tabs=1, route_host=BURST_HOST)
+    urls = [f"http://{BURST_HOST}:{pages.port}/{root.name}-{route}-{i}" for i in range(BURST)]
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
+    try:
+        control = perf._automation_client().Control(pid, timeout=120)
+        control.wait()
+        time.sleep(5)
+        settle(control, time.monotonic())
 
-            def missing() -> int:
-                shown = {tab["url"] for space in control.list() for tab in space["tabs"]}
-                return sum(url not in shown for url in urls)
+        def missing() -> int:
+            shown = {tab["url"] for space in control.list() for tab in space["tabs"]}
+            return sum(url not in shown for url in urls)
 
-            began = time.monotonic()
-            if route == "links":
-                subprocess.run(["open", "-a", str(app), *urls], check=True)
-            else:
-                for url in urls:
-                    control.open(url)
-            sent.append(time.monotonic() - began)
-            longest, left = 0.0, None
-            # A frozen window holds up this answer too, so it counts as a hold.
-            while left != 0 and time.monotonic() - began < 90:
-                asked = time.monotonic()
-                left = missing()
-                longest = max(longest, time.monotonic() - asked)
-                if len(behind) == sample:
-                    behind.append(left)
-                time.sleep(0.02)
-            lost.append(left)
-            listed.append(time.monotonic() - began)
-            quiet, hold = settle(control, began, quiet=1, limit=120)
-            answered.append(quiet)
-            held.append(max(longest, hold))
-        finally:
-            perf.quit_app(app, pid)
-    return {"sent": spread(sent), "all_listed": spread(listed), "answers": spread(answered),
-            "longest_hold": spread(held), "missing_when_sent": behind, "missing_after_90_s": lost}
+        began = time.monotonic()
+        if route == "links":
+            subprocess.run(["open", "-a", str(app), *urls], check=True)
+        else:
+            for url in urls:
+                control.open(url)
+        sent = time.monotonic() - began
+        longest, left, behind = 0.0, None, None
+        # A frozen window holds up this answer too, so it counts as a hold.
+        while left != 0 and time.monotonic() - began < 90:
+            asked = time.monotonic()
+            left = missing()
+            longest = max(longest, time.monotonic() - asked)
+            behind = left if behind is None else behind
+            time.sleep(0.02)
+        listed = time.monotonic() - began
+        quiet, hold = settle(control, began, quiet=1, limit=120)
+        return {"sent_ms": ms(sent), "all_listed_ms": ms(listed), "answers_ms": ms(quiet),
+                "longest_hold_ms": ms(max(longest, hold)), "missing_when_sent": behind, "missing_after_90_s": left}
+    finally:
+        perf.quit_app(app, pid)
 
 
-def fetches(app: Path, root: Path, pages: perf.PageServer) -> dict:
+def fetches(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> dict:
     """How often one new tab's page is fetched, and by whom: its site has no icon. `localhost`, because Boaz
     remembers that the seeded tab's host has none."""
     home = root / "homes/fetches"
     perf.seed_home(home, today_tabs=1)
-    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES")
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
     try:
         control = perf._automation_client().Control(pid)
         control.wait()
-        control.open(f"http://localhost:{pages.port}/fetched-once")
+        control.open(f"http://localhost:{pages.port}/{root.name}")
         time.sleep(20)
     finally:
         perf.quit_app(app, pid)
-    return {who: requests[("/fetched-once", who)] for who in ("tab", "app")}
+    return {who: requests[(f"/{root.name}", who)] for who in ("tab", "app")}
 
 
 # MARK: Map page
@@ -382,11 +388,11 @@ load_ms: Math.round(nav.loadEventEnd || 0), long_tasks: tasks.length,
 long_task_ms: Math.round(tasks.reduce((sum, t) => sum + t.duration, 0))}); })()"""
 
 
-def map_page(app: Path, root: Path) -> dict:
+def map_page(app: Path, root: Path, options: list[str]) -> dict:
     """The live Yad2 map: its load, then its frames while the wheel zooms. A bot check or no GPU shows in the result."""
     home = root / "homes/map"
     perf.seed_home(home, today_tabs=1)
-    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES")
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
     client = perf._automation_client()
     try:
         control = client.Control(pid)
@@ -424,51 +430,84 @@ def use_library(app: Path, library: Path) -> None:
     perf.guard_identity_is_dev(app)
 
 
+def summary(rounds: dict[str, list[dict]]) -> dict:
+    """Each number of a row by arm, over the rounds, and every other arm's difference from `released` in the same round."""
+    result: dict = {}
+    for name in rounds["released"][0]:
+        taken = {arm: [one.get(name) for one in each] for arm, each in rounds.items()}
+        if not all(isinstance(value, (int, float)) for values in taken.values() for value in values):
+            continue
+        entry: dict = {arm: {"median": round(statistics.median(values), 1), "min": min(values), "max": max(values)}
+                       for arm, values in taken.items()}
+        for arm, base in (("branch", "released"), ("signposts", "branch")):
+            if arm in taken:
+                gaps = [round(a - b, 1) for a, b in zip(taken[arm], taken[base])]
+                entry[f"{arm} - {base}"] = {"median": round(statistics.median(gaps), 1), "rounds": gaps,
+                                            "agree": len(gaps) >= ROUNDS and (min(gaps) > 0 or max(gaps) < 0)}
+        result[name] = entry
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dmg-tag", required=True)
     parser.add_argument("--ui-library", type=Path)
-    parser.add_argument("--label", default="released")
-    parser.add_argument("--samples", type=int, default=20)
-    parser.add_argument("--launches", type=int, default=5)
-    parser.add_argument("--only", help="comma-separated rows: launch, tabs, burst, fetches, map")
+    parser.add_argument("--rounds", type=int, default=ROUNDS)
+    parser.add_argument("--samples", type=int, default=10, help="switches in each round")
+    parser.add_argument("--only", help=f"comma-separated rows: tabs (every count), {', '.join(ROWS_TAKEN)}")
     parser.add_argument("--run-dir", type=Path)
     args = parser.parse_args()
-    rows = set(args.only.split(",")) if args.only else {"launch", "tabs", "burst", "fetches", "map"}
-    root = args.run_dir or perf.DEFAULT_RUN_ROOT / datetime.now(timezone.utc).strftime(f"%Y%m%dT%H%M%SZ-{args.label}")
+    wanted = args.only.split(",") if args.only else list(ROWS_TAKEN)
+    if unknown := set(wanted) - {*ROWS_TAKEN, "tabs"}:
+        parser.error(f"no such row: {', '.join(sorted(unknown))}")
+    rows = [row for row in ROWS_TAKEN if row in wanted or (row.startswith("tabs_") and "tabs" in wanted)]
+    root = args.run_dir or perf.DEFAULT_RUN_ROOT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-bench")
     root.mkdir(parents=True, exist_ok=True)
 
-    app = perf.stage_isolated_copy(perf.download_dmg(args.dmg_tag, perf.DEFAULT_RUN_ROOT / ".cache"), root)
+    dmg = perf.download_dmg(args.dmg_tag, perf.DEFAULT_RUN_ROOT / ".cache")
+    released = perf.stage_isolated_copy(dmg, root / "app-released")
+    arms: dict[str, tuple[Path, list[str]]] = {"released": (released, [])}
     if args.ui_library:
-        use_library(app, args.ui_library)
-    before, preferences = perf.run_precheck_guards(app)
-    results: dict = {"label": args.label, "build": args.dmg_tag, "ui_library": bool(args.ui_library),
-                     "machine": machine(), "started": datetime.now(timezone.utc).isoformat()}
+        branch = perf.stage_isolated_copy(dmg, root / "app-branch")
+        use_library(branch, args.ui_library)
+        arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"])}
+    before, preferences = perf.run_precheck_guards(released)
+    results: dict = {"build": args.dmg_tag, "machine": machine(), "started": datetime.now(timezone.utc).isoformat(), "rows": {}}
     failed = []
 
-    def row(name: str, measure) -> None:
-        """One row that can't be measured doesn't lose the others, but the run still fails."""
-        try:
-            results[name] = measure()
-            perf.log(f"{args.label} {name}: {json.dumps(results[name])}")
-        except (Exception, SystemExit) as error:  # noqa: BLE001 - perf.Abort is a SystemExit
-            traceback.print_exc()
-            results[name] = {"error": str(error)}
-            failed.append(name)
-
     pages = perf.start_page_server(CountingHandler)
+
+    def measure(row: str, app: Path, where: Path, options: list[str], first: bool) -> dict:
+        if row == "launch":
+            return launch(app, where, options)
+        if row.startswith("tabs_"):
+            return tabs(app, where, options, pages, int(row[5:]), args.samples, first)
+        if row == "burst":
+            return burst(app, where, options, pages)
+        return fetches(app, where, options, pages) if row == "fetches" else map_page(app, where, options)
+
     try:
-        if "launch" in rows:
-            row("launch", lambda: launch(app, root, args.launches))
-        if "tabs" in rows:
-            for count in COUNTS:
-                row(f"tabs_{count}", lambda count=count: tabs(app, root, pages, count, args.samples))
-        if "burst" in rows:
-            row("burst", lambda: burst(app, root, pages, 3))
-        if "fetches" in rows:
-            row("fetches", lambda: fetches(app, root, pages))
-        if "map" in rows:
-            row("map", lambda: map_page(app, root))
+        for row in rows:
+            rounds: dict[str, list[dict]] = {arm: [] for arm in arms}
+            # One row that can't be measured doesn't lose the others, but the run still fails.
+            try:
+                for turn in range(1 if row in ONCE else args.rounds):
+                    order = list(arms)[turn % len(arms):] + list(arms)[:turn % len(arms)]
+                    for arm in order:
+                        app, options = arms[arm]
+                        where = root / f"{arm}-{row}-{turn}"
+                        where.mkdir(parents=True, exist_ok=True)
+                        rounds[arm].append(measure(row, app, where, options, turn == 0))
+                        shutil.rmtree(where / "homes", ignore_errors=True)
+                        print(f"ROUND {turn} {row} {arm} {json.dumps(rounds[arm][-1])}", flush=True)
+                results["rows"][row] = rounds["released"][0] if row in ONCE and len(arms) == 1 else \
+                    {arm: each[0] for arm, each in rounds.items()} if row in ONCE else summary(rounds)
+                for name, entry in results["rows"][row].items():
+                    print(f"PAIRED {row} {name} {json.dumps(entry)}", flush=True)
+            except (Exception, SystemExit) as error:  # noqa: BLE001 - perf.Abort is a SystemExit
+                traceback.print_exc()
+                results["rows"][row] = {"error": str(error), "rounds": rounds}
+                failed.append(row)
     finally:
         pages.stop()
         perf.run_postcheck_guards(before, preferences)

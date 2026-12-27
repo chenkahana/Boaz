@@ -27,7 +27,7 @@ final class PerformanceUITests: BoazUITestCase {
 
     @MainActor
     func testNewTabWith50Tabs() throws {
-        launch(generated: try library(tabs: 50))
+        launch(generated: try library(tabs: 50), arguments: ["-BoazPerformanceSignposts", "YES"])
         XCTAssertTrue(waitForSpace("Perf"))
         let options = XCTMeasureOptions()
         options.iterationCount = 5
@@ -43,7 +43,7 @@ final class PerformanceUITests: BoazUITestCase {
     /// Back and forth between two tabs whose pages are open: the switch itself, not a page load.
     @MainActor
     private func measureSwitching(tabs count: Int) throws {
-        launch(generated: try library(tabs: count))
+        launch(generated: try library(tabs: count), arguments: ["-BoazPerformanceSignposts", "YES"])
         XCTAssertTrue(waitForSpace("Perf"))
         for _ in 0..<2 {
             app.typeKey(.tab, modifierFlags: .control)

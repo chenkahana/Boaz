@@ -32,7 +32,7 @@ on:
         type: boolean
         default: false
       bench_rows:
-        description: With bench, only these rows (launch,tabs,burst,fetches,map)
+        description: With bench, only these rows (launch, tabs_10, tabs_50, tabs_150, burst, fetches, map; comma-separated)
         default: ""
 
 # One run per commit and tag, as in ci.yml: a later push never cancels an earlier commit's evidence. Without the tag,
@@ -139,17 +139,14 @@ jobs:
           # The harness backs these defaults up and restores them, so they have to exist.
           defaults write com.chenkahana.boaz.chromium.dev bench -bool YES
           status=0
-          python3 Tools/perf/bench.py --dmg-tag "$TAG" --label released ${ROWS:+--only "$ROWS"} \
-            --run-dir "$RUNNER_TEMP/bench-released" || status=1
+          library=
           if [ "$BRANCH" = true ]; then
-            python3 Tools/perf/bench.py --dmg-tag "$TAG" --label branch ${ROWS:+--only "$ROWS"} \
-              --ui-library build/chromium-app/DerivedData/Build/Products/Release/libBoazApplicationUI.dylib \
-              --run-dir "$RUNNER_TEMP/bench-branch" || status=1
+            library=build/chromium-app/DerivedData/Build/Products/Release/libBoazApplicationUI.dylib
           fi
-          for run in "$RUNNER_TEMP"/bench-*; do
-            mkdir -p "$RUNNER_TEMP/runtime/${run##*/}"
-            cp "$run"/*.json "$run"/*.txt "$RUNNER_TEMP/runtime/${run##*/}/" 2>/dev/null || true
-          done
+          python3 Tools/perf/bench.py --dmg-tag "$TAG" ${ROWS:+--only "$ROWS"} ${library:+--ui-library "$library"} \
+            --run-dir "$RUNNER_TEMP/bench" || status=1
+          cp "$RUNNER_TEMP/bench/bench.json" "$RUNNER_TEMP/runtime/" 2>/dev/null || true
+          (cd "$RUNNER_TEMP/bench" && find . -name '*.txt' -not -path './app-*' | cpio -pdm "$RUNNER_TEMP/runtime/samples") || true
           exit "$status"
 
       - name: Summary
