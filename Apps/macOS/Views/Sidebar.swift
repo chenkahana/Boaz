@@ -1185,7 +1185,8 @@ private struct SpaceColumn: View {
                 .background { LaneHighlight(tint: tint, on: drag.lane == .pinned, inset: Self.laneInset) }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.pinned = $0 }
 
-                VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                // Lazy: Today can hold hundreds of tabs, and a tab switch lays out and draws every row that exists.
+                LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
                     // Clear shows while there's a tab to archive, not for empty groups alone.
                     TodayDivider(space: space,
                                  hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)
@@ -1470,6 +1471,9 @@ struct ItemRow: View {
     /// The selection is on its way to this row: its ink waits for it, then crossfades.
     @State private var awaitingSelection = false
     @State private var choosingIcon = false
+    /// Where this row last was. Kept out of the view's updates: it changes with every frame of a scroll.
+    @State private var place = Place()
+    private final class Place { var frame: CGRect? }
 
     /// A folder under the pointer that a drop would go in.
     private var targeted: Bool { drag.into == item.id }
@@ -1528,8 +1532,13 @@ struct ItemRow: View {
             // Where a press can pick the row up: not on its buttons.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { frame in
                 let indent = CGFloat(depth) * 14
-                drag.rows[item.id] = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
+                let row = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
+                drag.rows[item.id] = row
+                place.frame = row
             }
+            // A row scrolled away no longer moves with the list: a press where it was must not pick it up. One that went
+            // to another list is already recorded there.
+            .onDisappear { if drag.rows[item.id] == place.frame { drag.rows[item.id] = nil } }
             .sidebarPress(onMouseDown: mouseDown, onRelease: release, action: open)
             .accessibilityLabel(spokenTitle)
             .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
