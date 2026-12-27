@@ -450,6 +450,7 @@ final class BrowserState {
             model.commit(item)
         }
         enginePages[item.id] = page
+        if !isPrivate(item) { Favicons.shared.pageOpened(at: item.url) }
         reportExternalTabs()
         recency.removeAll { $0 == item.id }
         recency.append(item.id)
@@ -759,6 +760,7 @@ final class BrowserState {
         recency.append(tab.id)
         if let page = pages[tab.id] { return page }
         if loadFailures[tab.id] != nil { loadFailures[tab.id] = nil }
+        if !isPrivate(tab) { Favicons.shared.pageOpened(at: tab.url) }
         let page = makePage(profileID: tab.profileID, context: .tab(tab.id), loading: tab.url)
         pages[tab.id] = page
         enginePages[tab.id] = wrapPage(page, profileID: tab.profileID)
@@ -1112,6 +1114,7 @@ final class BrowserState {
             guard let createChromiumPage else { throw EnginePageError.unavailable }
             let engine = try createChromiumPage(tab)
             enginePages[tab.id] = engine
+            if !isPrivate(tab) { Favicons.shared.pageOpened(at: tab.url) }
             if !isPrivate(tab), let page = engine.adapter as? ChromiumEnginePageAdapter {
                 chromiumSnapshotPages[tab.id] = (page.handle, false)
             }
