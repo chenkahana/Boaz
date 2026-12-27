@@ -330,7 +330,8 @@ def build_seed_tool() -> Path:
     return SEED_PACKAGE / ".build" / "debug" / "seed"
 
 
-def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: str = "Perf") -> dict:
+def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: str = "Perf",
+              url_base: str | None = None) -> dict:
     home.mkdir(parents=True, exist_ok=True)
     seed_bin = build_seed_tool()
     args = [str(seed_bin), "--home", str(home), "--bundle-id", DEV_BUNDLE_ID, "--space-title", space_title,
@@ -339,6 +340,8 @@ def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: 
         args += ["--visits", str(visits)]
     if today_tabs:
         args += ["--today-tabs", str(today_tabs)]
+    if url_base:
+        args += ["--url-base", url_base]
     result = subprocess.run(args, check=True, capture_output=True, text=True)
     report = json.loads(result.stdout.strip().splitlines()[-1])
     log(f"seeded {home.name}: {report}")
@@ -394,8 +397,8 @@ class PageServer:
         self.thread.join(timeout=5)
 
 
-def start_page_server() -> PageServer:
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
+def start_page_server(handler: type = PageHandler) -> PageServer:
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     return PageServer(httpd, thread)

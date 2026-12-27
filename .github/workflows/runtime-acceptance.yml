@@ -2,6 +2,8 @@ name: Runtime acceptance
 
 # PLAN-02 rows 2-4 on a throwaway Mac: a published Boaz DMG, driven through its own opt-in Local Automation
 # (Tools/acceptance/runtime.py). It only downloads releases: it never builds, signs, notarizes or publishes anything.
+# With `bench` it takes docs/performance.md's numbers from that DMG instead (Tools/perf/bench.py), and with
+# `bench_branch` also from the DMG with this branch's interface in it, on the same Mac.
 on:
   push:
     branches: ["release/**"]
@@ -21,6 +23,17 @@ on:
       dmg_run:
         description: Optional Release dry-run id whose Boaz-0.5.0 DMG artifact to check instead of the tag
         default: ""
+      bench:
+        description: Measure speed and memory instead of running the checks
+        type: boolean
+        default: false
+      bench_branch:
+        description: With bench, also measure this branch's interface in the same DMG
+        type: boolean
+        default: false
+      bench_rows:
+        description: With bench, only these rows (launch,tabs,fetches,map)
+        default: ""
 
 # One run per commit, as in ci.yml: a later push never cancels an earlier commit's evidence.
 concurrency:
@@ -32,9 +45,9 @@ permissions:
 
 jobs:
   runtime:
-    name: Runtime ${{ inputs.tag || 'v0.4.48' }}
+    name: ${{ inputs.bench && 'Speed' || 'Runtime' }} ${{ inputs.tag || 'v0.4.48' }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.bench && 75 || 45 }}
     env:
       TAG: ${{ inputs.tag || 'v0.4.48' }}
       COHORT: ${{ inputs.cohort || 'one' }}
@@ -60,13 +73,16 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Allow XCUITest to drive the Mac
+        if: ${{ !inputs.bench }}
         run: sudo automationmodetool enable-automationmode-without-authentication
 
       - name: Build the native-UI steps
+        if: ${{ !inputs.bench }}
         # BUILD_ONLY: the step skips, so this only builds them before Boaz is installed.
         run: make acceptance-uitest TEST=testMenusNameNoEngine BUILD_ONLY=1
 
       - name: Download the release
+        if: ${{ !inputs.bench }}
         run: |
           if [ -n "$DMG_RUN" ]; then
             gh run download "$DMG_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/$TAG"
@@ -76,7 +92,40 @@ jobs:
           (cd "$RUNNER_TEMP/$TAG" && shasum -a 256 -c Boaz.dmg.sha256)
 
       - name: Run the checks
+        if: ${{ !inputs.bench }}
         run: python3 Tools/acceptance/runtime.py "$RUNNER_TEMP/$TAG/Boaz.dmg" "$RUNNER_TEMP/runtime"
+
+      - name: Build this branch's interface
+        if: ${{ inputs.bench && inputs.bench_branch }}
+        run: |
+          mkdir -p build/chromium-app
+          BOAZ_CHROMIUM_REPO_ROOT="$PWD" xcodegen generate --quiet --spec project-chromium.yml --project build/chromium-app
+          xcodebuild -project build/chromium-app/BoazChromiumUI.xcodeproj -scheme Boaz-ChromiumUI -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/chromium-app/DerivedData -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Measure speed and memory
+        if: ${{ inputs.bench }}
+        env:
+          ROWS: ${{ inputs.bench_rows }}
+          BRANCH: ${{ inputs.bench_branch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime"
+          # The harness backs these defaults up and restores them, so they have to exist.
+          defaults write com.chenkahana.boaz.chromium.dev bench -bool YES
+          status=0
+          python3 Tools/perf/bench.py --dmg-tag "$TAG" --label released ${ROWS:+--only "$ROWS"} \
+            --run-dir "$RUNNER_TEMP/bench-released" || status=1
+          if [ "$BRANCH" = true ]; then
+            python3 Tools/perf/bench.py --dmg-tag "$TAG" --label branch ${ROWS:+--only "$ROWS"} \
+              --ui-library build/chromium-app/DerivedData/Build/Products/Release/libBoazApplicationUI.dylib \
+              --run-dir "$RUNNER_TEMP/bench-branch" || status=1
+          fi
+          for run in "$RUNNER_TEMP"/bench-*; do
+            mkdir -p "$RUNNER_TEMP/runtime/${run##*/}"
+            cp "$run"/*.json "$run"/*.txt "$RUNNER_TEMP/runtime/${run##*/}/" 2>/dev/null || true
+          done
+          exit "$status"
 
       - name: Summary
         if: always()
