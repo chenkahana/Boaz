@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to check
+        description: Release tag to check, one per run (v0.5.31)
         default: v0.4.48
       cohort:
         description: Chrome Web Store installs (one = uBlock Origin Lite, all = the 8-extension cohort)
@@ -35,16 +35,41 @@ on:
         description: With bench, only these rows (launch,tabs,burst,fetches,map)
         default: ""
 
-# One run per commit, as in ci.yml: a later push never cancels an earlier commit's evidence.
+# One run per commit and tag, as in ci.yml: a later push never cancels an earlier commit's evidence. Without the tag,
+# a third run on a commit would cancel the second while it waits.
 concurrency:
-  group: runtime-acceptance-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: runtime-acceptance-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.tag }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Fails a wrong tag in seconds, before anything waits for a Mac.
+  tag:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TAG: ${{ inputs.tag || 'v0.4.48' }}
+      DMG_RUN: ${{ inputs.dmg_run || '' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: One published release with its DMG
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag must be one release tag such as v0.5.31, not '$TAG'"; exit 1
+          fi
+          # A dry run's DMG has no release.
+          if [ -n "$DMG_RUN" ]; then exit 0; fi
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name') || {
+            echo "::error::There is no published release $TAG"; exit 1; }
+          for file in Boaz.dmg Boaz.dmg.sha256; do
+            grep -qx "$file" <<< "$assets" || { echo "::error::Release $TAG has no $file"; exit 1; }
+          done
+
   runtime:
+    needs: tag
     name: ${{ inputs.bench && 'Speed' || 'Runtime' }} ${{ inputs.tag || 'v0.4.48' }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.bench && 75 || 45 }}
@@ -114,15 +139,10 @@ jobs:
           # The harness backs these defaults up and restores them, so they have to exist.
           defaults write com.chenkahana.boaz.chromium.dev bench -bool YES
           status=0
-          # Several tags, separated by spaces, are measured in turn on this Mac ("v0.5.30 v0.5.31").
-          turn=0
-          for tag in $TAG; do
-            turn=$((turn + 1))
-            python3 Tools/perf/bench.py --dmg-tag "$tag" --label "released-$tag" ${ROWS:+--only "$ROWS"} \
-              --run-dir "$RUNNER_TEMP/bench-$turn-$tag" || status=1
-          done
+          python3 Tools/perf/bench.py --dmg-tag "$TAG" --label released ${ROWS:+--only "$ROWS"} \
+            --run-dir "$RUNNER_TEMP/bench-released" || status=1
           if [ "$BRANCH" = true ]; then
-            python3 Tools/perf/bench.py --dmg-tag "${TAG%% *}" --label branch ${ROWS:+--only "$ROWS"} \
+            python3 Tools/perf/bench.py --dmg-tag "$TAG" --label branch ${ROWS:+--only "$ROWS"} \
               --ui-library build/chromium-app/DerivedData/Build/Products/Release/libBoazApplicationUI.dylib \
               --run-dir "$RUNNER_TEMP/bench-branch" || status=1
           fi
