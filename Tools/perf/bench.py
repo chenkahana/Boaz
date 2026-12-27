@@ -106,25 +106,58 @@ def cpu(pid: int) -> float:
     return total
 
 
-def main_thread(profile: Path, share: float = 0.03, lines: int = 110) -> str:
-    """The main thread's call tree in a `sample` report: every frame on at least `share` of its samples."""
-    if not profile.exists():
-        return "(no sample)"
-    tree, total, inside = [], 0, False
-    for line in profile.read_text(errors="replace").splitlines():
+WAITS = ("mach_msg", "__psynch_cvwait", "__semwait_signal", "__select", "__workq_kernreturn", "kevent",
+         "__ulock_wait", "semaphore_wait_trap", "poll", "__sigsuspend")
+
+
+def sampled(pid: int, seconds: int, report: Path, during) -> str:
+    """What the app's threads did while `during` ran, by `sample`: it starts once the sampler has attached."""
+    sampler = subprocess.Popen(["sample", str(pid), str(seconds), "-mayDie", "-file", str(report)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for line in sampler.stdout:
+        if "Sampling process" in line:
+            break
+    during()
+    sampler.communicate(timeout=120)
+    return profile(report.read_text(errors="replace")) if report.exists() else "(no sample)"
+
+
+def profile(text: str, share: float = 0.02, lines: int = 140) -> str:
+    """Each busy thread's working share, then the main (first) thread's call tree without its waiting."""
+    threads: list[tuple[str, int, list]] = []
+    for line in text.partition("Call graph:")[2].splitlines():
         match = perf._SAMPLE_FRAME.match(line)
         if not match:
-            if inside:
+            if threads:
                 break
             continue
-        count = int(match["count"])
-        if "Thread_" in line:
-            if inside:
-                break
-            inside, total = "main-thread" in line, count
-        elif inside and count >= total * share and len(tree) < lines:
-            tree.append(f"{len(match['indent']):4} {count * 100 // total:3}% {line[match.end():].strip()[:150]}")
-    return "\n".join(tree)
+        count, depth, name = int(match["count"]), len(match["indent"]), line[match.end():].strip()
+        if name.startswith("Thread_"):
+            threads.append((name, count, []))
+        elif threads:
+            threads[-1][2].append((depth, count, name))
+    out = []
+    for index, (name, total, frames) in enumerate(threads):
+        # A frame's own waiting descendants are taken off it, so the tree shows only work.
+        waiting = [0] * len(frames)
+        parents: list[int] = []
+        for i, (depth, count, symbol) in enumerate(frames):
+            while parents and frames[parents[-1]][0] >= depth:
+                parents.pop()
+            leaf = i + 1 == len(frames) or frames[i + 1][0] <= depth
+            if leaf and symbol.startswith(WAITS):
+                for j in [*parents, i]:
+                    waiting[j] += count
+            parents.append(i)
+        working = [count - idle for (_, count, _), idle in zip(frames, waiting)]
+        busy = max(working, default=0)
+        if busy * 100 >= total:
+            out.append(f"THREAD {busy * 100 / total:5.1f}% busy  {name[:90]}")
+        if index == 0:
+            tree = [f"  {depth:4} {work * 100 / total:5.1f}% {symbol[:170]}"
+                    for (depth, _, symbol), work in zip(frames, working) if busy and work >= busy * share]
+            out += tree[:lines]
+    return "\n".join(out)
 
 
 def footprint(app: Path) -> dict:
@@ -210,15 +243,12 @@ def tabs(app: Path, root: Path, pages: perf.PageServer, count: int, samples: int
             time.sleep(0.5)
         result["switch"]["cpu_ms_each"] = round((cpu(pid) - before) * 1000 / samples, 1)
 
-        profile = root / f"switch-{count}.sample.txt"
-        sampler = subprocess.Popen(["sample", str(pid), "6", "-mayDie", "-file", str(profile)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(1)
-        for i in range(10):
-            control.select(ring[i * 3 % len(ring)])
-            time.sleep(0.5)
-        sampler.wait(timeout=90)
-        print(f"PROFILE switching among {count} tabs, main thread\n{main_thread(profile)}", flush=True)
+        def switching() -> None:
+            for i in range(10):
+                control.select(ring[i * 3 % len(ring)])
+                time.sleep(0.5)
+        print(f"PROFILE switching among {count} tabs\n"
+              + sampled(pid, 5, root / f"switch-{count}.sample.txt", switching), flush=True)
 
         opened, titled, settled = [], [], []
         for i in range(6):
@@ -234,6 +264,9 @@ def tabs(app: Path, root: Path, pages: perf.PageServer, count: int, samples: int
         time.sleep(10)
         result["idle_cpu_percent"] = round((cpu(pid) - before) * 10, 1)
 
+        print(f"PROFILE idle with {count} tabs\n"
+              + sampled(pid, 5, root / f"idle-{count}.sample.txt", lambda: None), flush=True)
+
         for i in range(count):
             control.select(f"perf-today-{i}")
             time.sleep(0.4)
@@ -245,14 +278,15 @@ def tabs(app: Path, root: Path, pages: perf.PageServer, count: int, samples: int
 
 
 def fetches(app: Path, root: Path, pages: perf.PageServer) -> dict:
-    """How often one new tab's page is fetched, and by whom: its site has no icon."""
+    """How often one new tab's page is fetched, and by whom: its site has no icon. `localhost`, because Boaz
+    remembers that the seeded tab's host has none."""
     home = root / "homes/fetches"
     perf.seed_home(home, today_tabs=1)
     pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES")
     try:
         control = perf._automation_client().Control(pid)
         control.wait()
-        control.open(f"http://127.0.0.1:{pages.port}/fetched-once")
+        control.open(f"http://localhost:{pages.port}/fetched-once")
         time.sleep(20)
     finally:
         perf.quit_app(app, pid)
@@ -267,7 +301,8 @@ requestAnimationFrame(step); })()"""
 LOADED = """(async () => { const nav = performance.getEntriesByType('navigation')[0] || {};
 const tasks = await new Promise(done => { const o = new PerformanceObserver(l => done(l.getEntries()));
 o.observe({type: 'longtask', buffered: true}); setTimeout(() => done([]), 1000); });
-return JSON.stringify({title: document.title, elements: document.getElementsByTagName('*').length,
+return JSON.stringify({url: location.href, title: document.title,
+text: (document.body?.innerText || '').slice(0, 200), frames: document.querySelectorAll('iframe').length, elements: document.getElementsByTagName('*').length,
 canvases: document.querySelectorAll('canvas').length, dom_ms: Math.round(nav.domContentLoadedEventEnd || 0),
 load_ms: Math.round(nav.loadEventEnd || 0), long_tasks: tasks.length,
 long_task_ms: Math.round(tasks.reduce((sum, t) => sum + t.duration, 0))}); })()"""
