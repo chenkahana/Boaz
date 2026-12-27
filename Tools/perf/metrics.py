@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Prints what a test run's `measure` blocks measured, from its result bundle: `xcodebuild -quiet` doesn't.
+"""Prints what a test run's `measure` blocks measured and how long those tests took, from its result bundle:
+`xcodebuild -quiet` doesn't.
 
 Usage: python3 Tools/perf/metrics.py build/UITestResults.xcresult
 """
@@ -22,11 +23,24 @@ def rows(tests: list) -> list[str]:
     return lines
 
 
+def seconds(nodes: list, measured: set[str]) -> float:
+    """How long the tests that measured something took."""
+    return sum((node.get("durationInSeconds") or 0) if node.get("nodeIdentifier", "").rstrip("()") in measured
+               else seconds(node.get("children", []), measured) for node in nodes)
+
+
+def read(kind: str, bundle: str):
+    result = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", kind, "--path", bundle],
+                            capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
 if __name__ == "__main__":
     # Never fails the test run it reports on.
-    result = subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "metrics", "--path", sys.argv[1]],
-                            capture_output=True, text=True)
     try:
-        print("\n".join(rows(json.loads(result.stdout))) or "No measurements")
-    except (ValueError, AttributeError) as error:
-        print(f"No measurements: {error} {result.stderr.strip()}")
+        tests = read("metrics", sys.argv[1])
+        print("\n".join(rows(tests)) or "No measurements")
+        measured = {test.get("testIdentifier", "").rstrip("()") for test in tests}
+        print(f"The tests that measured took {seconds(read('tests', sys.argv[1])['testNodes'], measured):.0f} s")
+    except (ValueError, AttributeError, KeyError) as error:
+        print(f"No measurements: {error!r}")

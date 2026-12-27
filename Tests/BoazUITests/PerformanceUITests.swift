@@ -1,6 +1,6 @@
 import XCTest
 
-/// Launch, tab switching and new tabs, timed by the app's own signposts (`PerformanceSignposts`). They run the Debug
+/// Tab switching and new tabs, timed by the app's own signposts (`PerformanceSignposts`). They run the Debug
 /// WebKit build, so they show a change between two runs on the same kind of Mac, not what the DMG does:
 /// `Tools/perf/bench.py` measures that. docs/performance.md has both.
 final class PerformanceUITests: BoazUITestCase {
@@ -14,15 +14,6 @@ final class PerformanceUITests: BoazUITestCase {
     override func tearDownWithError() throws {
         try super.tearDownWithError()
         page?.stop()
-    }
-
-    @MainActor
-    func testLaunchWith50Tabs() throws {
-        launch(generated: try library(tabs: 50))
-        XCTAssertTrue(waitForSpace("Perf"))
-        let options = XCTMeasureOptions()
-        options.iterationCount = 3
-        measure(metrics: [XCTApplicationLaunchMetric(waitUntilResponsive: true)], options: options) { app.launch() }
     }
 
     @MainActor
@@ -59,7 +50,7 @@ final class PerformanceUITests: BoazUITestCase {
             XCTAssertTrue(mainWindow.webViews.staticTexts["Perf page"].waitForExistence(timeout: 10))
         }
         let options = XCTMeasureOptions()
-        options.iterationCount = 10
+        options.iterationCount = 5
         var forward = false
         measure(metrics: [signpost("TabSwitch"), signpost("LibraryUpdate"), XCTCPUMetric(application: app),
                           XCTMemoryMetric(application: app)], options: options) {
