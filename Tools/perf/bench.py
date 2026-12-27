@@ -322,10 +322,11 @@ def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer,
             for name, value in _burst(app, root, options, pages, route).items()}
 
 
-def shown_waits(waits: list[float]) -> dict:
+def shown_waits(waits: list[tuple[float, float]]) -> dict:
     """The longest waits of the app's own test events, and how many went over 100 and 250 ms."""
-    return {"longest": [round(wait) for wait in sorted(waits, reverse=True)[:8]],
-            "over_100": sum(wait > 100 for wait in waits), "over_250": sum(wait > 250 for wait in waits)}
+    return {"longest": [round(wait) for wait, _ in sorted(waits, reverse=True)[:8]],
+            "from_ms": [round(at) for _, at in sorted(waits, reverse=True)[:8]],
+            "over_100": sum(wait > 100 for wait, _ in waits), "over_250": sum(wait > 250 for wait, _ in waits)}
 
 
 def stages(report: Path, began: float) -> dict:
@@ -346,7 +347,7 @@ def stages(report: Path, began: float) -> dict:
             all_["first"] = min(all_["first"], one["first"])
     for one in found.values():
         one["first"], one["last"] = one["first"] - began, one["last"] - began
-    waits = [wait for line in lines for due, wait in line.get("inputs", []) if due + wait >= began]
+    waits = [(wait, due - began) for line in lines for due, wait in line.get("inputs", []) if due + wait >= began]
     busy = sum(turn["length"] for turn in turns)
     named: Counter = Counter()
     for turn in turns:
@@ -515,7 +516,7 @@ def summary(rounds: dict[str, list[dict]]) -> dict:
         entry: dict = {arm: {"median": round(statistics.median(values), 1), "min": min(values), "max": max(values)}
                        for arm, values in taken.items()}
         for arm, base in (("branch", "released"), ("signposts", "branch"), ("signposts", "old"), ("whole", "old"),
-                          ("small", "old"), ("signposts", "whole"), ("small", "signposts")):
+                          ("lazy", "old"), ("signposts", "whole"), ("signposts", "lazy"), ("whole", "lazy")):
             if arm in taken and base in taken:
                 gaps = [round(a - b, 1) for a, b in zip(taken[arm], taken[base])]
                 entry[f"{arm} - {base}"] = {"median": round(statistics.median(gaps), 1), "rounds": gaps,
@@ -547,9 +548,10 @@ def main() -> None:
         branch = perf.stage_isolated_copy(dmg, root / "app-branch")
         use_library(branch, args.ui_library)
         arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"]),
-                 "old": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000", "-BoazLinksAtOnce", "YES"]),
-                 "whole": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000"]),
-                 "small": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10"])}
+                 "old": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000", "-BoazLinksAtOnce", "YES",
+                                  "-BoazEagerToday", "YES"]),
+                 "lazy": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000", "-BoazLinksAtOnce", "YES"]),
+                 "whole": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000"])}
     before, preferences = perf.run_precheck_guards(released)
     results: dict = {"build": args.dmg_tag, "machine": machine(), "started": datetime.now(timezone.utc).isoformat(), "rows": {}}
     failed = []

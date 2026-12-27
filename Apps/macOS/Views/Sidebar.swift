@@ -1141,6 +1141,19 @@ private struct IncomingRow: DropDelegate {
 
 // MARK: Space column
 
+/// Benchmark only: `-BoazEagerToday YES` builds every row, as 0.5.31 does, to compare on the same build.
+private struct TodayStack<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if UserDefaults.standard.bool(forKey: "BoazEagerToday") {
+            VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) { content() }
+        } else {
+            LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) { content() }
+        }
+    }
+}
+
 private struct SpaceColumn: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
@@ -1187,7 +1200,7 @@ private struct SpaceColumn: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.pinned = $0 }
 
                 // Lazy: Today can hold hundreds of tabs, and a tab switch lays out and draws every row that exists.
-                LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                TodayStack {
                     // Clear shows while there's a tab to archive, not for empty groups alone.
                     TodayDivider(space: space,
                                  hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)
