@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Opening a tab on a site without a sharp icon at its usual address no longer loads the page a second time in the
+  background to look for one.
+
 ## [0.5.31] - 2026-12-27
 
 ### Fixed
