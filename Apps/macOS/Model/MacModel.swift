@@ -77,6 +77,7 @@ final class MacModel {
     @ObservationIgnored private var openWindowAction: ((String, URL?) -> Void)?
     @ObservationIgnored private var usesNativeOpenWindow = false
     @ObservationIgnored private var pendingExternalURLs: [URL] = []
+    @ObservationIgnored private var openingExternalURLs = false
     /// A URL waiting for the next main window to appear ("Open in Boaz" from a Quick Window with no window open).
     @ObservationIgnored var pendingMainURL: URL?
     /// The address each tab's current page was recorded at in history, which its later titles name (`didCommitLoad`).
@@ -385,24 +386,33 @@ final class MacModel {
     }
 
     private func drainPendingExternalURLs() {
-        guard !pendingExternalURLs.isEmpty else { return }
-        let pending = pendingExternalURLs
-        pendingExternalURLs = []
-        // Outside the view or menu update that registered the action.
-        Task { openExternal(pending) }
+        guard !pendingExternalURLs.isEmpty, openWindowAction != nil, routesLoaded, !openingExternalURLs else { return }
+        openingExternalURLs = true
+        // Outside the view or menu update that registered the action, and once every link of a burst is here: the
+        // system hands them over one by one, and showing each would load its page.
+        Task {
+            openingExternalURLs = false
+            let pending = pendingExternalURLs
+            pendingExternalURLs = []
+            openPending(pending)
+        }
     }
 
     /// Links from other apps open in a Quick Window, or, when a site rule matches, in the rule's space of the main
     /// window (`openRouted`). Chromium also opens local files, as Chrome does: HTML files Boaz is the viewer for, and
     /// the sign-in pages VPN clients such as GlobalProtect write to disk.
     func openExternal(_ urls: [URL]) {
-        let urls = urls.filter { url in
+        pendingExternalURLs += urls.filter { url in
             #if BOAZ_CHROMIUM
             if url.isFileURL { return true }
             #endif
             return ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host() != nil
         }
-        guard let openWindowAction, routesLoaded else { pendingExternalURLs += urls; return }
+        drainPendingExternalURLs()
+    }
+
+    private func openPending(_ urls: [URL]) {
+        guard let openWindowAction else { return }
         var routed: [(url: URL, space: Space)] = []
         for url in urls {
             if !url.isFileURL, let space = routedSpace(for: url) { routed.append((url, space)) }
