@@ -4,11 +4,18 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.31] - 2026-12-27
+
+### Fixed
+
+- Mac: Opening many links at once from another app, in a space with a site rule, no longer freezes the window for several
+  seconds.
+
 ## [0.5.30] - 2026-12-26
 
 ### Changed
 
-- Mac: Boaz stays responsive when another app opens many links at once in a space with a site rule.
+- Mac: Groundwork for opening many links at once. The window still froze for several seconds; 0.5.31 fixes that.
 
 ### Fixed
 
