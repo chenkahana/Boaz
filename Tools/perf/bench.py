@@ -122,41 +122,57 @@ def sampled(pid: int, seconds: int, report: Path, during) -> str:
     return profile(report.read_text(errors="replace")) if report.exists() else "(no sample)"
 
 
-def profile(text: str, share: float = 0.02, lines: int = 140) -> str:
-    """Each busy thread's working share, then the main (first) thread's call tree without its waiting."""
-    threads: list[tuple[str, int, list]] = []
+def profile(text: str, share: float = 0.02, lines: int = 120) -> str:
+    """Milliseconds of work (`sample` takes one sample each) by thread, then the main thread's call tree without its
+    waiting, and what Boaz's own functions took with everything they called. A thread is listed once for each
+    dispatch queue it ran, so its entries are added up."""
+    entries: list[tuple[str, list]] = []
     for line in text.partition("Call graph:")[2].splitlines():
         match = perf._SAMPLE_FRAME.match(line)
         if not match:
-            if threads:
+            if entries:
                 break
             continue
         count, depth, name = int(match["count"]), len(match["indent"]), line[match.end():].strip()
         if name.startswith("Thread_"):
-            threads.append((name, count, []))
-        elif threads:
-            threads[-1][2].append((depth, count, name))
-    out = []
-    for index, (name, total, frames) in enumerate(threads):
-        # A frame's own waiting descendants are taken off it, so the tree shows only work.
-        waiting = [0] * len(frames)
+            entries.append((name, []))
+        elif entries:
+            entries[-1][1].append((depth, count, name))
+
+    threads: Counter = Counter()
+    names: dict[str, str] = {}
+    main, tree, own = None, [], Counter()
+    for name, frames in entries:
+        thread = name.split()[0].rstrip(":")
+        if "CrBrowserMain" in name or "com.apple.main-thread" in name:
+            main = thread
+        work = [count for _, count, _ in frames]
         parents: list[int] = []
+        above: list[list[int]] = []
         for i, (depth, count, symbol) in enumerate(frames):
             while parents and frames[parents[-1]][0] >= depth:
                 parents.pop()
+            above.append(list(parents))
             leaf = i + 1 == len(frames) or frames[i + 1][0] <= depth
             if leaf and symbol.startswith(WAITS):
                 for j in [*parents, i]:
-                    waiting[j] += count
+                    work[j] -= count
             parents.append(i)
-        working = [count - idle for (_, count, _), idle in zip(frames, waiting)]
-        busy = max(working, default=0)
-        if busy * 100 >= total:
-            out.append(f"THREAD {busy * 100 / total:5.1f}% busy  {name[:90]}")
-        if index == 0:
-            tree = [f"  {depth:4} {work * 100 / total:5.1f}% {symbol[:170]}"
-                    for (depth, _, symbol), work in zip(frames, working) if busy and work >= busy * share]
-            out += tree[:lines]
+        top = min((depth for depth, _, _ in frames), default=0)
+        threads[thread] += sum(w for (depth, _, _), w in zip(frames, work) if depth == top)
+        if ":" in name or thread not in names:
+            names[thread] = name
+        if thread == main:
+            for i, (depth, _, symbol) in enumerate(frames):
+                tree.append((depth, work[i], symbol))
+                label = symbol.split("  (in ")[0]
+                if "(in libBoaz" in symbol and all(frames[j][2].split("  (in ")[0] != label for j in above[i]):
+                    own[label] += work[i]
+    out = [f"THREAD {ms:6} ms  {'(main) ' if thread == main else ''}{names[thread][:90]}"
+           for thread, ms in threads.most_common(8) if ms and "CrShutdownDetector" not in names[thread]]
+    out += [f"BOAZ {ms:6} ms  {label[:170]}" for label, ms in own.most_common(45) if ms > 0]
+    least = max(1, threads[main] * share) if main else 1
+    out += [f"  {depth:4} {ms:6} ms {symbol[:150]}" for depth, ms, symbol in tree if ms >= least][:lines]
     return "\n".join(out)
 
 
@@ -302,7 +318,9 @@ LOADED = """(async () => { const nav = performance.getEntriesByType('navigation'
 const tasks = await new Promise(done => { const o = new PerformanceObserver(l => done(l.getEntries()));
 o.observe({type: 'longtask', buffered: true}); setTimeout(() => done([]), 1000); });
 return JSON.stringify({url: location.href, title: document.title,
-text: (document.body?.innerText || '').slice(0, 200), frames: document.querySelectorAll('iframe').length, elements: document.getElementsByTagName('*').length,
+text: (document.body?.innerText || '').slice(0, 200), frames: [...document.querySelectorAll('iframe')].map(f => f.src.slice(0, 80)),
+webgl: !!document.createElement('canvas').getContext('webgl'),
+map: [...document.querySelectorAll('[class*=map i]')].slice(0, 5).map(e => String(e.className.baseVal ?? e.className).slice(0, 60)), elements: document.getElementsByTagName('*').length,
 canvases: document.querySelectorAll('canvas').length, dom_ms: Math.round(nav.domContentLoadedEventEnd || 0),
 load_ms: Math.round(nav.loadEventEnd || 0), long_tasks: tasks.length,
 long_task_ms: Math.round(tasks.reduce((sum, t) => sum + t.duration, 0))}); })()"""

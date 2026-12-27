@@ -819,7 +819,9 @@ def footprint_snapshot(pids: list[int]) -> dict:
             peaks[current_pid] = int(peak.group("bytes"))
 
     per_process = [{"pid": p["pid"], "name": p["name"], "footprint_bytes": p["footprint"],
-                    "peak_bytes": peaks.get(p["pid"])} for p in data.get("processes", [])]
+                    "peak_bytes": peaks.get(p["pid"])}
+                   # One that exits while it is measured has no footprint.
+                   for p in data.get("processes", []) if "footprint" in p]
     return {
         "current_bytes": data.get("total footprint", sum(p["footprint_bytes"] for p in per_process)),
         "peak_bytes": sum(p["peak_bytes"] for p in per_process if p["peak_bytes"] is not None) or None,
