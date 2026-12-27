@@ -388,12 +388,22 @@ final class MacModel {
         drainPendingExternalURLs()
     }
 
+    /// Links from other apps open once none has come for this long, or after the limit while they keep coming.
+    private static let linkBurstPause = Duration.milliseconds(50)
+    private static let linkBurstLimit = Duration.seconds(1)
+
     private func drainPendingExternalURLs() {
         guard !pendingExternalURLs.isEmpty, openWindowAction != nil, routesLoaded, !openingExternalURLs else { return }
         openingExternalURLs = true
         // Outside the view or menu update that registered the action, and once every link of a burst is here: the
-        // system hands them over one by one, and showing each would load its page.
+        // system hands them over one by one, and the window redraws and loads a page for each part shown on its own.
         Task {
+            let deadline = ContinuousClock.now + Self.linkBurstLimit
+            var held: Int
+            repeat {
+                held = pendingExternalURLs.count
+                try? await Task.sleep(for: Self.linkBurstPause)
+            } while pendingExternalURLs.count > held && ContinuousClock.now < deadline
             openingExternalURLs = false
             let pending = pendingExternalURLs
             pendingExternalURLs = []
