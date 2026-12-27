@@ -1284,6 +1284,8 @@ final class BrowserState {
         // A page closing behind a switch to another profile makes Chromium pick a neighbor; the switch still goes ahead.
         if awaitsProfileSwitch { return }
         if let activeTabID, pendingEngineSwitches.keys.contains(activeTabID) { return }
+        // The open tab's own page is on its way, and takes over from the one Chromium still shows.
+        if let activeTab, enginePages[activeTab.id] == nil, !engineRoutingFailures.contains(activeTab.id) { return }
         guard let entry = enginePages.first(where: {
             ($0.value.adapter as? ChromiumEnginePageAdapter)?.handle == handle
         }), activeTabID != entry.key, let tab = tab(entry.key) else { return }
