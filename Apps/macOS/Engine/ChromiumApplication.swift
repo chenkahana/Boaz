@@ -243,6 +243,7 @@ private final class ChromiumApplication: NSObject {
         }
         runtime.externalURLs = { [weak self] urls in
             guard let self else { return }
+            BurstStages.count("LinksReceived")
             externalURLBatches.append(urls)
             drainExternalURLs()
         }
@@ -262,6 +263,7 @@ private final class ChromiumApplication: NSObject {
             object: UserDefaults.standard, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.defaultsChanged() }
             }
+        BurstStages.start()
         ChromiumAutomation.shared.start()
         AutomationControl.shared.start(browsers: { [weak self] in self?.windows.map(\.browser) ?? [] }, quit: { [weak self] in self?.quit() },
                                        openPrivate: { [weak self] url in await self?.openScene("incognito", url: url) })
@@ -737,6 +739,8 @@ private final class ChromiumApplication: NSObject {
     }
     private func defaultsChanged() {
         guard !finished else { return }
+        BurstStages.begin("SettingsReapplied")
+        defer { BurstStages.end() }
         applyPageAssistantPreference()
         applyMenuShortcuts()
         applicationMenu?.refreshHidden()

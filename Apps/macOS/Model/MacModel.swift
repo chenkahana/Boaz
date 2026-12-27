@@ -208,6 +208,8 @@ final class MacModel {
             do {
                 for try await snapshot in store.sidebarUpdates() {
                     PerformanceSignposts.untilDrawn("LibraryUpdate")
+                    BurstStages.begin("LibraryCopyShown")
+                    defer { BurstStages.end() }
                     failures = 0
                     snapshots += 1
                     let removed = sidebar.profiles.filter { old in
@@ -414,6 +416,8 @@ final class MacModel {
 
     private func openPending(_ urls: [URL]) {
         guard let openWindowAction else { return }
+        BurstStages.begin("LinksRouted")
+        defer { BurstStages.end() }
         var routed: [(url: URL, space: Space)] = []
         for url in urls {
             if !url.isFileURL, let space = routedSpace(for: url) { routed.append((url, space)) }
@@ -1195,7 +1199,11 @@ final class MacModel {
         let items = items.map { var item = $0; item.modifiedAt = .now; return item }
         let wasPinned = Set(items.filter { item($0.id).map(isInPinned) == true }.map(\.id))
         show(items)
+        BurstStages.begin("PinnedCheck")
         PinnedTabNamer.shared.committed(items, wasPinned: wasPinned)
+        BurstStages.end()
+        BurstStages.begin("SaveQueued")
+        defer { BurstStages.end() }
         // Every tab click and navigation lands here, so the write never holds up the main thread.
         store?.saveInBackground(items) { [weak self] error in
             guard let self else { return }
@@ -1210,10 +1218,20 @@ final class MacModel {
             }
             showError("Couldn't save your changes. Try again.", error)
         }
+        if BurstStages.isOn, let store {
+            let queued = BurstStages.now
+            Task.detached {
+                await store.waitForQueuedWrites()
+                let written = BurstStages.now
+                await BurstStages.record("SaveWritten", from: queued, to: written)
+            }
+        }
     }
 
     /// Shows changes at once, and keeps them until the library's copies have them.
     private func show(_ items: [SidebarItem]) {
+        BurstStages.begin("ModelChanged")
+        defer { BurstStages.end() }
         unsaved.add(items)
         sidebar.upsert(items)
     }

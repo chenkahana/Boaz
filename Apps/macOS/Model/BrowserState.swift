@@ -197,6 +197,8 @@ final class BrowserState {
     }
     func cacheChromiumPreview(_ data: Data, tabID: String, adapter: ChromiumEnginePageAdapter,
                               url: URL, navigation: UInt64) -> Bool {
+        BurstStages.begin("PreviewKept")
+        defer { BurstStages.end() }
         guard cachedChromiumPage(for: tabID) === adapter, adapter.state.lifecycle == .active,
               adapter.state.navigationID == navigation, adapter.state.url == url,
               !adapter.state.isLoading, adapter.state.loadFailure == nil,
@@ -315,6 +317,8 @@ final class BrowserState {
 
     @discardableResult func reportExternalTabs() -> Bool {
         guard createChromiumPage != nil else { return true }
+        BurstStages.begin("ExternalTabCount")
+        defer { BurstStages.end() }
         let known = engineChoices.compactMap { id, kind in
             kind == .webKit && tab(id)?.deletedAt == nil && tab(id) != nil ? id : nil
         }
@@ -1303,6 +1307,8 @@ final class BrowserState {
         if !isPrivate(tab), awaitsChromiumProfile(tab.profileID, { [weak self] in self?.activate(tab, in: space) }) { return }
         #endif
         PerformanceSignposts.untilDrawn("TabSwitch")
+        BurstStages.begin("TabActivated")
+        defer { BurstStages.end() }
         commandMode = nil
         if let split, !split.contains(tab.id) { self.split = nil }
         if let space = tab.spaceID ?? space, space != spaceID { switchSpace(to: space, restoringTab: false) }

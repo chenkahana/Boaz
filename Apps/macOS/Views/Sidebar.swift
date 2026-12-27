@@ -1165,6 +1165,7 @@ private struct SpaceColumn: View {
     }
 
     var body: some View {
+        let _ = BurstStages.count("SidebarBuilt")
         let pinned = model.pinnedItems(in: space)
         let pinnedBox = model.sidebar.container(.pinned, in: space.id)
         let todayBox = model.sidebar.container(.unpinned, in: space.id)
@@ -1487,6 +1488,7 @@ struct ItemRow: View {
 
 
     var body: some View {
+        let _ = BurstStages.count("SidebarRowBuilt")
         VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
             row
             if item.kind == .folder && item.isExpanded {

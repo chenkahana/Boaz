@@ -49,6 +49,8 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Perf {label}</
 ROWS = "".join(f"<p>Row {i}: a paragraph of ordinary text, so the page has something to lay out.</p>" for i in range(300))
 
 requests: Counter = Counter()
+#: When a tab first asked for each page, by `time.time()`.
+first_asked: dict[str, float] = {}
 
 
 class CountingHandler(perf.PageHandler):
@@ -57,6 +59,8 @@ class CountingHandler(perf.PageHandler):
     def do_GET(self):  # noqa: N802
         navigation = self.headers.get("Sec-Fetch-Mode") == "navigate"
         requests[(self.path, "tab" if navigation else "app")] += 1
+        if navigation:
+            first_asked.setdefault(self.path, time.time())
         if self.path == "/favicon.ico":
             self.send_response(404)
             self.send_header("Content-Length", "0")
@@ -317,10 +321,47 @@ def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> 
             for name, value in _burst(app, root, options, pages, route).items()}
 
 
-def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, route: str) -> dict:
+def stages(report: Path, began: float) -> dict:
+    """What `BurstStages` wrote about the burst that began at `began` (`time.time()`): the main thread's working time by
+    stage, and its longest stretches. Instants are milliseconds from the start of the burst."""
+    began *= 1000
+    lines = [json.loads(line) for line in report.read_text().splitlines()] if report.exists() else []
+    found: dict = {}
+    turns = [turn for line in lines for turn in line["turns"] if turn["start"] + turn["length"] >= began]
+    for line in lines:
+        for name, one in line["stages"].items():
+            if one["last"] < began:
+                continue
+            all_ = found.setdefault(name, {"count": 0, "total": 0, "own": 0, "longest": 0, "first": one["first"], "last": 0})
+            for key in ("count", "total", "own"):
+                all_[key] += one[key]
+            all_["longest"], all_["last"] = max(all_["longest"], one["longest"]), max(all_["last"], one["last"])
+            all_["first"] = min(all_["first"], one["first"])
+    for one in found.values():
+        one["first"], one["last"] = one["first"] - began, one["last"] - began
+    busy = sum(turn["length"] for turn in turns)
+    named: Counter = Counter()
+    for turn in turns:
+        named.update(turn["own"])
+
+    def shown(value):
+        return {key: shown(each) for key, each in value.items()} if isinstance(value, dict) else round(value, 1)
+
+    longest = sorted(turns, key=lambda turn: -turn["length"])[:6]
+    return {"turns": len(turns), "busy": shown(busy), "draw": shown(sum(turn["draw"] for turn in turns)),
+            "in_stages": shown(dict(named.most_common())), "stages": shown(found),
+            "longest_turns": [shown({**turn, "start": turn["start"] - began}) for turn in longest]}
+
+
+def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, route: str,
+           profiled: bool = False) -> dict:
+    """`profiled` prints what the app's threads did over the burst's first ten seconds: its timings don't count."""
     home = root / f"homes/burst-{route}"
     perf.seed_home(home, today_tabs=1, route_host=BURST_HOST)
     urls = [f"http://{BURST_HOST}:{pages.port}/{root.name}-{route}-{i}" for i in range(BURST)]
+    report = root / f"stages-{route}.jsonl"
+    if "-BoazPerformanceSignposts" in options:
+        options = [*options, "-BoazBurstStages", str(report)]
     pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
     try:
         control = perf._automation_client().Control(pid, timeout=120)
@@ -328,11 +369,22 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
         time.sleep(5)
         settle(control, time.monotonic())
 
+        if profiled:
+            def send():
+                if route == "links":
+                    subprocess.run(["open", "-a", str(app), *urls], check=True)
+                    time.sleep(6)
+                else:
+                    for url in urls[:40]:
+                        control.open(url)
+            print(f"PROFILE burst {route}\n" + sampled(pid, 10, root / f"burst-{route}.sample.txt", send), flush=True)
+            return {}
+
         def missing() -> int:
             shown = {tab["url"] for space in control.list() for tab in space["tabs"]}
             return sum(url not in shown for url in urls)
 
-        began = time.monotonic()
+        began, clock = time.monotonic(), time.time()
         if route == "links":
             subprocess.run(["open", "-a", str(app), *urls], check=True)
         else:
@@ -349,8 +401,14 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
             time.sleep(0.02)
         listed = time.monotonic() - began
         quiet, hold = settle(control, began, quiet=1, limit=120)
+        # The burst's own pages: how many tabs really loaded, and when the first asked its server.
+        asked = [first_asked[path] for url in urls if (path := "/" + url.rsplit("/", 1)[1]) in first_asked]
+        if "-BoazBurstStages" in options:
+            time.sleep(3)
+            print(f"STAGES {root.name} {route} {json.dumps(stages(report, clock))}", flush=True)
         return {"sent_ms": ms(sent), "all_listed_ms": ms(listed), "answers_ms": ms(quiet),
-                "longest_hold_ms": ms(max(longest, hold)), "missing_when_sent": behind, "missing_after_90_s": left}
+                "longest_hold_ms": ms(max(longest, hold)), "missing_when_sent": behind, "missing_after_90_s": left,
+                "pages_loaded": len(asked), "first_page_asked_ms": ms(min(asked) - clock) if asked else None}
     finally:
         perf.quit_app(app, pid)
 
@@ -500,6 +558,12 @@ def main() -> None:
                         rounds[arm].append(measure(row, app, where, options, turn == 0))
                         shutil.rmtree(where / "homes", ignore_errors=True)
                         print(f"ROUND {turn} {row} {arm} {json.dumps(rounds[arm][-1])}", flush=True)
+                if row == "burst" and "signposts" in arms:
+                    app, options = arms["branch"]
+                    for route in ("links", "socket"):
+                        where = root / f"profile-{route}"
+                        where.mkdir(parents=True, exist_ok=True)
+                        _burst(app, where, options, pages, route, profiled=True)
                 results["rows"][row] = rounds["released"][0] if row in ONCE and len(arms) == 1 else \
                     {arm: each[0] for arm, each in rounds.items()} if row in ONCE else summary(rounds)
                 for name, entry in results["rows"][row].items():

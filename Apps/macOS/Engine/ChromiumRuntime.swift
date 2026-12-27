@@ -422,6 +422,8 @@ final class ChromiumRuntime {
 
     func createPage(window: BoazHostWindow, url: URL, profile: EngineProfileIdentity, javaScriptDisabled: Bool = false) throws -> EnginePage {
         LaunchTrace.mark("createPage")
+        BurstStages.begin("PageCreated")
+        defer { BurstStages.end() }
         try requireRunning()
         guard let verified = windowProfiles[window], verified.identity == profile,
               preparedProfiles[verified.handle] == verified else { throw EnginePageError.invalidRequest }

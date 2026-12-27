@@ -76,6 +76,8 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
             guard let self, self.browser.peek?.nativePage == nil,
                   let adapter = page.adapter as? ChromiumEnginePageAdapter,
                   let activate = runtime.api.activate_page else { return }
+            BurstStages.begin("PageActivated")
+            defer { BurstStages.end() }
             let result = activate(adapter.handle, 1)
             if result != BOAZ_HOST_OK { window.subtitle = "Could not activate page (\(result.rawValue))." }
         }
@@ -368,6 +370,8 @@ final class ChromiumAppWindow: NSObject, NSWindowDelegate {
     }
 
     private func synchronizeLayout() {
+        BurstStages.begin("WindowLayout")
+        defer { BurstStages.end() }
         showCurrentProfile()
         guard browser.peek?.nativePage == nil else { return }
         guard handle != 0, let getLayout = runtime.api.get_window_layout,

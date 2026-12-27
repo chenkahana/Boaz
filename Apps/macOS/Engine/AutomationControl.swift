@@ -301,6 +301,8 @@ final class AutomationControl {
         let windows = browsers()
         switch command {
         case .list:
+            BurstStages.begin("ControlList")
+            defer { BurstStages.end() }
             // Each window: whether it is Incognito, its space and selected tab; an Incognito window's tabs come with it.
             var listed: [[String: Any]] = []
             for window in windows {
@@ -368,6 +370,8 @@ final class AutomationControl {
                 guard browser.spaceID == space else { return failure("Space \(space) did not open") }
             }
             guard let current = browser.currentSpace else { return failure("No space is open") }
+            BurstStages.begin("ControlOpen")
+            defer { BurstStages.end() }
             let before = Set(model.todayTabs(in: current).map(\.id))
             browser.openTab(url)
             let opened = model.todayTabs(in: current).first { !before.contains($0.id) }?.id
