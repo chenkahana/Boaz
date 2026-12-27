@@ -398,16 +398,19 @@ final class MacModel {
         // Outside the view or menu update that registered the action, and once every link of a burst is here: the
         // system hands them over one by one, and the window redraws and loads a page for each part shown on its own.
         Task {
-            let deadline = ContinuousClock.now + Self.linkBurstLimit
-            var held: Int
-            repeat {
-                held = pendingExternalURLs.count
-                try? await Task.sleep(for: Self.linkBurstPause)
-            } while pendingExternalURLs.count > held && ContinuousClock.now < deadline
+            // One burst at a time: links that come while it opens wait for the next.
+            while !pendingExternalURLs.isEmpty {
+                let deadline = ContinuousClock.now + Self.linkBurstLimit
+                var held: Int
+                repeat {
+                    held = pendingExternalURLs.count
+                    try? await Task.sleep(for: Self.linkBurstPause)
+                } while pendingExternalURLs.count > held && ContinuousClock.now < deadline
+                let pending = pendingExternalURLs
+                pendingExternalURLs = []
+                await openPending(pending)
+            }
             openingExternalURLs = false
-            let pending = pendingExternalURLs
-            pendingExternalURLs = []
-            openPending(pending)
         }
     }
 
@@ -424,7 +427,7 @@ final class MacModel {
         drainPendingExternalURLs()
     }
 
-    private func openPending(_ urls: [URL]) {
+    private func openPending(_ urls: [URL]) async {
         guard let openWindowAction else { return }
         BurstStages.begin("LinksRouted")
         defer { BurstStages.end() }
@@ -433,7 +436,7 @@ final class MacModel {
             if !url.isFileURL, let space = routedSpace(for: url) { routed.append((url, space)) }
             else { openWindowAction("little", url) }
         }
-        if !routed.isEmpty { openRouted(routed) }
+        if !routed.isEmpty { await openRouted(routed) }
     }
 
     /// Opens a URL as a Today tab in the most recent main window, creating one if needed. `spaceID` (a site

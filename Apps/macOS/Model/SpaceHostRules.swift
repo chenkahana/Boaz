@@ -159,10 +159,18 @@ extension MacModel {
         ([lastActiveBrowser].compactMap { $0 } + openBrowsers).first { !$0.isIncognito && $0.window?.isVisible == true }
     }
 
+    private static let linkSlice = 25
+
     /// Links that match a rule: each opens as a Today tab in its rule's space, and the last active normal window
     /// switches to the last one's space in place (#2). A new window only when no normal window is visible.
-    func openRouted(_ links: [(url: URL, space: Space)]) {
-        guard let last = newTabs(links).last else { return }
+    /// Many open in slices, and the window draws and answers between them: all at once would freeze it for a second.
+    func openRouted(_ links: [(url: URL, space: Space)]) async {
+        var last: SidebarItem?
+        for start in stride(from: 0, to: links.count, by: Self.linkSlice) {
+            if start > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+            last = newTabs(Array(links[start..<min(start + Self.linkSlice, links.count)])).last ?? last
+        }
+        guard let last else { return }
         guard let browser = visibleMainBrowser, let window = browser.window else { openInNewWindow(last); return }
         let previous = browser.spaceID
         browser.activate(last)
