@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Mac: Opening many links at once from another app freezes the window for less time: the sidebar only builds the tabs you
+  can see.
+
 ## [0.5.31] - 2026-12-27
 
 ### Fixed
