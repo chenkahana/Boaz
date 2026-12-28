@@ -123,6 +123,8 @@ struct SidebarTable: NSViewRepresentable {
         fileprivate var elements: [SidebarElement.Key: SidebarElement] = [:]
         /// A line's menu while it's open. AppKit hangs it under the row's own view, which accessibility doesn't see.
         fileprivate var openMenu: NSMenu?
+        /// The controls of the header and the divider, by line, there with the line scrolled away too.
+        fileprivate var standing: [String: LineParts] = [:]
         private var tops = SidebarLineTops()
         private var looks: Looks?
         private let model: MacModel
@@ -250,6 +252,7 @@ struct SidebarTable: NSViewRepresentable {
             let kind = NSUserInterfaceItemIdentifier(lines[row].item == nil ? lines[row].id : "item")
             let cell = tableView.makeView(withIdentifier: kind, owner: nil) as? LineCell ?? LineCell(rootView: content(row, LineParts()))
             cell.identifier = kind
+            if lines[row].item == nil { standing[lines[row].id] = cell.parts }
             if cell.line != lines[row] || cell.looks != looks { cell.show(content(row, cell.parts)) }
             return cell
         }
@@ -423,16 +426,26 @@ extension SidebarTable.Coordinator {
         return element
     }
 
-    /// The controls of a line that has a view, first to last.
+    /// The controls of a line, first to last.
     private func parts(of line: String) -> [LinePart] {
-        guard let row = tops.rows[line], let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? LineCell
-        else { return [] }
-        return cell.parts.all.values.filter { $0.line == line }
+        guard let row = tops.rows[line] else { return [] }
+        let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? LineCell
+        guard let parts = cell?.parts ?? standing[line] else { return [] }
+        return parts.all.values.filter { $0.line == line }
             .map { part in
                 LinePart(id: part.id, line: line, label: part.label, value: part.value, isText: part.isText,
-                         enabled: part.enabled, frame: cell.convert(part.frame, to: table), press: part.press)
+                         enabled: part.enabled, frame: cell?.convert(part.frame, to: table) ?? part.frame.offsetBy(dx: 0, dy: tops.tops[row]),
+                         press: cell == nil ? { [weak self] in self?.pressOutOfView(part) } : part.press)
             }
             .sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// What it opens hangs on its view: that comes back first.
+    private func pressOutOfView(_ part: LinePart) {
+        guard let row = tops.rows[part.line] else { return }
+        table.scrollRowToVisible(row)
+        table.layoutSubtreeIfNeeded()
+        DispatchQueue.main.async { part.press() }
     }
 
     private func partElements(of line: String) -> [SidebarElement] {
@@ -477,6 +490,7 @@ extension SidebarTable.Coordinator {
             voice.identifier = id
             if part.isText {
                 voice.role = .staticText
+                voice.label = part.label
                 voice.value = part.label
             } else {
                 voice.label = part.label
@@ -606,6 +620,7 @@ private final class LineCell: NSHostingView<SidebarLineView> {
     required init(rootView: SidebarLineView) {
         parts = rootView.parts
         super.init(rootView: rootView)
+        parts.cell = self
         // The table sizes it, wherever the window's title bar is.
         sizingOptions = []
         safeAreaRegions = []
@@ -639,6 +654,7 @@ struct SidebarLineView: View {
                 .environment(model)
                 .environment(browser)
                 .environment(drag)
+                .coordinateSpace(.named(LinePlace.space))
                 .environment(\.linePlace, LinePlace(parts: parts, line: line.id))
                 .environment(\.colorScheme, looks.scheme)
                 .environment(\.pageColorScheme, looks.pageScheme)

@@ -90,9 +90,13 @@ struct LinePart {
 /// The controls in one of the table's cells.
 final class LineParts {
     var all: [String: LinePart] = [:]
+    /// The cell, which the table takes away while its line is out of view. Its controls are still the line's.
+    weak var cell: NSView?
 }
 
 struct LinePlace {
+    /// The line's own space.
+    nonisolated static let space = "sidebar.line"
     let parts: LineParts
     let line: String
 }
@@ -115,12 +119,12 @@ private struct LinePartReporter: ViewModifier {
     func body(content: Content) -> some View {
         if let place {
             content
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(LinePlace.space)) } action: {
                     frame = $0
                     tell(place, $0)
                 }
                 .onChange(of: [label, value, enabled ? "on" : "off"]) { tell(place, frame) }
-                .onDisappear { place.parts.all[place.line + id] = nil }
+                .onDisappear { if place.parts.cell?.window != nil { place.parts.all[place.line + id] = nil } }
         } else {
             content
         }
