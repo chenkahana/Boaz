@@ -62,6 +62,7 @@ jobs:
           for stack in light; do
             make uitest ONLY="$only" > "$RUNNER_TEMP/$stack.log" 2>&1 || true
             [ -d "$R" ] || { grep -m40 "error:" "$RUNNER_TEMP/$stack.log"; exit 1; }
+            grep -q "Test Case" "$RUNNER_TEMP/$stack.log" || { grep -A12 "Testing failed:\|error:" "$RUNNER_TEMP/$stack.log" | tail -60; exit 1; }
             xcrun xcresulttool get test-results tests --path "$R" > "$RUNNER_TEMP/tests.json"
             STACK=$stack python3 - "$RUNNER_TEMP/tests.json" <<'PY'
           import json, os, sys
