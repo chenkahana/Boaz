@@ -73,6 +73,7 @@ jobs:
             make uitest ONLY="$only" > "$RUNNER_TEMP/$stack.log" 2>&1 || true
             [ -d "$R" ] || { grep -m40 "error:" "$RUNNER_TEMP/$stack.log"; exit 1; }
             if grep -q "because the build failed" "$RUNNER_TEMP/$stack.log"; then grep -A12 "Testing failed:\|error:" "$RUNNER_TEMP/$stack.log" | tail -60; exit 1; fi
+            grep -E "^Test Case .*(passed|failed)|Executed [0-9]+ test|Build(ing)? .*(Succeeded|complete)|\*\* " "$RUNNER_TEMP/$stack.log" | sed 's/^/RAN /' | cut -c1-200 | tail -80
             xcrun xcresulttool get test-results tests --path "$R" > "$RUNNER_TEMP/tests.json"
             STACK=$stack python3 - "$RUNNER_TEMP/tests.json" <<'PY'
           import json, os, sys
@@ -81,6 +82,8 @@ jobs:
                   if n.get("nodeType") == "Test Case":
                       test = n["name"]
                       print(f"STACK {os.environ['STACK']} {test} {n.get('result')}", flush=True)
+                  if n.get("nodeType") in ("Repetition", "Test Case Run"):
+                      print(f"STACK REPEAT {test} {n.get('name')} {n.get('result')} {n.get('duration')}", flush=True)
                   if n.get("nodeType") == "Failure Message":
                       print(f"STACK {os.environ['STACK']} {test}: {n['name'][:6000]}", flush=True)
                   walk(n.get("children", []), test)
