@@ -265,8 +265,9 @@ final class AutomationControl {
                 close(client)
                 return
             }
+            let received = BurstStages.now
             Task { @MainActor in
-                let (reply, after) = await AutomationControl.shared.handle(line)
+                let (reply, after) = await AutomationControl.shared.handle(line, received: received)
                 respond(client, reply, after: after, on: queue)
             }
         }
@@ -287,13 +288,16 @@ final class AutomationControl {
         ["id": tab.id, "url": tab.url?.absoluteString ?? "", "title": tab.title ?? "", "selected": tab.id == active]
     }
 
-    private func handle(_ line: Data) async -> (Data, (@MainActor @Sendable () -> Void)?) {
+    private func handle(_ line: Data, received: Double) async -> (Data, (@MainActor @Sendable () -> Void)?) {
         func failure(_ message: String) -> (Data, (@MainActor @Sendable () -> Void)?) {
             (AutomationControlProtocol.reply(["ok": false, "error": message]), nil)
         }
         guard source != nil, automationReady else { return failure("Local Automation is not running") }
         let command: AutomationControlProtocol.Command
-        do { command = try AutomationControlProtocol.parse(line) } catch { return failure(error.message) }
+        do { command = try AutomationControlProtocol.parse(line) } catch {
+            // Benchmark only: when a ping came, and when the main thread got to it.
+            return failure(BurstStages.isOn ? "\(error.message) [\(received) \(BurstStages.now)]" : error.message)
+        }
         if command == .quit {
             // The ⌘Q path, so the saved windows restore on the next launch as they do for a user.
             return (AutomationControlProtocol.reply(["ok": true]), { AutomationControl.shared.quit() })

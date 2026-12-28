@@ -92,21 +92,28 @@ def spread(samples: list[float]) -> dict:
     return {"median": ms(statistics.median(ordered)), "min": ms(ordered[0]), "max": ms(ordered[-1]), "n": len(ordered)}
 
 
-def ping(control) -> None:
-    """One turn of the app's main actor: an unknown command is refused there."""
+def ping(control) -> tuple[float, float] | None:
+    """One turn of the app's main actor: an unknown command is refused there. When the app got it and when its main
+    thread did (`time.time()`), from a build that says so."""
     try:
         control.call("ping")
-    except RuntimeError:
-        pass
+    except RuntimeError as error:
+        if found := re.search(r"\[([\d.]+) ([\d.]+)\]", str(error)):
+            return float(found[1]) / 1000, float(found[2]) / 1000
+    return None
 
 
-def settle(control, since: float, quiet: float = 0.25, limit: float = 10) -> tuple[float, float]:
-    """Seconds from `since` until the main thread last held a ping for more than a frame, and the longest hold."""
+def settle(control, since: float, quiet: float = 0.25, limit: float = 10, late: list | None = None) -> tuple[float, float]:
+    """Seconds from `since` until the main thread last held a ping for more than a frame, and the longest hold.
+    `late` gets each late ping: when, how long, and how much of it was before, for and after the main thread."""
     busy, longest = time.monotonic(), 0.0
     while True:
-        asked = time.monotonic()
-        ping(control)
-        now = time.monotonic()
+        asked, sent = time.monotonic(), time.time()
+        handled = ping(control)
+        now, back = time.monotonic(), time.time()
+        if late is not None and now - asked > FRAME:
+            parts = [handled[0] - sent, handled[1] - handled[0], back - handled[1]] if handled else []
+            late.append([ms(asked - since), ms(now - asked), *(ms(part) for part in parts)])
         longest = max(longest, now - asked)
         if now - asked > FRAME:
             busy = now
@@ -463,6 +470,14 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
         control.wait()
         time.sleep(5)
         settle(control, time.monotonic())
+        if explained is None and not profiled:
+            # The same pings with nothing going on: how often the machine alone is late.
+            idle, since, count = [], time.monotonic(), 0
+            while time.monotonic() - since < 10:
+                settle(control, since, quiet=-1, late=idle)
+                count += 1
+                time.sleep(0.002)
+            print(f"IDLE {root.name} {route} pings {count} late {json.dumps(idle)}", flush=True)
 
         if profiled:
             def send():
@@ -503,7 +518,9 @@ def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, ro
                     break
                 time.sleep(0.1)
             explained.append(why(pid, samples, clock))
-        quiet, hold = settle(control, began, quiet=1, limit=120)
+        late: list = []
+        quiet, hold = settle(control, began, quiet=1, limit=120, late=late)
+        print(f"LATE {root.name} {route} {json.dumps(late)}", flush=True)
         # The burst's own pages: how many tabs really loaded, and when the first asked its server.
         asked = [first_asked[path] for url in urls if (path := "/" + url.rsplit("/", 1)[1]) in first_asked]
         if "-BoazBurstStages" in options:
