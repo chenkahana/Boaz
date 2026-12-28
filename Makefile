@@ -101,7 +101,7 @@ dmg: ## Prepare an unpublished Chromium DMG: VERSION and RELEASE_ARGS required (
 uitest: project ## Run the BoazUITests suite (set BOAZ_UITEST_APP=<path to .app> to target another build)
 	rm -rf $(RESULTS)
 	$(XCB) -scheme Boaz-macOS -destination 'platform=macOS' -resultBundlePath $(RESULTS) $(ADHOC) \
-		-test-timeouts-enabled YES -default-test-execution-time-allowance 300 test
+		-test-timeouts-enabled YES -default-test-execution-time-allowance 300 $(UITEST_FILTER) test
 
 acceptance-uitest: project ## One BoazAcceptanceUITests step (TEST=name) against BOAZ_ACCEPTANCE_APP (required; BUILD_ONLY=1 only builds)
 	@[ -n "$(TEST)" ] || { echo "TEST is required" >&2; exit 2; }
