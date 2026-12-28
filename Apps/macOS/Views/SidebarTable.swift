@@ -335,6 +335,9 @@ private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessi
         super.init()
     }
 
+    @available(*, unavailable)
+    nonisolated override init() { fatalError("init() has not been implemented") }
+
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { voice?.role }
     override func accessibilityLabel() -> String? { voice?.label }
@@ -376,7 +379,11 @@ private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessi
     override func accessibilityPerformShowMenu() -> Bool { list?.showMenu(of: key) ?? false }
 
     /// VoiceOver's cursor brings the line into view.
-    override func setAccessibilityFocused(_ focused: Bool) { if focused { list?.bringIntoView(key) } }
+    nonisolated override func setAccessibilityFocused(_ focused: Bool) {
+        guard focused else { return }
+        nonisolated(unsafe) let element = self
+        MainActor.assumeIsolated { element.list?.bringIntoView(element.key) }
+    }
 }
 
 extension SidebarTable.Coordinator {
@@ -540,7 +547,11 @@ private final class LineTable: NSTableView {
     // Not a table to VoiceOver, whose rows and cells would be the views: a list of tabs.
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityChildren() -> [Any]? { list?.children() }
-    override func accessibilityHitTest(_ point: NSPoint) -> Any? { list?.hit(point) ?? self }
+    nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        nonisolated(unsafe) var found: Any?
+        MainActor.assumeIsolated { found = list?.hit(point) ?? self }
+        return found
+    }
 }
 
 private final class LineCell: NSHostingView<SidebarLineView> {
