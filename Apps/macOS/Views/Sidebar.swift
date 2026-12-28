@@ -1318,7 +1318,7 @@ struct SpaceHeader: View {
     @State private var switching = false
 
     private var probe: String {
-        UITestRotor.name != nil || UITestRotor.names ? UITestRotor.shared.result
+        UITestRotor.probes ? UITestRotor.shared.result
             : UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : ""
     }
 

@@ -7,9 +7,32 @@ import AppKit
     static let name = UITestMode.isActive ? UserDefaults.standard.string(forKey: "BoazUITestRotor") : nil
     /// `-BoazUITestNames YES`: every element an accessibility client can walk to that has no name.
     static let names = UITestMode.isActive && UserDefaults.standard.bool(forKey: "BoazUITestNames")
+    /// `-BoazUITestClicks YES`: what each right click landed on.
+    static let clicks = UITestMode.isActive && UserDefaults.standard.bool(forKey: "BoazUITestClicks")
+    static let probes = name != nil || names || clicks
     private(set) var result = ""
+    private var monitor: Any?
+
+    private func watchClicks() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+            self?.note(event)
+            return event
+        }
+    }
+
+    private func note(_ event: NSEvent) {
+        guard let window = event.window, let content = window.contentView else { result = "no window"; return }
+        let hit = content.superview?.hitTest(event.locationInWindow)
+        var chain: [String] = []
+        var view = hit
+        while let next = view, chain.count < 7 { chain.append(String("\(type(of: next))".prefix(40))); view = next.superview }
+        result = "at \(event.locationInWindow) in \(type(of: window)) key \(window.isKeyWindow) sheet \(window.attachedSheet != nil) "
+            + "menu \(hit?.menu(for: event).map { "\($0.items.count) items" } ?? "none") hit \(chain.joined(separator: "<"))"
+    }
 
     func run() async {
+        if Self.clicks { return watchClicks() }
         while Self.names, !Task.isCancelled {
             try? await Task.sleep(for: .seconds(2))
             let found = NSApp.windows.filter(\.isVisible).flatMap { unnamed(in: $0) }.joined(separator: " | ")

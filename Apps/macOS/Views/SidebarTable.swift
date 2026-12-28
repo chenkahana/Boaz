@@ -123,6 +123,8 @@ struct SidebarTable: NSViewRepresentable {
         fileprivate var elements: [SidebarElement.Key: SidebarElement] = [:]
         /// A line's menu while it's open. AppKit hangs it under the row's own view, which accessibility doesn't see.
         fileprivate var openMenu: NSMenu?
+        /// Popovers open anywhere in the app: a line's own hangs under its view, as its menu does.
+        fileprivate var popovers = 0
         /// The controls of the header and the divider, by line, there with the line scrolled away too.
         fileprivate var standing: [String: LineParts] = [:]
         private var tops = SidebarLineTops()
@@ -153,6 +155,7 @@ struct SidebarTable: NSViewRepresentable {
             table.setAccessibilityLabel("Tabs")
             table.rotors = ["Pinned", "Today"].map { NSAccessibilityCustomRotor(label: $0, itemSearchDelegate: self) }
             table.list = self
+            SidebarTrial.start(table: LineTable.self, cell: LineCell.self)
             table.dataSource = self
             table.delegate = self
             scrollView.documentView = table
@@ -170,6 +173,8 @@ struct SidebarTable: NSViewRepresentable {
             center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
             center.addObserver(self, selector: #selector(menuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
             center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
+            center.addObserver(self, selector: #selector(popoverOpened), name: NSPopover.didShowNotification, object: nil)
+            center.addObserver(self, selector: #selector(popoverClosed), name: NSPopover.didCloseNotification, object: nil)
             place.table = self
             drag.placed = { [weak self] in self?.frame(of: $0) }
         }
@@ -186,6 +191,9 @@ struct SidebarTable: NSViewRepresentable {
             else { return }
             openMenu = menu
         }
+
+        @objc private func popoverOpened() { popovers += 1 }
+        @objc private func popoverClosed() { popovers = max(popovers - 1, 0) }
 
         @objc private func menuClosed(_ note: Notification) {
             if note.object as? NSMenu === openMenu { openMenu = nil }
@@ -254,7 +262,12 @@ struct SidebarTable: NSViewRepresentable {
             cell.identifier = kind
             if lines[row].item == nil { standing[lines[row].id] = cell.parts }
             if cell.line != lines[row] || cell.looks != looks { cell.show(content(row, cell.parts)) }
+            if SidebarTrial.name == "celllabel" { cell.setAccessibilityLabel("CELL") }
             return cell
+        }
+
+        func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+            if SidebarTrial.name == "rowlabel" { rowView.setAccessibilityLabel("ROW") }
         }
 
         // MARK: Place
@@ -494,7 +507,7 @@ extension SidebarTable.Coordinator {
                 voice.value = part.label
             } else {
                 voice.label = part.label
-                voice.value = part.value
+                voice.value = id == "sidebar.switchSpace" && UITestRotor.probes ? UITestRotor.shared.result : part.value
                 voice.enabled = part.enabled
                 voice.press = part.press
             }
@@ -588,16 +601,23 @@ private final class LineTable: NSTableView {
 
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { rotors }
     // Not a table to VoiceOver, whose rows and cells would be the views: a list of tabs.
-    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        SidebarTrial.name == "old" ? super.accessibilityRole() : .group
+    }
     override func accessibilityChildren() -> [Any]? {
+        if SidebarTrial.name == "old" { return super.accessibilityChildren() }
+        if SidebarTrial.name == "nokids" { return [] }
         guard let list else { return nil }
         var all: [Any] = list.children()
         if let menu = list.openMenu { all.append(menu) }
+        if list.popovers > 0 {
+            enumerateAvailableRowViews { row, _ in all += (row.view(atColumn: 0) as? LineCell)?.openPopovers ?? [] }
+        }
         return all
     }
     /// The table's own rows and columns are only how it draws: offered too, each is an element without a name.
     nonisolated override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
+        SidebarTrial.name != "old" && Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
     }
     nonisolated private static let drawing: Set<String> = [
         "accessibilityRows", "accessibilityVisibleRows", "accessibilitySelectedRows", "accessibilityColumns",
@@ -606,6 +626,7 @@ private final class LineTable: NSTableView {
         "accessibilityRowCount", "accessibilityColumnCount",
     ]
     nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        if SidebarTrial.name == "old" { return super.accessibilityHitTest(point) }
         nonisolated(unsafe) var found: Any?
         MainActor.assumeIsolated { found = list?.hit(point) ?? self }
         return found
@@ -630,8 +651,25 @@ private final class LineCell: NSHostingView<SidebarLineView> {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     // The table speaks for its lines.
-    override func isAccessibilityElement() -> Bool { false }
-    override func accessibilityChildren() -> [Any]? { nil }
+    override func isAccessibilityElement() -> Bool {
+        SidebarTrial.name == "old" ? super.isAccessibilityElement() : false
+    }
+    override func accessibilityChildren() -> [Any]? {
+        SidebarTrial.name == "old" ? super.accessibilityChildren() : nil
+    }
+    /// The popovers its row has open, wherever SwiftUI hangs them.
+    var openPopovers: [Any] { Self.popovers(in: super.accessibilityChildren() ?? [], depth: 12) }
+
+    /// By key: SwiftUI's elements don't cast to the accessibility protocol.
+    private static func popovers(in elements: [Any], depth: Int) -> [Any] {
+        elements.compactMap { $0 as? NSObject }.flatMap { element -> [Any] in
+            func read(_ key: String) -> Any? {
+                element.responds(to: NSSelectorFromString(key)) ? element.value(forKey: key) : nil
+            }
+            if read("accessibilityRole") as? String == NSAccessibility.Role.popover.rawValue { return [element] }
+            return depth == 0 ? [] : popovers(in: read("accessibilityChildren") as? [Any] ?? [], depth: depth - 1)
+        }
+    }
 
     func show(_ content: SidebarLineView) { rootView = content }
 }
