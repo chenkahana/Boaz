@@ -10,14 +10,17 @@ final class TabDragUITests: BoazUITestCase {
     /// Every button in the sidebar, read at once: a row's close button comes and goes with the pointer, and asking for
     /// them one after the other fails when one goes meanwhile.
     private func buttons() -> [(label: String, frame: CGRect)] {
-        guard let all = try? sidebar.snapshot() else { return [] }
-        var found: [(label: String, frame: CGRect)] = []
-        var waiting: [any XCUIElementSnapshot] = [all]
-        while let element = waiting.popLast() {
-            if element.elementType == .button { found.append((element.label, element.frame)) }
-            waiting += element.children
+        let sidebar = sidebar
+        return MainActor.assumeIsolated {
+            guard let all = try? sidebar.snapshot() else { return [] }
+            var found: [(label: String, frame: CGRect)] = []
+            var waiting: [any XCUIElementSnapshot] = [all]
+            while let element = waiting.popLast() {
+                if element.elementType == .button { found.append((element.label, element.frame)) }
+                waiting += element.children
+            }
+            return found
         }
-        return found
     }
 
     /// The titles of the rows under the space's header, top to bottom.
