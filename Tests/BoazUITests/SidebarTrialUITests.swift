@@ -29,11 +29,8 @@ final class SidebarTrialUITests: BoazUITestCase {
 
     func testTrialNow() { trial("now") }
     func testTrialOld() { trial("old") }
-    func testTrialNoKids() { trial("nokids") }
-    func testTrialRowsNil() { trial("rowsnil") }
-    func testTrialCellHit() { trial("cellhit") }
-    func testTrialRowLabel() { trial("rowlabel") }
-    func testTrialCellLabel() { trial("celllabel") }
+    func testTrialShown() { trial("shown") }
+    func testTrialCellHidden() { trial("cellhidden") }
 
     private func row(_ title: String) -> XCUIElement { sidebar.buttons[title].firstMatch }
     private func point(_ element: XCUIElement, down: CGFloat = 0.5) -> XCUICoordinate {
@@ -59,13 +56,7 @@ final class SidebarTrialUITests: BoazUITestCase {
         launch(fixture: "tab-drag", arguments: ["-BoazUITestClicks", "YES"])
         XCTAssertTrue(row("Tab D").waitForExistence(timeout: 10))
         rightClick("Tab D", "at first")
-        drag("Tab A", to: point(row("Reading List"), down: 0.7))
-        rightClick("Tab D", "after A into the folder")
-        rightClick("Tab C", "after A into the folder")
-        drag("Tab B", to: point(row("Playground"), down: 0.2))
-        rightClick("Tab D", "after B to Pinned")
-        drag("Docs", to: point(row("Tab C"), down: 0.2))
-        for title in ["Tab D", "Tab C", "Docs", "Playground", "Tab D"] { rightClick(title, "after Docs to Today") }
+        for title in ["Tab C", "Tab D", "Reading List"] { rightClick(title, "again") }
         point(row("Tab D")).click()
         print("CLICK left on Tab D opened it: \(mainWindow.webViews.staticTexts["Tab D"].waitForExistence(timeout: 5))")
         rightClick("Tab D", "once open")

@@ -92,6 +92,8 @@ final class LineParts {
     var all: [String: LinePart] = [:]
     /// The cell, which the table takes away while its line is out of view. Its controls are still the line's.
     weak var cell: NSView?
+    /// The window of a popover open from the line.
+    weak var popover: NSWindow?
 }
 
 struct LinePlace {
@@ -141,5 +143,45 @@ extension View {
     func linePart(_ id: String, label: String, value: String = "", isText: Bool = false,
                   press: @escaping () -> Void = {}) -> some View {
         modifier(LinePartReporter(id: id, label: label, value: value, isText: isText, press: press))
+    }
+}
+
+extension View {
+    /// A popover's content, opened from a line of the space's table, which lists it: the line's own view isn't there to
+    /// accessibility. Its controls are its own, not the line's.
+    func linePopover() -> some View { modifier(LinePopover()) }
+}
+
+private struct LinePopover: ViewModifier {
+    @Environment(\.linePlace) private var place
+
+    func body(content: Content) -> some View {
+        content.environment(\.linePlace, nil).background { if let place { Reader(parts: place.parts) } }
+    }
+
+    private struct Reader: NSViewRepresentable {
+        let parts: LineParts
+
+        func makeNSView(context: Context) -> ReaderView { ReaderView(parts: parts) }
+        func updateNSView(_ view: ReaderView, context: Context) {}
+    }
+
+    private final class ReaderView: NSView {
+        private let parts: LineParts
+
+        init(parts: LineParts) {
+            self.parts = parts
+            super.init(frame: .zero)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            parts.popover = window
+        }
     }
 }

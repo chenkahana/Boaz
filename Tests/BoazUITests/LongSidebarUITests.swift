@@ -88,4 +88,19 @@ final class LongSidebarUITests: BoazUITestCase {
         XCTAssertEqual(count, 40)
         assertScreenIntact(element("screen.browser"), name: "browser-long-today")
     }
+
+    /// The tab at the bottom of the list takes a right click as the others do, scrolled to the end or not.
+    @MainActor func testTheLowestTabInViewHasItsMenu() throws {
+        try launchWithToday(40, arguments: ["-BoazUITestWindowSize", "720x460"])
+        XCTAssertTrue(sidebar.buttons[title(1)].firstMatch.waitForExistence(timeout: 10), "No Today tabs")
+        for place in ["at the top", "a little down"] {
+            let shown = list.frame
+            let lowest = try XCTUnwrap(try listed().last { shown.contains($0.frame) }, "No tab in view \(place)")
+            sidebar.buttons[lowest.label].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).rightClick()
+            XCTAssertTrue(app.menuItems["New Tab Below"].firstMatch.waitForExistence(timeout: 5),
+                          "No menu on \(lowest.label), the lowest tab in view \(place), at \(lowest.frame) in \(shown)")
+            app.typeKey(.escape, modifierFlags: [])
+            list.scroll(byDeltaX: 0, deltaY: -200)
+        }
+    }
 }
