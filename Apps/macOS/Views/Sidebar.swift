@@ -1245,7 +1245,8 @@ private struct SpaceColumn: View {
                       height: tops.height + SidebarLine.room,
                       inset: Self.laneInset, place: table)
             OpenRowMarks(marks: marks, place: table)
-            SidebarTable(space: space, tint: tint, lines: lines, tops: tops, place: table, drag: drag)
+            SidebarTable(space: space, tint: tint, lines: lines, tops: tops, place: table, drag: drag,
+                         model: model, browser: browser)
         }
         .onDrop(of: [SidebarDrag.itemType, .plainText, .url], delegate: IncomingRow(drag: drag) { providers, aim in
             if let held = drag.held {

@@ -92,6 +92,8 @@ struct SidebarTable: NSViewRepresentable {
     let tops: SidebarLineTops
     let place: SidebarTablePlace
     let drag: TileDrag
+    let model: MacModel
+    let browser: BrowserState
 
     /// What a row draws with besides its line. A row redraws when this changes.
     struct Looks: Equatable {
@@ -99,12 +101,12 @@ struct SidebarTable: NSViewRepresentable {
         let tint: Color
         let ink: SidebarInk
         let textSize: CGFloat
-        let merges, onDark, acceptsClicks, reduceMotion: Bool
+        let merges, onDark, inGlass, acceptsClicks, reduceMotion: Bool
         let scheme, pageScheme: ColorScheme
         let contrast: ColorSchemeContrast
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(place: place, drag: drag) }
+    func makeCoordinator() -> Coordinator { Coordinator(place: place, drag: drag, model: model, browser: browser) }
 
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
 
@@ -112,10 +114,11 @@ struct SidebarTable: NSViewRepresentable {
         let environment = context.environment
         let looks = Looks(space: space, tint: tint, ink: environment.sidebarInk, textSize: environment.sidebarTextSize,
                           merges: environment.selectionMergesIntoPage, onDark: environment.glassBeadsOnDark,
+                          inGlass: environment.insideGlassPanel,
                           acceptsClicks: environment.sidebarAcceptsClicks,
                           reduceMotion: environment.accessibilityReduceMotion, scheme: environment.colorScheme,
                           pageScheme: environment.pageColorScheme, contrast: environment.colorSchemeContrast)
-        context.coordinator.show(lines, tops: tops, looks: looks, environment: environment,
+        context.coordinator.show(lines, tops: tops, looks: looks,
                                  animated: !looks.reduceMotion && !context.transaction.disablesAnimations)
     }
 
@@ -129,9 +132,12 @@ struct SidebarTable: NSViewRepresentable {
         fileprivate var lines: [SidebarLine] = []
         private var tops = SidebarLineTops()
         private var looks: Looks?
-        private var environment = EnvironmentValues()
+        private let model: MacModel
+        private let browser: BrowserState
 
-        init(place: SidebarTablePlace, drag: TileDrag) {
+        init(place: SidebarTablePlace, drag: TileDrag, model: MacModel, browser: BrowserState) {
+            self.model = model
+            self.browser = browser
             self.place = place
             self.drag = drag
             super.init()
@@ -182,14 +188,13 @@ struct SidebarTable: NSViewRepresentable {
 
         // MARK: Lines
 
-        func show(_ new: [SidebarLine], tops: SidebarLineTops, looks: Looks, environment: EnvironmentValues, animated: Bool) {
+        func show(_ new: [SidebarLine], tops: SidebarLineTops, looks: Looks, animated: Bool) {
             let old = lines
             let redraws = looks != self.looks
             guard new != old || redraws else { return }
             lines = new
             self.tops = tops
             self.looks = looks
-            self.environment = environment
             if old.isEmpty {
                 table.reloadData()
             } else {
@@ -223,7 +228,7 @@ struct SidebarTable: NSViewRepresentable {
         }
 
         private func content(_ row: Int) -> SidebarLineView {
-            SidebarLineView(line: lines[row], looks: looks, environment: environment)
+            SidebarLineView(line: lines[row], looks: looks, model: model, browser: browser, drag: drag)
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
@@ -352,26 +357,15 @@ private final class LineCell: NSHostingView<SidebarLineView> {
         // The table sizes it, wherever the window's title bar is.
         sizingOptions = []
         safeAreaRegions = []
-        Self.alive.add(self)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     /// What VoiceOver's rotors land on, by the row's name: the row itself is made anew as the table reuses the cell.
-    static let isNamed = true
-    /// DIAGNOSTIC: which copy of a cell this is, and whether it's in the window.
-    static var made = 0
-    static let alive = NSHashTable<LineCell>.weakObjects()
-    lazy var serial: Int = { Self.made += 1; return Self.made }()
-    override func accessibilityIdentifier() -> String {
-        let copies = Self.alive.allObjects.filter { $0.line.id == line.id }
-            .map { "\($0.serial):\($0.window == nil ? "out" : "in"):\($0.superview == nil ? "loose" : "held")" }
-        return "cell \(serial) of [\(copies.joined(separator: " "))]"
-    }
     var press: (() -> Void)?
 
-    override func isAccessibilityElement() -> Bool { Self.isNamed }
+    override func isAccessibilityElement() -> Bool { true }
     override func accessibilityLabel() -> String? { line.name ?? looks?.space.title }
     override func accessibilityPerformPress() -> Bool {
         press?()
@@ -383,18 +377,31 @@ private final class LineCell: NSHostingView<SidebarLineView> {
     }
 }
 
-/// A line in its table cell, with the sidebar's environment.
+/// A line in its table cell, with what it reads of the sidebar's environment. Never the whole of it: the cell has its
+/// own state in there, accessibility's included, and an old copy of the sidebar's leaves its elements without a frame.
 struct SidebarLineView: View {
     let line: SidebarLine
     let looks: SidebarTable.Looks?
-    let environment: EnvironmentValues
+    let model: MacModel
+    let browser: BrowserState
+    let drag: TileDrag
 
     var body: some View {
         if let looks {
             content(looks)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .foregroundStyle(looks.ink.primary, looks.ink.secondary)
-                .environment(\.self, environment)
+                .environment(model)
+                .environment(browser)
+                .environment(drag)
+                .environment(\.colorScheme, looks.scheme)
+                .environment(\.pageColorScheme, looks.pageScheme)
+                .environment(\.sidebarTextSize, looks.textSize)
+                .environment(\.sidebarInk, looks.ink)
+                .environment(\.selectionMergesIntoPage, looks.merges)
+                .environment(\.glassBeadsOnDark, looks.onDark)
+                .environment(\.insideGlassPanel, looks.inGlass)
+                .environment(\.sidebarAcceptsClicks, looks.acceptsClicks)
                 // A cell used again starts over, without the last row's hover.
                 .id(line.id)
         }
