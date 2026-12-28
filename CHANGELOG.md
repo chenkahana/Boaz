@@ -8,8 +8,8 @@ All notable changes to Boaz are recorded here. The format follows
 
 ### Changed
 
-- Mac: A long Today list is quicker to redraw. Tabs far out of view leave out their icon and pointer effects until you
-  scroll near them. Every tab stays listed for VoiceOver.
+- Mac: Today's tabs far out of view leave out their icon and pointer effects until you scroll near them. Every tab stays
+  listed for VoiceOver.
 
 ## [0.5.31] - 2026-12-27
 
