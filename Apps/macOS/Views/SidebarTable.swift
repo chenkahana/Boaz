@@ -338,51 +338,63 @@ private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessi
     @available(*, unavailable)
     nonisolated override init() { fatalError("init() has not been implemented") }
 
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { voice?.role }
-    override func accessibilityLabel() -> String? { voice?.label }
-    override func accessibilityIdentifier() -> String { voice?.identifier ?? "" }
-    override func accessibilityValue() -> Any? { voice?.value }
-    override func accessibilityHelp() -> String? { voice?.help }
-    override func isAccessibilitySelected() -> Bool { voice?.selected ?? false }
-    override func isAccessibilityEnabled() -> Bool { voice?.enabled ?? false }
-    override func accessibilityChildren() -> [Any]? { list?.children(of: key) }
-    override func accessibilityParent() -> Any? { list?.parent(of: key) }
-    override func accessibilityWindow() -> Any? { list?.table.window }
-    override func accessibilityTopLevelUIElement() -> Any? { list?.table.window }
-
-    override func accessibilityFrame() -> NSRect {
-        guard let list, let voice else { return .zero }
-        return NSAccessibility.screenRect(fromView: list.table, rect: voice.frame)
+    /// AppKit declares some of these for the main actor and some for none; it asks all of them there.
+    nonisolated private func answer<Answer>(_ work: @MainActor (SidebarElement) -> Answer) -> Answer {
+        nonisolated(unsafe) let element = self
+        nonisolated(unsafe) var answer: Answer?
+        MainActor.assumeIsolated { answer = work(element) }
+        return answer!
     }
 
-    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-        voice?.actions.map { action in
-            NSAccessibilityCustomAction(name: action.name) {
-                action.run()
-                return true
+    nonisolated override func isAccessibilityElement() -> Bool { true }
+    nonisolated override func accessibilityRole() -> NSAccessibility.Role? { answer { $0.voice?.role } }
+    nonisolated override func accessibilityLabel() -> String? { answer { $0.voice?.label } }
+    nonisolated override func accessibilityIdentifier() -> String { answer { $0.voice?.identifier ?? "" } }
+    nonisolated override func accessibilityValue() -> Any? { answer { $0.voice?.value } }
+    nonisolated override func accessibilityHelp() -> String? { answer { $0.voice?.help } }
+    nonisolated override func isAccessibilitySelected() -> Bool { answer { $0.voice?.selected ?? false } }
+    nonisolated override func isAccessibilityEnabled() -> Bool { answer { $0.voice?.enabled ?? false } }
+    nonisolated override func accessibilityChildren() -> [Any]? { answer { $0.list?.children(of: $0.key) } }
+    nonisolated override func accessibilityParent() -> Any? { answer { $0.list?.parent(of: $0.key) } }
+    nonisolated override func accessibilityWindow() -> Any? { answer { $0.list?.table.window } }
+    nonisolated override func accessibilityTopLevelUIElement() -> Any? { answer { $0.list?.table.window } }
+
+    nonisolated override func accessibilityFrame() -> NSRect {
+        answer { element in
+            guard let list = element.list, let voice = element.voice else { return .zero }
+            return NSAccessibility.screenRect(fromView: list.table, rect: voice.frame)
+        }
+    }
+
+    nonisolated override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        answer { element in
+            element.voice?.actions.map { action in
+                NSAccessibilityCustomAction(name: action.name) {
+                    action.run()
+                    return true
+                }
             }
         }
     }
 
-    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        if selector == #selector(accessibilityPerformPress) { return voice?.press != nil }
+    nonisolated override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == NSSelectorFromString("accessibilityPerformPress") { return answer { $0.voice?.press != nil } }
         return super.isAccessibilitySelectorAllowed(selector)
     }
 
-    override func accessibilityPerformPress() -> Bool {
-        guard let voice, voice.enabled, let press = voice.press else { return false }
-        press()
-        return true
+    nonisolated override func accessibilityPerformPress() -> Bool {
+        answer { element in
+            guard let voice = element.voice, voice.enabled, let press = voice.press else { return false }
+            press()
+            return true
+        }
     }
 
-    override func accessibilityPerformShowMenu() -> Bool { list?.showMenu(of: key) ?? false }
+    nonisolated override func accessibilityPerformShowMenu() -> Bool { answer { $0.list?.showMenu(of: $0.key) ?? false } }
 
     /// VoiceOver's cursor brings the line into view.
     nonisolated override func setAccessibilityFocused(_ focused: Bool) {
-        guard focused else { return }
-        nonisolated(unsafe) let element = self
-        MainActor.assumeIsolated { element.list?.bringIntoView(element.key) }
+        if focused { answer { $0.list?.bringIntoView($0.key) } }
     }
 }
 
