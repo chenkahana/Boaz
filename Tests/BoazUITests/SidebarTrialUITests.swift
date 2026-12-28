@@ -5,7 +5,9 @@ import XCTest
 final class SidebarTrialUITests: BoazUITestCase {
     private func trial(_ name: String) {
         launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestTrial", name])
-        openSidebarTab("Today Tab")
+        XCTAssertTrue(row("Today Tab").waitForExistence(timeout: 10))
+        point(row("Today Tab")).click()
+        XCTAssertTrue(mainWindow.webViews.firstMatch.waitForExistence(timeout: 10))
         let every: XCUIAccessibilityAuditType = [.elementDetection, .hitRegion, .sufficientElementDescription, .action, .parentChild]
         audit(name, "description", .sufficientElementDescription)
         audit(name, "all", every)
