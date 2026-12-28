@@ -17,7 +17,11 @@ permissions:
 
 jobs:
   uitest:
-    name: Mac UI tests
+    name: Mac UI tests (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [chosen, repeated]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -54,8 +58,12 @@ jobs:
       - name: Compare the stacks
         run: |
           only=""
-          for t in LongSidebarUITests ScreenTests/testMainWindowAtMinimumSize ScreenTests/testMainWindowLight SmokeTests/testEverydayFlow \
-              TabGroupUITests TabDragUITests TabSelectionUITests LiveFolderUITests/testChangeIconOpensThePicker; do
+          chosen="LongSidebarUITests ScreenTests/testMainWindowAtMinimumSize ScreenTests/testMainWindowLight SmokeTests/testEverydayFlow TabGroupUITests TabDragUITests TabSelectionUITests LiveFolderUITests/testChangeIconOpensThePicker"
+          # The two that failed once with rows briefly missing, over and over.
+          if [ "${{ matrix.part }}" = repeated ]; then
+            chosen="TabDragUITests/testTheGapShowsWhereATabLands ScreenTests/testMainWindowAtMinimumSize"; only="-test-iterations 6"
+          fi
+          for t in $chosen; do
             only="$only -only-testing:BoazUITests/$t"
           done
           R=build/UITestResults.xcresult

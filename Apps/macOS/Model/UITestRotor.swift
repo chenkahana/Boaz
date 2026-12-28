@@ -35,12 +35,22 @@ import AppKit
             guard let target = found.targetElement as? any NSAccessibilityProtocol else {
                 return "\(labels.count) landed, then nothing to land on for \(found.customLabel ?? "an unnamed item")"
             }
-            labels.append(target.accessibilityLabel() ?? "unnamed")
+            guard let label = target.accessibilityLabel(), !label.isEmpty else {
+                return "\(labels.count) landed, then an unnamed \(described(target, depth: 4))"
+            }
+            labels.append(label)
             last = target
             search.currentItem = found
         }
         guard let last else { return "" }
         let pressed = last.accessibilityPerformPress()
         return "\(Set(labels).count) landed, last \(labels.last ?? ""), pressed \(pressed), \(type(of: last))"
+    }
+
+    private func described(_ element: Any, depth: Int) -> String {
+        guard let node = element as? any NSAccessibilityProtocol else { return "[not accessible \(type(of: element))]" }
+        let children = node.accessibilityChildren() ?? []
+        let inside = depth == 0 ? "" : children.prefix(4).map { described($0, depth: depth - 1) }.joined(separator: ", ")
+        return "\(type(of: element)) \(node.accessibilityRole()?.rawValue ?? "no role") '\(node.accessibilityLabel() ?? "")' (\(inside))"
     }
 }
