@@ -110,6 +110,11 @@ struct SidebarTable: NSViewRepresentable {
                                  animated: !looks.reduceMotion && !context.transaction.disablesAnimations)
     }
 
+    /// As tall as it's offered, as a scrolling list is: left to itself the table asks for room for every line.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -349,6 +354,9 @@ private final class LineCell: NSHostingView<SidebarLineView> {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// Only what's in it: the row is an element already, and a cell around it would be a second one with no name.
+    override func isAccessibilityElement() -> Bool { false }
 
     func show(_ content: SidebarLineView) {
         rootView = content
