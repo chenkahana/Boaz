@@ -378,46 +378,54 @@ private final class LineCell: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { line.name ?? looks?.space.title }
-    // DIAGNOSTIC: what SwiftUI's elements in the cell are and where they say they are, each time the cell is read.
-    static let holds = false
-    private struct Seen { weak var element: AnyObject?; let name: String }
-    private var seen: [Seen] = []
-    private var held: [AnyObject] = []
+    // DIAGNOSTIC: where SwiftUI's elements in the cell say they are, and what brings a lost place back.
+    static let probes = true
     private var history: [String] = []
 
-    private func elements() -> [AnyObject] {
-        var found: [AnyObject] = []
-        var waiting = content.accessibilityChildren() ?? []
+    private func ask(_ element: Any, _ name: String) -> Any? {
+        guard let object = element as? NSObject, object.responds(to: NSSelectorFromString(name)) else { return nil }
+        return object.value(forKey: name)
+    }
+
+    private func elements() -> [Any] {
+        var found: [Any] = []
+        var waiting: [Any] = content.accessibilityChildren() ?? []
         while let next = waiting.popLast(), found.count < 30 {
-            found.append(next as AnyObject)
-            waiting += (next as? any NSAccessibilityProtocol)?.accessibilityChildren() ?? []
+            found.append(next)
+            waiting += ask(next, "accessibilityChildren") as? [Any] ?? []
         }
         return found
     }
 
-    private func place(_ element: AnyObject) -> String {
-        guard let element = element as? any NSAccessibilityProtocol else { return "?" }
-        let frame = element.accessibilityFrame()
-        return frame.isEmpty ? "EMPTY" : "\(Int(frame.minX)),\(Int(frame.minY))"
+    private func places(_ elements: [Any]) -> String {
+        elements.map { element in
+            guard let frame = (ask(element, "accessibilityFrame") as? NSValue)?.rectValue else { return "?" }
+            return frame.isEmpty ? "EMPTY" : "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width))"
+        }.joined(separator: " ")
     }
 
-    override func accessibilityChildren() -> [Any]? {
-        let children = super.accessibilityChildren()
-        if Self.holds { held = elements() }
-        return children
-    }
+    private var known: [Any] = []
 
     override func accessibilityIdentifier() -> String {
-        let before = seen.map { old in old.element.map { "\(old.name) \(place($0))" } ?? "\(old.name) GONE" }
-        let now = elements()
-        let same = now.filter { element in seen.contains { $0.element === element } }.count
-        history.append("\(Int(Date().timeIntervalSince1970 * 1000) % 1_000_000): before [\(before.joined(separator: "; "))]"
-            + " after [\(now.map(place).joined(separator: "; "))] same \(same) of \(now.count)")
-        history = history.suffix(4)
-        seen = now.map { element in
-            Seen(element: element, name: "\(type(of: element)):\((element as? any NSAccessibilityProtocol)?.accessibilityLabel() ?? "")")
+        guard Self.probes, line.item == nil || line.name == "Today Tab" else { return "" }
+        var steps = "found [\(places(known))]"
+        known = elements()
+        steps += " walked [\(places(known))]"
+        if steps.contains("EMPTY") {
+            content.needsLayout = true
+            content.layoutSubtreeIfNeeded()
+            steps += " laid out [\(places(known))]"
+            content.display()
+            steps += " drawn [\(places(known))]"
+            content.rootView = content.rootView
+            content.layoutSubtreeIfNeeded()
+            steps += " set again [\(places(elements()))]"
         }
-        return "cell \(line.id) in window \(window != nil) needs layout \(content.needsLayout) | \(history.joined(separator: " | "))"
+        let named = known.map { "\(ask($0, "accessibilityLabel") as? String ?? "-")" }.joined(separator: ",")
+        history.append("\(Int(Date().timeIntervalSince1970 * 1000) % 1_000_000) \(steps)")
+        history = history.suffix(4)
+        return "cell \(line.id) has \(named), hidden \(content.isHiddenOrHasHiddenAncestor), alpha \(content.alphaValue), "
+            + "layer \(content.layer != nil) | \(history.joined(separator: " | "))"
     }
 
     override func accessibilityPerformPress() -> Bool {
