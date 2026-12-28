@@ -577,7 +577,9 @@ private final class LineTable: NSTableView {
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityChildren() -> [Any]? {
         guard let list else { return nil }
-        return list.children() + (list.openMenu.map { [$0] } ?? [])
+        var all: [Any] = list.children()
+        if let menu = list.openMenu { all.append(menu) }
+        return all
     }
     /// The table's own rows and columns are only how it draws: offered too, each is an element without a name.
     nonisolated override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
