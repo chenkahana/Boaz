@@ -81,7 +81,7 @@ jobs:
                       test = n["name"]
                       print(f"STACK {os.environ['STACK']} {test} {n.get('result')}", flush=True)
                   if n.get("nodeType") == "Failure Message":
-                      print(f"STACK {os.environ['STACK']} {test}: {n['name'][:600]}", flush=True)
+                      print(f"STACK {os.environ['STACK']} {test}: {n['name'][:6000]}", flush=True)
                   walk(n.get("children", []), test)
           walk(json.load(open(sys.argv[1]))["testNodes"])
           PY
