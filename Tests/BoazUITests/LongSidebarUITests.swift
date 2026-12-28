@@ -59,6 +59,20 @@ final class LongSidebarUITests: BoazUITestCase {
         XCTAssertTrue(row.isSelected, "\(last) isn't the open tab")
     }
 
+    /// VoiceOver's "Today" rotor lands on a real row for every tab, and the last one, out of view, opens from there.
+    func testTheTodayRotorReachesTabsOutOfView() throws {
+        try launchWithToday(150, arguments: ["-BoazUITestRotor", "Today"])
+        let probe = sidebar.descendants(matching: .any)["sidebar.switchSpace"].firstMatch
+        XCTAssertTrue(probe.waitForExistence(timeout: 10))
+        let last = try XCTUnwrap(try listed().last).label
+        let deadline = Date.now.addingTimeInterval(60)
+        while (probe.value as? String ?? "").isEmpty, Date.now < deadline { RunLoop.current.run(until: .now + 0.5) }
+        let found = probe.value as? String ?? ""
+        XCTAssertTrue(found.hasPrefix("150 landed, last \(last), pressed true"), "The rotor: \(found)")
+        let opened = sidebar.buttons.matching(NSPredicate(format: "label == %@ AND selected == true", last)).firstMatch
+        XCTAssertTrue(opened.waitForExistence(timeout: 10), "\(last) didn't open from the rotor")
+    }
+
     /// Enough tabs that some are light at the minimum window size, through the same checks as every screen.
     func testLightRowsPassTheScreenChecks() throws {
         try launchWithToday(40, arguments: ["-BoazUITestWindowSize", "720x460"])

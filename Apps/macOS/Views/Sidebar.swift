@@ -1352,7 +1352,9 @@ private struct SpaceHeader: View {
             .accessibilityLabel("Switch Space")
             .accessibilityIdentifier("sidebar.switchSpace")
             // UI tests read the tint the sidebar is drawing from here.
-            .accessibilityValue(UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : "")
+            .accessibilityValue(UITestRotor.name != nil ? UITestRotor.shared.result
+                                : UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : "")
+            .task { await UITestRotor.shared.run() }
             .popover(isPresented: $switching, arrowEdge: .trailing) {
                 SpaceSwitcher { switching = false }.environment(model).environment(browser)
             }
