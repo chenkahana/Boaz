@@ -18,13 +18,10 @@ import AppKit
     }
 
     private func walk(_ name: String, from window: NSWindow) -> String {
-        var waiting: [Any] = [window]
-        var seen = 0
-        while let next = waiting.popLast(), seen < 20_000 {
-            seen += 1
-            guard let element = next as? any NSAccessibilityProtocol else { continue }
-            if let rotor = element.accessibilityCustomRotors().first(where: { $0.label == name }) { return follow(rotor) }
-            waiting += element.accessibilityChildren() ?? []
+        var waiting = [window.contentView].compactMap { $0 }
+        while let view = waiting.popLast() {
+            if let rotor = view.accessibilityCustomRotors().first(where: { $0.label == name }) { return follow(rotor) }
+            waiting += view.subviews
         }
         return ""
     }
