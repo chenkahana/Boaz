@@ -11,10 +11,13 @@ final class TabDragUITests: BoazUITestCase {
     private func rows() -> [String] {
         let top = spaceHeader.frame.maxY
         let known = ["Reading List", "Article One", "Article Two", "Docs", "Playground", "Fav A", "Tab A", "Tab B", "Tab C", "Tab D"]
-        return sidebar.buttons.allElementsBoundByIndex
-            .filter { known.contains($0.label) && $0.frame.minY >= top }
-            .sorted { $0.frame.minY < $1.frame.minY }
-            .map { $0.label }
+        let seen = sidebar.buttons.allElementsBoundByIndex.map { ($0.label, $0.frame) }
+        let found = seen.filter { known.contains($0.0) && $0.1.minY >= top }.sorted { $0.1.minY < $1.1.minY }.map { $0.0 }
+        if found.isEmpty {
+            let shown = seen.filter { known.contains($0.0) }.map { "\($0.0) \($0.1)" }.joined(separator: "; ")
+            XCTFail("NO ROWS: header ends at \(top), now \(spaceHeader.frame), \(seen.count) buttons, rows: \(shown)")
+        }
+        return found
     }
 
     private func today() -> [String] { rows().filter { $0.hasPrefix("Tab ") } }

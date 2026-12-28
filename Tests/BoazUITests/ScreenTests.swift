@@ -478,9 +478,11 @@ final class ScreenTests: BoazUITestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 10), "No \(title) row in the sidebar", file: file, line: line)
         scrollIntoView(row)
         // By coordinate: a Chromium window's rows can be on screen and still not "hittable" to XCUITest.
+        let list = sidebar.scrollViews.allElementsBoundByIndex.map { $0.frame }
+        let before = row.frame
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).click()
         let page = mainWindow.webViews.firstMatch
-        XCTAssertTrue(page.waitForExistence(timeout: 10), "\(title) didn't open a page", file: file, line: line)
+        XCTAssertTrue(page.waitForExistence(timeout: 10), "\(title) didn't open a page; row \(before), now \(row.exists ? row.frame : .zero), selected \(row.exists && row.isSelected), lists \(list), window \(mainWindow.frame)", file: file, line: line)
         return page
     }
 

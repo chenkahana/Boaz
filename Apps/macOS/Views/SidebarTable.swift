@@ -30,6 +30,16 @@ struct SidebarLine: Identifiable, Equatable {
         }
     }
 
+    /// What VoiceOver calls the line; nil for the header, which is the space's.
+    var name: String? {
+        switch kind {
+        case .header: nil
+        case .today: "Today"
+        case .slot, .gap: "Room for the tab you're moving"
+        case .item(let item, _, _, _): item.title ?? item.url?.host() ?? (item.kind == .folder ? "Folder" : "New Tab")
+        }
+    }
+
     var item: SidebarItem? { if case .item(let item, _, _, _) = kind { item } else { nil } }
 }
 
@@ -225,6 +235,10 @@ struct SidebarTable: NSViewRepresentable {
             let kind = NSUserInterfaceItemIdentifier(lines[row].item == nil ? lines[row].id : "item")
             let cell = tableView.makeView(withIdentifier: kind, owner: nil) as? LineCell ?? LineCell(rootView: content(row))
             cell.identifier = kind
+            cell.press = { [weak self, weak cell] in
+                guard let self, let item = cell?.line.item, let browser = drag.browser else { return }
+                if item.kind == .folder { browser.model.toggleExpanded(item) } else { browser.click(item) }
+            }
             if cell.line != lines[row] || cell.looks != looks { cell.show(content(row)) }
             return cell
         }
@@ -290,22 +304,18 @@ extension SidebarTable.Coordinator: @MainActor NSAccessibilityCustomRotorItemSea
         guard let divider = lines.firstIndex(where: { $0.id == SidebarLine.todayID }) else { return nil }
         let wanted = parameters.filterString
         let rows = lines.indices.filter { row in
-            guard let item = lines[row].item, lines[row].depth == 0, (row < divider) == (rotor.label == "Pinned") else { return false }
-            return wanted.isEmpty || name(item).localizedCaseInsensitiveContains(wanted)
+            guard lines[row].item != nil, lines[row].depth == 0, (row < divider) == (rotor.label == "Pinned") else { return false }
+            return wanted.isEmpty || (lines[row].name ?? "").localizedCaseInsensitiveContains(wanted)
         }
         let at = row(of: parameters.currentItem?.targetElement)
         let next = switch parameters.searchDirection {
         case .previous: at.map { at in rows.last { $0 < at } } ?? rows.last
         default: at.map { at in rows.first { $0 > at } } ?? rows.first
         }
-        guard let next, let item = lines[next].item, let button = button(inRow: next) else { return nil }
-        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: button)
-        result.customLabel = item.kind == .folder && next > divider ? "\(item.title ?? Sidebar.newGroupTitle), group" : name(item)
+        guard let next, let item = lines[next].item, let cell = cell(inRow: next) else { return nil }
+        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: cell)
+        result.customLabel = item.kind == .folder && next > divider ? "\(item.title ?? Sidebar.newGroupTitle), group" : lines[next].name
         return result
-    }
-
-    private func name(_ item: SidebarItem) -> String {
-        item.title ?? item.url?.host() ?? (item.kind == .folder ? "Folder" : "New Tab")
     }
 
     /// The line an element is in.
@@ -318,19 +328,10 @@ extension SidebarTable.Coordinator: @MainActor NSAccessibilityCustomRotorItemSea
         return nil
     }
 
-    /// The row's own element, made and scrolled into view if it wasn't.
-    private func button(inRow row: Int) -> (any NSAccessibilityElementProtocol)? {
+    /// The row's cell, made and scrolled into view if it wasn't.
+    private func cell(inRow row: Int) -> NSView? {
         table.scrollRowToVisible(row)
-        guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) else { return nil }
-        cell.layoutSubtreeIfNeeded()
-        var waiting: [Any] = [cell]
-        while !waiting.isEmpty {
-            let next = waiting.removeFirst()
-            guard let element = next as? any NSAccessibilityProtocol else { continue }
-            if element.accessibilityRole() == .button { return next as? any NSAccessibilityElementProtocol }
-            waiting += element.accessibilityChildren() ?? []
-        }
-        return NSAccessibility.unignoredDescendant(of: cell) as? any NSAccessibilityElementProtocol ?? cell
+        return table.view(atColumn: 0, row: row, makeIfNecessary: true)
     }
 }
 
@@ -356,8 +357,16 @@ private final class LineCell: NSHostingView<SidebarLineView> {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// Only what's in it: the row is an element already, and a cell around it would be a second one with no name.
-    override func isAccessibilityElement() -> Bool { false }
+    /// What VoiceOver's rotors land on, by the row's name: the row itself is made anew as the table reuses the cell.
+    static let isNamed = true
+    var press: (() -> Void)?
+
+    override func isAccessibilityElement() -> Bool { Self.isNamed }
+    override func accessibilityLabel() -> String? { line.name ?? looks?.space.title }
+    override func accessibilityPerformPress() -> Bool {
+        press?()
+        return press != nil
+    }
 
     func show(_ content: SidebarLineView) {
         rootView = content
