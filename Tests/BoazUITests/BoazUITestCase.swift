@@ -178,6 +178,9 @@ class BoazUITestCase: XCTestCase {
         } catch {
             XCTFail("Accessibility audit failed for \(name): \(error)", file: file, line: line)
         }
+        if issues.lines.contains(where: { $0.contains("(no element)") }) {
+            XCTFail("UNNAMED \(name): \(sidebar.descendants(matching: .any)["sidebar.switchSpace"].firstMatch.value ?? "nothing")")
+        }
         for issue in issues.lines { XCTFail("Accessibility audit, \(name): \(issue)", file: file, line: line) }
 
         // `element`'s own screenshot, not `app.screenshot()`: on macOS the latter captures the whole physical

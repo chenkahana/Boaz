@@ -5,9 +5,16 @@ import AppKit
 @MainActor @Observable final class UITestRotor {
     static let shared = UITestRotor()
     static let name = UITestMode.isActive ? UserDefaults.standard.string(forKey: "BoazUITestRotor") : nil
+    /// `-BoazUITestNames YES`: every element an accessibility client can walk to that has no name.
+    static let names = UITestMode.isActive && UserDefaults.standard.bool(forKey: "BoazUITestNames")
     private(set) var result = ""
 
     func run() async {
+        while Self.names, !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(2))
+            let found = NSApp.windows.filter(\.isVisible).flatMap { unnamed(in: $0) }.joined(separator: " | ")
+            if found != result { result = found }
+        }
         guard let name = Self.name else { return }
         for _ in 0..<60 where result.isEmpty {
             try? await Task.sleep(for: .seconds(1))
@@ -52,5 +59,30 @@ import AppKit
         let children = node.accessibilityChildren() ?? []
         let inside = depth == 0 ? "" : children.prefix(4).map { described($0, depth: depth - 1) }.joined(separator: ", ")
         return "\(type(of: element)) \(node.accessibilityRole()?.rawValue ?? "no role") '\(node.accessibilityLabel() ?? "")' (\(inside))"
+    }
+
+    /// By key, as SwiftUI's own elements don't cast to the protocol.
+    private func read(_ node: NSObject, _ key: String) -> Any? {
+        node.responds(to: NSSelectorFromString(key)) ? node.value(forKey: key) : nil
+    }
+
+    private func unnamed(in window: NSWindow) -> [String] {
+        var found: [String] = []
+        var seen = Set<ObjectIdentifier>()
+        var waiting: [(NSObject, String)] = [(window, "")]
+        while let (node, path) = waiting.popLast(), seen.count < 3000 {
+            guard seen.insert(ObjectIdentifier(node)).inserted else { continue }
+            let role = "\(read(node, "accessibilityRole") ?? "none")"
+            let named = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue"]
+                .contains { !"\(read(node, $0) ?? "")".isEmpty }
+            let here = "\(path)>\(type(of: node))".suffix(160)
+            if !named { found.append("\(role) \(read(node, "accessibilityFrame") ?? "") \(here)") }
+            for key in ["accessibilityChildren", "accessibilityRows", "accessibilityColumns", "accessibilityVisibleChildren",
+                        "accessibilityContents"] {
+                let more = (read(node, key) as? [Any] ?? []).compactMap { $0 as? NSObject }
+                waiting += more.map { ($0, "\(here)/\(key.dropFirst(13).prefix(4))") }
+            }
+        }
+        return found
     }
 }

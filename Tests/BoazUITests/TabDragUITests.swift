@@ -118,7 +118,22 @@ final class TabDragUITests: BoazUITestCase {
                               rows), "Docs above C: \(rows())")
 
         // Onto a closed group: in it.
+        let target = row("Tab D").frame
         point(row("Tab D")).rightClick()
+        if !app.menuItems["Add to New Group"].firstMatch.waitForExistence(timeout: 3) {
+            // What did open, and whether the same click works a little later.
+            func shown() -> String {
+                let bar = Set(app.menuBars.menuItems.allElementsBoundByIndex.map { $0.title })
+                return app.menuItems.allElementsBoundByIndex.map { $0.title }.filter { !bar.contains($0) }.joined(separator: ", ")
+            }
+            let first = shown()
+            app.typeKey(.escape, modifierFlags: [])
+            Thread.sleep(forTimeInterval: 2)
+            let now = row("Tab D").frame
+            point(row("Tab D")).rightClick()
+            let later = app.menuItems["Add to New Group"].firstMatch.waitForExistence(timeout: 3)
+            XCTFail("RIGHT CLICK at \(target) opened [\(first)]; 2 s later at \(now), found \(later), opened [\(shown())]; list \(rows())")
+        }
         app.menuItems["Add to New Group"].firstMatch.click()
         XCTAssertTrue(element("screen.renameSheet").waitForExistence(timeout: 5))
         app.typeText("Later\r")

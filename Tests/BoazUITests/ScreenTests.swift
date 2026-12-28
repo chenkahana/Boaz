@@ -20,7 +20,7 @@ final class ScreenTests: BoazUITestCase {
 
     func testMainWindowAtMinimumSize() {
         // The minimum size (720 × 460); dragging the window's corner doesn't resize it on the CI runner.
-        launch(arguments: ["-BoazUITestWindowSize", "720x460"])
+        launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestNames", "YES"])
         openSidebarTab("Today Tab")
         let deadline = Date.now.addingTimeInterval(5)
         while mainWindow.frame.width >= 800, Date.now < deadline { RunLoop.current.run(until: .now + 0.2) }
