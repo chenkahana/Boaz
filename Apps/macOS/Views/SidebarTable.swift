@@ -352,6 +352,7 @@ private final class LineCell: NSHostingView<SidebarLineView> {
         // The table sizes it, wherever the window's title bar is.
         sizingOptions = []
         safeAreaRegions = []
+        Self.alive.add(self)
     }
 
     @available(*, unavailable)
@@ -359,6 +360,15 @@ private final class LineCell: NSHostingView<SidebarLineView> {
 
     /// What VoiceOver's rotors land on, by the row's name: the row itself is made anew as the table reuses the cell.
     static let isNamed = true
+    /// DIAGNOSTIC: which copy of a cell this is, and whether it's in the window.
+    static var made = 0
+    static let alive = NSHashTable<LineCell>.weakObjects()
+    lazy var serial: Int = { Self.made += 1; return Self.made }()
+    override func accessibilityIdentifier() -> String {
+        let copies = Self.alive.allObjects.filter { $0.line.id == line.id }
+            .map { "\($0.serial):\($0.window == nil ? "out" : "in"):\($0.superview == nil ? "loose" : "held")" }
+        return "cell \(serial) of [\(copies.joined(separator: " "))]"
+    }
     var press: (() -> Void)?
 
     override func isAccessibilityElement() -> Bool { Self.isNamed }

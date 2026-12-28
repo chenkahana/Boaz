@@ -304,6 +304,20 @@ class BoazUITestCase: XCTestCase {
     /// The current space's title row in the sidebar; its label is the space's name.
     var spaceHeader: XCUIElement { sidebar.descendants(matching: .any)["sidebar.spaceHeader"].firstMatch }
 
+    /// DIAGNOSTIC: what an element with no frame is, and how long it stays that way.
+    func explain(_ name: String, _ element: XCUIElement) {
+        guard element.exists, element.frame.isEmpty else { return }
+        let start = Date()
+        let path = element.debugDescription.replacingOccurrences(of: "\n", with: " | ")
+        let id = element.identifier, label = element.label
+        let all = sidebar.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@", id, label))
+            .allElementsBoundByIndex.map { "\($0.elementType.rawValue) \($0.frame)" }
+        let cells = sidebar.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cell '"))
+            .allElementsBoundByIndex.map { "\($0.label)=\($0.identifier)@\(Int($0.frame.minY))" }
+        while element.exists, element.frame.isEmpty, Date().timeIntervalSince(start) < 8 { usleep(100_000) }
+        XCTFail("EMPTY \(name) for \(Date().timeIntervalSince(start)) s; matches \(all); cells \(cells); path \(path.suffix(1500))")
+    }
+
     /// Waits until the sidebar shows the space named `title`.
     @discardableResult
     func waitForSpace(_ title: String, timeout: TimeInterval = 10) -> Bool {

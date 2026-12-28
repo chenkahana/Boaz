@@ -15,6 +15,7 @@ final class TabDragUITests: BoazUITestCase {
         let found = seen.filter { known.contains($0.0) && $0.1.minY >= top }.sorted { $0.1.minY < $1.1.minY }.map { $0.0 }
         if found.isEmpty {
             let shown = seen.filter { known.contains($0.0) }.map { "\($0.0) \($0.1)" }.joined(separator: "; ")
+            explain("header", spaceHeader)
             XCTFail("NO ROWS: header ends at \(top), now \(spaceHeader.frame), \(seen.count) buttons, rows: \(shown)")
         }
         return found
