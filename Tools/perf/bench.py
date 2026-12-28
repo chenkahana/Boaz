@@ -1,0 +1,521 @@
+#!/usr/bin/env python3
+"""Tools/perf/bench.py: the numbers in docs/performance.md, taken from the shipped Chromium build of Boaz.
+
+Runs a published DMG as perf.py does (a copy under the development identity, in a throwaway HOME) and drives it
+through its development-only control socket, so every tab is a real Today tab. `open -a <copy> <url>`, which perf.py's
+newtab and tabs rows use, opens Quick Windows instead.
+
+The same build measured twice differs by more than most changes do, between Macs and between launches. So every row is
+taken in rounds, each with the app freshly launched, and a number is the spread of the rounds. `--ui-library` adds two
+arms on the same engine and Mac: `branch`, with another build's libBoazApplicationUI.dylib, and `signposts`, the same with
+its performance signposts on. Each round measures every arm, in an order that turns from round to round. A difference
+counts only if all the rounds agree on its direction ("agree" in the PAIRED lines).
+
+No Accessibility grant and no synthetic input. Stdlib only. Usage:
+    python3 Tools/perf/bench.py --dmg-tag v0.5.30 [--ui-library path/to/libBoazApplicationUI.dylib] [--only tabs_150]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import statistics
+import subprocess
+import sys
+import time
+import traceback
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+import perf
+
+COUNTS = (10, 50, 150)
+#: Rounds that must all agree: by chance, six do for one difference in 32.
+ROUNDS = 6
+ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "fetches", "map")
+#: A count and a live page, not timings to compare: the first round is enough.
+ONCE = ("fetches", "map")
+#: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
+RING = 8
+FRAME = 0.016
+#: Links opened at once in the burst row (#334), at a host Chromium itself takes to be this Mac.
+BURST = 150
+BURST_HOST = "burst.localhost"
+MAP_PAGE = "https://www.yad2.co.il/realestate/map"
+
+PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Perf {label}</title></head><body>
+<h1>Perf page {label}</h1><input name="field">{rows}</body></html>"""
+ROWS = "".join(f"<p>Row {i}: a paragraph of ordinary text, so the page has something to lay out.</p>" for i in range(300))
+
+requests: Counter = Counter()
+
+
+class CountingHandler(perf.PageHandler):
+    """Counts who asked for each page: the tab (Chromium sends Fetch Metadata) or the app itself."""
+
+    def do_GET(self):  # noqa: N802
+        navigation = self.headers.get("Sec-Fetch-Mode") == "navigate"
+        requests[(self.path, "tab" if navigation else "app")] += 1
+        if self.path == "/favicon.ico":
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = PAGE.format(label=self.path.strip("/"), rows=ROWS).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def start(app: Path, home: Path, *arguments: str, env: dict | None = None) -> int:
+    pairs = {"HOME": home, "CFFIXED_USER_HOME": home, **(env or {})}
+    flags = [part for key, value in pairs.items() for part in ("--env", f"{key}={value}")]
+    subprocess.run(["open", "-n", "-a", str(app), *flags, "--args", "--use-mock-keychain", "-onboardingCompleted", "YES",
+                    "-ApplePersistenceIgnoreState", "YES", "-SUEnableAutomaticChecks", "NO", *arguments], check=True)
+    return perf.wait_for_pid(app)
+
+
+def ms(seconds: float) -> float:
+    return round(seconds * 1000, 1)
+
+
+def spread(samples: list[float]) -> dict:
+    ordered = sorted(samples)
+    return {"median": ms(statistics.median(ordered)), "min": ms(ordered[0]), "max": ms(ordered[-1]), "n": len(ordered)}
+
+
+def ping(control) -> None:
+    """One turn of the app's main actor: an unknown command is refused there."""
+    try:
+        control.call("ping")
+    except RuntimeError:
+        pass
+
+
+def settle(control, since: float, quiet: float = 0.25, limit: float = 10) -> tuple[float, float]:
+    """Seconds from `since` until the main thread last held a ping for more than a frame, and the longest hold."""
+    busy, longest = time.monotonic(), 0.0
+    while True:
+        asked = time.monotonic()
+        ping(control)
+        now = time.monotonic()
+        longest = max(longest, now - asked)
+        if now - asked > FRAME:
+            busy = now
+        if now - busy > quiet or now - since > limit:
+            return busy - since, longest
+        time.sleep(0.002)
+
+
+def cpu(pid: int) -> float:
+    """CPU seconds the app process has used, helpers not included."""
+    text = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    total = 0.0
+    for part in text.split(":"):
+        total = total * 60 + float(part)
+    return total
+
+
+WAITS = ("mach_msg", "__psynch_cvwait", "__semwait_signal", "__select", "__workq_kernreturn", "kevent",
+         "__ulock_wait", "semaphore_wait_trap", "poll", "__sigsuspend")
+
+
+def sampled(pid: int, seconds: int, report: Path, during) -> str:
+    """What the app's threads did while `during` ran, by `sample`: it starts once the sampler has attached."""
+    sampler = subprocess.Popen(["sample", str(pid), str(seconds), "-mayDie", "-file", str(report)],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for line in sampler.stdout:
+        if "Sampling process" in line:
+            break
+    during()
+    sampler.communicate(timeout=120)
+    return profile(report.read_text(errors="replace")) if report.exists() else "(no sample)"
+
+
+def profile(text: str, share: float = 0.02, lines: int = 120) -> str:
+    """Milliseconds of work (`sample` takes one sample each) by thread, then the main thread's call tree without its
+    waiting, and what Boaz's own functions took with everything they called. A thread is listed once for each
+    dispatch queue it ran, so its entries are added up."""
+    entries: list[tuple[str, list]] = []
+    for line in text.partition("Call graph:")[2].splitlines():
+        match = perf._SAMPLE_FRAME.match(line)
+        if not match:
+            if entries:
+                break
+            continue
+        count, depth, name = int(match["count"]), len(match["indent"]), line[match.end():].strip()
+        if name.startswith("Thread_"):
+            entries.append((name, []))
+        elif entries:
+            entries[-1][1].append((depth, count, name))
+
+    threads: Counter = Counter()
+    names: dict[str, str] = {}
+    main, tree, own = None, [], Counter()
+    for name, frames in entries:
+        thread = name.split()[0].rstrip(":")
+        if "CrBrowserMain" in name or "com.apple.main-thread" in name:
+            main = thread
+        work = [count for _, count, _ in frames]
+        parents: list[int] = []
+        above: list[list[int]] = []
+        for i, (depth, count, symbol) in enumerate(frames):
+            while parents and frames[parents[-1]][0] >= depth:
+                parents.pop()
+            above.append(list(parents))
+            leaf = i + 1 == len(frames) or frames[i + 1][0] <= depth
+            if leaf and symbol.startswith(WAITS):
+                for j in [*parents, i]:
+                    work[j] -= count
+            parents.append(i)
+        top = min((depth for depth, _, _ in frames), default=0)
+        threads[thread] += sum(w for (depth, _, _), w in zip(frames, work) if depth == top)
+        if ":" in name or thread not in names:
+            names[thread] = name
+        if thread == main:
+            for i, (depth, _, symbol) in enumerate(frames):
+                tree.append((depth, work[i], symbol))
+                label = symbol.split("  (in ")[0]
+                if "(in libBoaz" in symbol and all(frames[j][2].split("  (in ")[0] != label for j in above[i]):
+                    own[label] += work[i]
+    out = [f"THREAD {ms:6} ms  {'(main) ' if thread == main else ''}{names[thread][:90]}"
+           for thread, ms in threads.most_common(8) if ms and "CrShutdownDetector" not in names[thread]]
+    out += [f"BOAZ {ms:6} ms  {label[:170]}" for label, ms in own.most_common(45) if ms > 0]
+    least = max(1, threads[main] * share) if main else 1
+    out += [f"  {depth:4} {ms:6} ms {symbol[:150]}" for depth, ms, symbol in tree if ms >= least][:lines]
+    return "\n".join(out)
+
+
+def footprint(app: Path) -> dict:
+    snapshot = perf.footprint_snapshot(perf.all_boaz_pids(app))
+    main = max((p for p in snapshot["per_process"] if "Helper" not in p["name"]),
+               key=lambda p: p["footprint_bytes"], default={"footprint_bytes": 0})
+    return {"total_mb": round(snapshot["current_bytes"] / 1e6), "app_mb": round(main["footprint_bytes"] / 1e6),
+            "processes": len(snapshot["per_process"])}
+
+
+# MARK: Launch
+
+def launch(app: Path, root: Path, options: list[str]) -> dict:
+    """Process start to first window on screen. Cold drops the disk cache first (`purge`, where sudo needs no password);
+    warm follows it, so the caches are filled."""
+    window_wait = root.parent / "window-wait"
+    if not window_wait.exists():
+        subprocess.run(["swiftc", "-O", str(perf.WINDOW_WAIT), "-o", str(window_wait)], check=True)
+    home = root / "homes/launch"
+    perf.seed_home(home, today_tabs=50)
+    result: dict = {}
+    # The first launch in a new home also creates the profile, so it isn't counted.
+    for kind in ("first", "cold", "warm"):
+        if kind == "cold" and subprocess.run(["sudo", "-n", "purge"], capture_output=True).returncode != 0:
+            continue
+        trace = root / f"launch-{kind}.txt"
+        began = time.monotonic()
+        pid = start(app, home, *options, env={"BOAZ_LAUNCH_TRACE": trace})
+        waited = subprocess.run([str(window_wait), str(pid), "60"], capture_output=True, text=True)
+        elapsed = time.monotonic() - began
+        if waited.returncode != 0:
+            raise perf.Abort(waited.stderr.strip())
+        time.sleep(2)
+        perf.quit_app(app, pid)
+        if kind == "first":
+            continue
+        result[f"{kind}_ms"] = ms(elapsed)
+        seen = set()
+        for line in trace.read_text().splitlines() if trace.exists() else []:
+            at, _, name = line.partition(" ")
+            if name not in seen:
+                seen.add(name)
+                result[f"{kind}_phase_{name}"] = int(at)
+    return result
+
+
+# MARK: Tabs
+
+def tabs(app: Path, root: Path, options: list[str], pages: perf.PageServer, count: int, samples: int, profiled: bool) -> dict:
+    home = root / f"homes/tabs-{count}"
+    perf.seed_home(home, today_tabs=count, url_base=f"http://127.0.0.1:{pages.port}/")
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
+    result: dict = {}
+    try:
+        control = perf._automation_client().Control(pid)
+        control.wait()
+        perf.wait_for_automation_record(home)
+        time.sleep(5)
+        memory = footprint(app)
+        result |= {"restored_total_mb": memory["total_mb"], "restored_app_mb": memory["app_mb"]}
+        # From the middle, so rows above and below the open tab are in play.
+        ring = [f"perf-today-{(count // 2 + i) % count}" for i in range(min(RING, count))]
+        for tab in ring:
+            control.select(tab)
+            time.sleep(1)
+        settle(control, time.monotonic())
+
+        settled, held = [], []
+        for i in range(samples):
+            began = time.monotonic()
+            control.select(ring[i * 3 % len(ring)])
+            reply = time.monotonic() - began
+            quiet, longest = settle(control, began)
+            settled.append(quiet)
+            held.append(max(longest, reply))
+        result["switch_settled_ms"] = ms(statistics.median(settled))
+        result["switch_longest_hold_ms"] = ms(statistics.median(held))
+
+        # Without pings, which cost the main thread too.
+        before = cpu(pid)
+        for i in range(samples):
+            control.select(ring[i * 3 % len(ring)])
+            time.sleep(0.5)
+        result["switch_cpu_ms"] = round((cpu(pid) - before) * 1000 / samples, 1)
+
+        def switching() -> None:
+            for i in range(10):
+                control.select(ring[i * 3 % len(ring)])
+                time.sleep(0.5)
+        if profiled:
+            print(f"PROFILE {root.name} switching among {count} tabs\n"
+                  + sampled(pid, 5, root / f"switch-{count}.sample.txt", switching), flush=True)
+
+        titled, settled = [], []
+        for i in range(4):
+            label = f"new-{count}-{i}"
+            began = time.monotonic()
+            control.open(pages.url(label))
+            titled.append(perf._wait_for_title(home, f"Perf {label}", began))
+            settled.append(settle(control, began)[0])
+        # The first one also warms up what new tabs need.
+        result["new_tab_title_ms"] = ms(statistics.median(titled[1:]))
+        result["new_tab_settled_ms"] = ms(statistics.median(settled[1:]))
+
+        time.sleep(5)
+        before = cpu(pid)
+        time.sleep(10)
+        result["idle_cpu_percent"] = round((cpu(pid) - before) * 10, 1)
+
+        for i in range(count):
+            control.select(f"perf-today-{i}")
+            time.sleep(0.3)
+        time.sleep(5)
+        memory = footprint(app)
+        result |= {"visited_total_mb": memory["total_mb"], "visited_app_mb": memory["app_mb"]}
+    finally:
+        perf.quit_app(app, pid)
+    return result
+
+
+def burst(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> dict:
+    """BURST links at once, until every one is in the sidebar and the window answers within a frame again (#334).
+
+    `links` come from the system, as another app's do, and a site rule puts them in the open space (without one, each
+    opens a Quick Window). `socket` opens them with the control socket's own command, as #334 was reported: that
+    opens tabs one by one and never takes the path of links from other apps."""
+    return {f"{route}_{name}": value for route in ("links", "socket")
+            for name, value in _burst(app, root, options, pages, route).items()}
+
+
+def _burst(app: Path, root: Path, options: list[str], pages: perf.PageServer, route: str) -> dict:
+    home = root / f"homes/burst-{route}"
+    perf.seed_home(home, today_tabs=1, route_host=BURST_HOST)
+    urls = [f"http://{BURST_HOST}:{pages.port}/{root.name}-{route}-{i}" for i in range(BURST)]
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
+    try:
+        control = perf._automation_client().Control(pid, timeout=120)
+        control.wait()
+        time.sleep(5)
+        settle(control, time.monotonic())
+
+        def missing() -> int:
+            shown = {tab["url"] for space in control.list() for tab in space["tabs"]}
+            return sum(url not in shown for url in urls)
+
+        began = time.monotonic()
+        if route == "links":
+            subprocess.run(["open", "-a", str(app), *urls], check=True)
+        else:
+            for url in urls:
+                control.open(url)
+        sent = time.monotonic() - began
+        longest, left, behind = 0.0, None, None
+        # A frozen window holds up this answer too, so it counts as a hold.
+        while left != 0 and time.monotonic() - began < 90:
+            asked = time.monotonic()
+            left = missing()
+            longest = max(longest, time.monotonic() - asked)
+            behind = left if behind is None else behind
+            time.sleep(0.02)
+        listed = time.monotonic() - began
+        quiet, hold = settle(control, began, quiet=1, limit=120)
+        return {"sent_ms": ms(sent), "all_listed_ms": ms(listed), "answers_ms": ms(quiet),
+                "longest_hold_ms": ms(max(longest, hold)), "missing_when_sent": behind, "missing_after_90_s": left}
+    finally:
+        perf.quit_app(app, pid)
+
+
+def fetches(app: Path, root: Path, options: list[str], pages: perf.PageServer) -> dict:
+    """How often one new tab's page is fetched, and by whom: its site has no icon. `localhost`, because Boaz
+    remembers that the seeded tab's host has none."""
+    home = root / "homes/fetches"
+    perf.seed_home(home, today_tabs=1)
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
+    try:
+        control = perf._automation_client().Control(pid)
+        control.wait()
+        control.open(f"http://localhost:{pages.port}/{root.name}")
+        time.sleep(20)
+    finally:
+        perf.quit_app(app, pid)
+    return {who: requests[(f"/{root.name}", who)] for who in ("tab", "app")}
+
+
+# MARK: Map page
+
+FRAMES = """(() => { window.__frames = []; let last = performance.now();
+const step = now => { window.__frames.push(now - last); last = now; requestAnimationFrame(step); };
+requestAnimationFrame(step); })()"""
+LOADED = """(async () => { const nav = performance.getEntriesByType('navigation')[0] || {};
+const tasks = await new Promise(done => { const o = new PerformanceObserver(l => done(l.getEntries()));
+o.observe({type: 'longtask', buffered: true}); setTimeout(() => done([]), 1000); });
+return JSON.stringify({url: location.href, title: document.title,
+text: (document.body?.innerText || '').slice(0, 200), frames: [...document.querySelectorAll('iframe')].map(f => f.src.slice(0, 80)),
+webgl: !!document.createElement('canvas').getContext('webgl'),
+map: [...document.querySelectorAll('[class*=map i]')].slice(0, 5).map(e => String(e.className.baseVal ?? e.className).slice(0, 60)), elements: document.getElementsByTagName('*').length,
+canvases: document.querySelectorAll('canvas').length, dom_ms: Math.round(nav.domContentLoadedEventEnd || 0),
+load_ms: Math.round(nav.loadEventEnd || 0), long_tasks: tasks.length,
+long_task_ms: Math.round(tasks.reduce((sum, t) => sum + t.duration, 0))}); })()"""
+
+
+def map_page(app: Path, root: Path, options: list[str]) -> dict:
+    """The live Yad2 map: its load, then its frames while the wheel zooms. A bot check or no GPU shows in the result."""
+    home = root / "homes/map"
+    perf.seed_home(home, today_tabs=1)
+    pid = start(app, home, "--boaz-automation", "-BoazAutomationControl", "YES", *options)
+    client = perf._automation_client()
+    try:
+        control = client.Control(pid)
+        control.wait()
+        control.open(MAP_PAGE)
+        time.sleep(20)
+        port, token = client.connection(str(perf.automation_record_dir(home)))
+        target = next(p for p in perf.page_targets(home) if "yad2" in p["url"])
+        ws = client.Socket(port, "/" + target["webSocketDebuggerUrl"].split("/", 3)[3], token)
+        result = client.run(ws, LOADED)
+        ws.call("Runtime.evaluate", expression=FRAMES)
+        for i in range(40):
+            ws.call("Input.dispatchMouseEvent", type="mouseWheel", x=500, y=400, deltaX=0, deltaY=-60 if i < 20 else 60)
+            time.sleep(0.1)
+        frames = client.run(ws, "Promise.resolve(JSON.stringify(window.__frames))")
+        result["zoom"] = {"frames": len(frames), "median_ms": round(statistics.median(frames), 1),
+                          "worst_ms": round(max(frames), 1), "over_50_ms": sum(f > 50 for f in frames)}
+        return result
+    finally:
+        perf.quit_app(app, pid)
+
+
+def machine() -> dict:
+    def read(*command: str) -> str:
+        return subprocess.run(command, capture_output=True, text=True).stdout.strip()
+    return perf.machine_context() | {"cpu": read("sysctl", "-n", "machdep.cpu.brand_string"),
+                                     "cores": read("sysctl", "-n", "hw.ncpu"),
+                                     "memory_gb": round(int(read("sysctl", "-n", "hw.memsize") or 0) / 2**30, 1)}
+
+
+def use_library(app: Path, library: Path) -> None:
+    shutil.copy2(library, app / "Contents/Frameworks/libBoazApplicationUI.dylib")
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=True, capture_output=True)
+    perf.guard_entitlements_empty(app)
+    perf.guard_identity_is_dev(app)
+
+
+def summary(rounds: dict[str, list[dict]]) -> dict:
+    """Each number of a row by arm, over the rounds, and every other arm's difference from `released` in the same round."""
+    result: dict = {}
+    for name in rounds["released"][0]:
+        taken = {arm: [one.get(name) for one in each] for arm, each in rounds.items()}
+        if not all(isinstance(value, (int, float)) for values in taken.values() for value in values):
+            continue
+        entry: dict = {arm: {"median": round(statistics.median(values), 1), "min": min(values), "max": max(values)}
+                       for arm, values in taken.items()}
+        for arm, base in (("branch", "released"), ("signposts", "branch")):
+            if arm in taken:
+                gaps = [round(a - b, 1) for a, b in zip(taken[arm], taken[base])]
+                entry[f"{arm} - {base}"] = {"median": round(statistics.median(gaps), 1), "rounds": gaps,
+                                            "agree": len(gaps) >= ROUNDS and (min(gaps) > 0 or max(gaps) < 0)}
+        result[name] = entry
+    return result
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--dmg-tag", required=True)
+    parser.add_argument("--ui-library", type=Path)
+    parser.add_argument("--rounds", type=int, default=ROUNDS)
+    parser.add_argument("--samples", type=int, default=10, help="switches in each round")
+    parser.add_argument("--only", help=f"comma-separated rows: tabs (every count), {', '.join(ROWS_TAKEN)}")
+    parser.add_argument("--run-dir", type=Path)
+    args = parser.parse_args()
+    wanted = args.only.split(",") if args.only else list(ROWS_TAKEN)
+    if unknown := set(wanted) - {*ROWS_TAKEN, "tabs"}:
+        parser.error(f"no such row: {', '.join(sorted(unknown))}")
+    rows = [row for row in ROWS_TAKEN if row in wanted or (row.startswith("tabs_") and "tabs" in wanted)]
+    root = args.run_dir or perf.DEFAULT_RUN_ROOT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-bench")
+    root.mkdir(parents=True, exist_ok=True)
+
+    dmg = perf.download_dmg(args.dmg_tag, perf.DEFAULT_RUN_ROOT / ".cache")
+    released = perf.stage_isolated_copy(dmg, root / "app-released")
+    arms: dict[str, tuple[Path, list[str]]] = {"released": (released, [])}
+    if args.ui_library:
+        branch = perf.stage_isolated_copy(dmg, root / "app-branch")
+        use_library(branch, args.ui_library)
+        arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"])}
+    before, preferences = perf.run_precheck_guards(released)
+    results: dict = {"build": args.dmg_tag, "machine": machine(), "started": datetime.now(timezone.utc).isoformat(), "rows": {}}
+    failed = []
+
+    pages = perf.start_page_server(CountingHandler)
+
+    def measure(row: str, app: Path, where: Path, options: list[str], first: bool) -> dict:
+        if row == "launch":
+            return launch(app, where, options)
+        if row.startswith("tabs_"):
+            return tabs(app, where, options, pages, int(row[5:]), args.samples, first)
+        if row == "burst":
+            return burst(app, where, options, pages)
+        return fetches(app, where, options, pages) if row == "fetches" else map_page(app, where, options)
+
+    try:
+        for row in rows:
+            rounds: dict[str, list[dict]] = {arm: [] for arm in arms}
+            # One row that can't be measured doesn't lose the others, but the run still fails.
+            try:
+                for turn in range(1 if row in ONCE else args.rounds):
+                    order = list(arms)[turn % len(arms):] + list(arms)[:turn % len(arms)]
+                    for arm in order:
+                        app, options = arms[arm]
+                        where = root / f"{arm}-{row}-{turn}"
+                        where.mkdir(parents=True, exist_ok=True)
+                        rounds[arm].append(measure(row, app, where, options, turn == 0))
+                        shutil.rmtree(where / "homes", ignore_errors=True)
+                        print(f"ROUND {turn} {row} {arm} {json.dumps(rounds[arm][-1])}", flush=True)
+                results["rows"][row] = rounds["released"][0] if row in ONCE and len(arms) == 1 else \
+                    {arm: each[0] for arm, each in rounds.items()} if row in ONCE else summary(rounds)
+                for name, entry in results["rows"][row].items():
+                    print(f"PAIRED {row} {name} {json.dumps(entry)}", flush=True)
+            except (Exception, SystemExit) as error:  # noqa: BLE001 - perf.Abort is a SystemExit
+                traceback.print_exc()
+                results["rows"][row] = {"error": str(error), "rounds": rounds}
+                failed.append(row)
+    finally:
+        pages.stop()
+        perf.run_postcheck_guards(before, preferences)
+    (root / "bench.json").write_text(json.dumps(results, indent=2))
+    print("BENCH " + json.dumps(results), flush=True)
+    if failed:
+        sys.exit(f"Not measured: {', '.join(failed)}")
+
+
+if __name__ == "__main__":
+    main()

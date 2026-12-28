@@ -112,7 +112,10 @@ final class BrowserState {
                 endTypeAhead()
                 newTabAnchor = nil
                 searchSuggestions.clear()
-            } else if oldValue == nil { beginTypeAhead() }
+            } else if oldValue == nil {
+                PerformanceSignposts.untilDrawn("CommandBar")
+                beginTypeAhead()
+            }
         }
     }
     /// The command bar's search engine suggestions. Kept across bars so the warm connection and cached answers
@@ -1301,6 +1304,7 @@ final class BrowserState {
         #if BOAZ_CHROMIUM
         if !isPrivate(tab), awaitsChromiumProfile(tab.profileID, { [weak self] in self?.activate(tab, in: space) }) { return }
         #endif
+        PerformanceSignposts.untilDrawn("TabSwitch")
         commandMode = nil
         if let split, !split.contains(tab.id) { self.split = nil }
         if let space = tab.spaceID ?? space, space != spaceID { switchSpace(to: space, restoringTab: false) }
@@ -1317,6 +1321,7 @@ final class BrowserState {
     /// One opened in the background starts loading without taking the window.
     func openTab(_ url: URL, title: String? = nil, below source: SidebarItem? = nil, inBackground: Bool = false,
                  engine: BrowserEngineKind? = nil) {
+        PerformanceSignposts.untilDrawn("NewTab")
         let tab: SidebarItem
         if isIncognito {
             let slot = incognitoSlot(below: source)

@@ -2,6 +2,8 @@ name: Runtime acceptance
 
 # PLAN-02 rows 2-4 on a throwaway Mac: a published Boaz DMG, driven through its own opt-in Local Automation
 # (Tools/acceptance/runtime.py). It only downloads releases: it never builds, signs, notarizes or publishes anything.
+# With `bench` it takes docs/performance.md's numbers from that DMG instead (Tools/perf/bench.py), and with
+# `bench_branch` also from the DMG with this branch's interface in it, on the same Mac.
 on:
   push:
     branches: ["release/**"]
@@ -13,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag to check
+        description: Release tag to check, one per run (v0.5.31)
         default: v0.4.48
       cohort:
         description: Chrome Web Store installs (one = uBlock Origin Lite, all = the 8-extension cohort)
@@ -21,20 +23,56 @@ on:
       dmg_run:
         description: Optional Release dry-run id whose Boaz-0.5.0 DMG artifact to check instead of the tag
         default: ""
+      bench:
+        description: Measure speed and memory instead of running the checks
+        type: boolean
+        default: false
+      bench_branch:
+        description: With bench, also measure this branch's interface in the same DMG
+        type: boolean
+        default: false
+      bench_rows:
+        description: With bench, only these rows (launch, tabs_10, tabs_50, tabs_150, burst, fetches, map; comma-separated)
+        default: ""
 
-# One run per commit, as in ci.yml: a later push never cancels an earlier commit's evidence.
+# One run per commit and tag, as in ci.yml: a later push never cancels an earlier commit's evidence. Without the tag,
+# a third run on a commit would cancel the second while it waits.
 concurrency:
-  group: runtime-acceptance-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: runtime-acceptance-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.tag }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
+  # Fails a wrong tag in seconds, before anything waits for a Mac.
+  tag:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TAG: ${{ inputs.tag || 'v0.4.48' }}
+      DMG_RUN: ${{ inputs.dmg_run || '' }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: One published release with its DMG
+        run: |
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::tag must be one release tag such as v0.5.31, not '$TAG'"; exit 1
+          fi
+          # A dry run's DMG has no release.
+          if [ -n "$DMG_RUN" ]; then exit 0; fi
+          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.assets[].name') || {
+            echo "::error::There is no published release $TAG"; exit 1; }
+          for file in Boaz.dmg Boaz.dmg.sha256; do
+            grep -qx "$file" <<< "$assets" || { echo "::error::Release $TAG has no $file"; exit 1; }
+          done
+
   runtime:
-    name: Runtime ${{ inputs.tag || 'v0.4.48' }}
+    needs: tag
+    name: ${{ inputs.bench && 'Speed' || 'Runtime' }} ${{ inputs.tag || 'v0.4.48' }}
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.bench && 75 || 45 }}
     env:
       TAG: ${{ inputs.tag || 'v0.4.48' }}
       COHORT: ${{ inputs.cohort || 'one' }}
@@ -60,13 +98,16 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Allow XCUITest to drive the Mac
+        if: ${{ !inputs.bench }}
         run: sudo automationmodetool enable-automationmode-without-authentication
 
       - name: Build the native-UI steps
+        if: ${{ !inputs.bench }}
         # BUILD_ONLY: the step skips, so this only builds them before Boaz is installed.
         run: make acceptance-uitest TEST=testMenusNameNoEngine BUILD_ONLY=1
 
       - name: Download the release
+        if: ${{ !inputs.bench }}
         run: |
           if [ -n "$DMG_RUN" ]; then
             gh run download "$DMG_RUN" --repo "$GITHUB_REPOSITORY" -n Boaz-0.5.0 -D "$RUNNER_TEMP/$TAG"
@@ -76,7 +117,37 @@ jobs:
           (cd "$RUNNER_TEMP/$TAG" && shasum -a 256 -c Boaz.dmg.sha256)
 
       - name: Run the checks
+        if: ${{ !inputs.bench }}
         run: python3 Tools/acceptance/runtime.py "$RUNNER_TEMP/$TAG/Boaz.dmg" "$RUNNER_TEMP/runtime"
+
+      - name: Build this branch's interface
+        if: ${{ inputs.bench && inputs.bench_branch }}
+        run: |
+          mkdir -p build/chromium-app
+          BOAZ_CHROMIUM_REPO_ROOT="$PWD" xcodegen generate --quiet --spec project-chromium.yml --project build/chromium-app
+          xcodebuild -project build/chromium-app/BoazChromiumUI.xcodeproj -scheme Boaz-ChromiumUI -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/chromium-app/DerivedData -quiet \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+
+      - name: Measure speed and memory
+        if: ${{ inputs.bench }}
+        env:
+          ROWS: ${{ inputs.bench_rows }}
+          BRANCH: ${{ inputs.bench_branch }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/runtime"
+          # The harness backs these defaults up and restores them, so they have to exist.
+          defaults write com.chenkahana.boaz.chromium.dev bench -bool YES
+          status=0
+          library=
+          if [ "$BRANCH" = true ]; then
+            library=build/chromium-app/DerivedData/Build/Products/Release/libBoazApplicationUI.dylib
+          fi
+          python3 Tools/perf/bench.py --dmg-tag "$TAG" ${ROWS:+--only "$ROWS"} ${library:+--ui-library "$library"} \
+            --run-dir "$RUNNER_TEMP/bench" || status=1
+          cp "$RUNNER_TEMP/bench/bench.json" "$RUNNER_TEMP/runtime/" 2>/dev/null || true
+          (cd "$RUNNER_TEMP/bench" && find . -name '*.txt' -not -path './app-*' | cpio -pdm "$RUNNER_TEMP/runtime/samples") || true
+          exit "$status"
 
       - name: Summary
         if: always()

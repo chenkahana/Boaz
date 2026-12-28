@@ -16,6 +16,8 @@ import GRDB
 //                 revised isolation's dev identity; see plan/items/04-performance-baselines.md's Approach).
 //   --visits      History rows to write via `recordVisit`, Zipf-weighted over ~8,000 hosts, spread over 90 days.
 //   --today-tabs  Tabs to add to the Personal space's Today (unpinned) container.
+//   --url-base    Where those tabs point (default http://127.0.0.1:0/, which never loads).
+//   --route-host  A site rule: links to this host from other apps open in the Personal space.
 //   --space-title Renames the Personal space (public `updateSpace`), so perf.py's UI automation can find a known
 //                 sidebar row by name instead of guessing "Personal" in a locale- or future-default-dependent way.
 //   --verify      Print `{"spaces":N,"todayTabs":N,"visits":N}` after seeding (or against an existing store if the
@@ -25,6 +27,8 @@ struct Options {
     var bundleID = "com.chenkahana.boaz.chromium.dev"
     var visits = 0
     var todayTabs = 0
+    var urlBase = "http://127.0.0.1:0/"
+    var routeHost: String?
     var spaceTitle: String?
     var verify = false
 }
@@ -38,6 +42,8 @@ func parseArguments(_ arguments: [String]) -> Options {
         case "--bundle-id": options.bundleID = iterator.next() ?? options.bundleID
         case "--visits": options.visits = iterator.next().flatMap(Int.init) ?? 0
         case "--today-tabs": options.todayTabs = iterator.next().flatMap(Int.init) ?? 0
+        case "--url-base": options.urlBase = iterator.next() ?? options.urlBase
+        case "--route-host": options.routeHost = iterator.next()
         case "--space-title": options.spaceTitle = iterator.next()
         case "--verify": options.verify = true
         default:
@@ -130,6 +136,10 @@ struct Seed {
             try store.updateSpace(space.id, title: spaceTitle, icon: space.icon, themeJSON: nil)
         }
 
+        if let routeHost = options.routeHost {
+            try store.addSpaceRoute(host: routeHost, spaceID: space.id, profileID: profile.id)
+        }
+
         if options.visits > 0 {
             var hosts = ZipfHosts(count: min(8000, max(1, options.visits / 6)), seed: 0xB0A2)
             let start = Date().addingTimeInterval(-90 * 86400)
@@ -152,7 +162,7 @@ struct Seed {
         if options.todayTabs > 0 {
             let now = Date()
             let tabs = (0..<options.todayTabs).map { index -> SidebarItem in
-                let url = URL(string: "http://127.0.0.1:0/\(index).html")!
+                let url = URL(string: "\(options.urlBase)\(index).html")!
                 return SidebarItem(id: "perf-today-\(index)", spaceID: space.id, profileID: profile.id,
                                    parentID: today.id, kind: .tab, title: "Perf tab \(index)", url: url,
                                    position: Double(index), createdAt: now, lastActiveAt: now, modifiedAt: now)

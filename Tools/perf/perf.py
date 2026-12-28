@@ -330,7 +330,8 @@ def build_seed_tool() -> Path:
     return SEED_PACKAGE / ".build" / "debug" / "seed"
 
 
-def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: str = "Perf") -> dict:
+def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: str = "Perf",
+              url_base: str | None = None, route_host: str | None = None) -> dict:
     home.mkdir(parents=True, exist_ok=True)
     seed_bin = build_seed_tool()
     args = [str(seed_bin), "--home", str(home), "--bundle-id", DEV_BUNDLE_ID, "--space-title", space_title,
@@ -339,6 +340,10 @@ def seed_home(home: Path, *, visits: int = 0, today_tabs: int = 0, space_title: 
         args += ["--visits", str(visits)]
     if today_tabs:
         args += ["--today-tabs", str(today_tabs)]
+    if url_base:
+        args += ["--url-base", url_base]
+    if route_host:
+        args += ["--route-host", route_host]
     result = subprocess.run(args, check=True, capture_output=True, text=True)
     report = json.loads(result.stdout.strip().splitlines()[-1])
     log(f"seeded {home.name}: {report}")
@@ -394,8 +399,8 @@ class PageServer:
         self.thread.join(timeout=5)
 
 
-def start_page_server() -> PageServer:
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), PageHandler)
+def start_page_server(handler: type = PageHandler) -> PageServer:
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     return PageServer(httpd, thread)
@@ -816,7 +821,9 @@ def footprint_snapshot(pids: list[int]) -> dict:
             peaks[current_pid] = int(peak.group("bytes"))
 
     per_process = [{"pid": p["pid"], "name": p["name"], "footprint_bytes": p["footprint"],
-                    "peak_bytes": peaks.get(p["pid"])} for p in data.get("processes", [])]
+                    "peak_bytes": peaks.get(p["pid"])}
+                   # One that exits while it is measured has no footprint.
+                   for p in data.get("processes", []) if "footprint" in p]
     return {
         "current_bytes": data.get("total footprint", sum(p["footprint_bytes"] for p in per_process)),
         "peak_bytes": sum(p["peak_bytes"] for p in per_process if p["peak_bytes"] is not None) or None,
