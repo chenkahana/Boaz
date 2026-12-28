@@ -202,7 +202,7 @@ struct SidebarTable: NSViewRepresentable {
                     }
                 }
                 let heights = Dictionary(old.map { ($0.id, $0.height) }, uniquingKeysWith: { first, _ in first })
-                let resized = IndexSet(new.indices.filter { heights[new[$0].id].map { height in height != new[$0].height } == true })
+                let resized = IndexSet(new.indices.filter { row in heights[new[row].id].map { $0 != new[row].height } ?? false })
                 if !resized.isEmpty { table.noteHeightOfRows(withIndexesChanged: resized) }
                 table.enumerateAvailableRowViews { rowView, row in
                     guard let cell = rowView.view(atColumn: 0) as? LineCell, self.lines.indices.contains(row) else { return }
