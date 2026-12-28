@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [chosen, repeated]
+        part: [rows, menus]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -58,19 +58,16 @@ jobs:
       - name: Compare the stacks
         run: |
           only=""
-          chosen="LongSidebarUITests ScreenTests/testMainWindowAtMinimumSize ScreenTests/testMainWindowLight SmokeTests/testEverydayFlow TabGroupUITests TabDragUITests TabSelectionUITests LiveFolderUITests/testChangeIconOpensThePicker"
-          # The two that failed once with rows briefly missing, over and over.
-          if [ "${{ matrix.part }}" != chosen ]; then
-            
-            chosen="TabDragUITests/testTheGapShowsWhereATabLands ScreenTests/testMainWindowAtMinimumSize"; only="-test-iterations 6"
-            if [ "${{ matrix.part }}" = last ]; then chosen="LongSidebarUITests/testEveryTabIsListedAndNamedInViewOrNot"; fi
-          fi
+          chosen="ScreenTests/testMainWindowAtMinimumSize ScreenTests/testMainWindowLight LongSidebarUITests TabDragUITests"
+          if [ "${{ matrix.part }}" = menus ]; then chosen="TabGroupUITests TabSelectionUITests LiveFolderUITests/testChangeIconOpensThePicker SmokeTests/testEverydayFlow"; fi
           for t in $chosen; do
             only="$only -only-testing:BoazUITests/$t"
           done
           R=build/UITestResults.xcresult
           for stack in light; do
-            make uitest ONLY="$only" > "$RUNNER_TEMP/$stack.log" 2>&1 || true
+            # Each test's result as it ends: a run that is stopped still says what it found.
+            make uitest XCB="xcodebuild -project Boaz.xcodeproj -derivedDataPath build/DerivedData" ONLY="$only" 2>&1 \
+              | tee "$RUNNER_TEMP/$stack.log" | grep --line-buffered -E "^Test Case|: error: |BUILD FAILED" | cut -c1-1500 || true
             [ -d "$R" ] || { grep -m40 "error:" "$RUNNER_TEMP/$stack.log"; exit 1; }
             if grep -q "because the build failed" "$RUNNER_TEMP/$stack.log"; then grep -A12 "Testing failed:\|error:" "$RUNNER_TEMP/$stack.log" | tail -60; exit 1; fi
             grep -E "^Test Case .*(passed|failed)|Executed [0-9]+ test|Build(ing)? .*(Succeeded|complete)|\*\* " "$RUNNER_TEMP/$stack.log" | sed 's/^/RAN /' | cut -c1-200 | tail -80

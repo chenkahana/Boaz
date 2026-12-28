@@ -204,6 +204,7 @@ class BoazUITestCase: XCTestCase {
 
     private static func describe(_ issue: XCUIAccessibilityAuditIssue) -> String {
         var text = issue.compactDescription
+        if issue.element == nil { text += " (no element) \(issue.detailedDescription) type \(issue.auditType.rawValue)" }
         if let element = issue.element {
             text += " — \(typeName(element.elementType)) id '\(element.identifier)' label '\(element.label)'"
             if let value = element.value as? String, !value.isEmpty { text += " value '\(value.prefix(60))'" }

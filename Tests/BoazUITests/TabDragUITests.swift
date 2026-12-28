@@ -7,11 +7,24 @@ import XCTest
 final class TabDragUITests: BoazUITestCase {
     private func row(_ title: String) -> XCUIElement { sidebar.buttons[title].firstMatch }
 
+    /// Every button in the sidebar, read at once: a row's close button comes and goes with the pointer, and asking for
+    /// them one after the other fails when one goes meanwhile.
+    private func buttons() -> [(label: String, frame: CGRect)] {
+        guard let all = try? sidebar.snapshot() else { return [] }
+        var found: [(label: String, frame: CGRect)] = []
+        var waiting: [any XCUIElementSnapshot] = [all]
+        while let element = waiting.popLast() {
+            if element.elementType == .button { found.append((element.label, element.frame)) }
+            waiting += element.children
+        }
+        return found
+    }
+
     /// The titles of the rows under the space's header, top to bottom.
     private func rows() -> [String] {
         let top = spaceHeader.frame.maxY
         let known = ["Reading List", "Article One", "Article Two", "Docs", "Playground", "Fav A", "Tab A", "Tab B", "Tab C", "Tab D"]
-        let seen = sidebar.buttons.allElementsBoundByIndex.map { ($0.label, $0.frame) }
+        let seen = buttons()
         let found = seen.filter { known.contains($0.0) && $0.1.minY >= top }.sorted { $0.1.minY < $1.1.minY }.map { $0.0 }
         if found.isEmpty {
             let shown = seen.filter { known.contains($0.0) }.map { "\($0.0) \($0.1)" }.joined(separator: "; ")
