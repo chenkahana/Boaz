@@ -1489,7 +1489,7 @@ struct SpaceHeader: View {
             .accessibilityValue(probe)
             .linePart("sidebar.switchSpace", label: "Switch Space", value: probe) { switching.toggle() }
             .popover(isPresented: $switching, arrowEdge: .trailing) {
-                SpaceSwitcher { switching = false }.environment(model).environment(browser).environment(\.linePlace, nil)
+                SpaceSwitcher { switching = false }.environment(model).environment(browser).linePopover()
             }
             .onChange(of: browser.spaceID) { switching = false }
             Spacer()
@@ -1797,7 +1797,7 @@ struct ItemRow: View {
                 RowTabMenu(tab: item)
             }
         }
-        .popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item).environment(\.linePlace, nil) }
+        .popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item).linePopover() }
     }
 
     /// The fill of a tab picked with ⌘ or ⇧ (the open one already wears its site's color), or the one under the pointer.
