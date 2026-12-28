@@ -30,16 +30,6 @@ struct SidebarLine: Identifiable, Equatable {
         }
     }
 
-    /// What VoiceOver calls the line; nil for the header, which is the space's.
-    var name: String? {
-        switch kind {
-        case .header: nil
-        case .today: "Today"
-        case .slot, .gap: "Room for the tab you're moving"
-        case .item(let item, _, _, _): item.title ?? item.url?.host() ?? (item.kind == .folder ? "Folder" : "New Tab")
-        }
-    }
-
     var item: SidebarItem? { if case .item(let item, _, _, _) = kind { item } else { nil } }
 }
 
@@ -130,6 +120,7 @@ struct SidebarTable: NSViewRepresentable {
         private let place: SidebarTablePlace
         private let drag: TileDrag
         fileprivate var lines: [SidebarLine] = []
+        fileprivate var elements: [SidebarElement.Key: SidebarElement] = [:]
         private var tops = SidebarLineTops()
         private var looks: Looks?
         private let model: MacModel
@@ -157,6 +148,7 @@ struct SidebarTable: NSViewRepresentable {
             table.usesAutomaticRowHeights = false
             table.setAccessibilityLabel("Tabs")
             table.rotors = ["Pinned", "Today"].map { NSAccessibilityCustomRotor(label: $0, itemSearchDelegate: self) }
+            table.list = self
             table.dataSource = self
             table.delegate = self
             scrollView.documentView = table
@@ -221,14 +213,15 @@ struct SidebarTable: NSViewRepresentable {
                 if !resized.isEmpty { table.noteHeightOfRows(withIndexesChanged: resized) }
                 table.enumerateAvailableRowViews { rowView, row in
                     guard let cell = rowView.view(atColumn: 0) as? LineCell, self.lines.indices.contains(row) else { return }
-                    if redraws || cell.line != self.lines[row] { cell.show(self.content(row)) }
+                    if redraws || cell.line != self.lines[row] { cell.show(self.content(row, cell.parts)) }
                 }
             }
             publish()
+            if new != old { NSAccessibility.post(element: table, notification: .layoutChanged) }
         }
 
-        private func content(_ row: Int) -> SidebarLineView {
-            SidebarLineView(line: lines[row], looks: looks, model: model, browser: browser, drag: drag)
+        private func content(_ row: Int, _ parts: LineParts) -> SidebarLineView {
+            SidebarLineView(line: lines[row], looks: looks, model: model, browser: browser, drag: drag, parts: parts)
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { lines.count }
@@ -238,13 +231,9 @@ struct SidebarTable: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             // A tab's view is used again for a tab, the other few kinds have their own.
             let kind = NSUserInterfaceItemIdentifier(lines[row].item == nil ? lines[row].id : "item")
-            let cell = tableView.makeView(withIdentifier: kind, owner: nil) as? LineCell ?? LineCell(rootView: content(row))
+            let cell = tableView.makeView(withIdentifier: kind, owner: nil) as? LineCell ?? LineCell(rootView: content(row, LineParts()))
             cell.identifier = kind
-            cell.press = { [weak self, weak cell] in
-                guard let self, let item = cell?.line.item, let browser = drag.browser else { return }
-                if item.kind == .folder { browser.model.toggleExpanded(item) } else { browser.click(item) }
-            }
-            if cell.line != lines[row] || cell.looks != looks { cell.show(content(row)) }
+            if cell.line != lines[row] || cell.looks != looks { cell.show(content(row, cell.parts)) }
             return cell
         }
 
@@ -302,138 +291,275 @@ extension SidebarLine {
     static let room: CGFloat = 80
 }
 
+// MARK: Accessibility
+
+/// What VoiceOver and UI tests see of the list: a named element for every line, in view or not, made from the lines
+/// themselves. The rows' own views only draw. Reading the list through them made a view for each tab out of view, and
+/// SwiftUI's elements inside them lost their frames for seconds at a time.
+private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessibilityGroup {
+    enum Key: Hashable {
+        case line(String)
+        case newTab
+        /// A control in a line (`LinePart`).
+        case part(line: String, id: String)
+
+        var line: String {
+            switch self {
+            case .line(let line), .part(let line, _): line
+            case .newTab: SidebarLine.todayID
+            }
+        }
+    }
+
+    struct Voice {
+        var role = NSAccessibility.Role.button
+        var label: String?
+        var identifier = ""
+        var value: String?
+        var help: String?
+        var selected = false
+        var enabled = true
+        /// In the table.
+        var frame = CGRect.zero
+        var press: (() -> Void)?
+        var actions: [RowVoice.Action] = []
+    }
+
+    let key: Key
+    private weak var list: SidebarTable.Coordinator?
+    private var voice: Voice? { list?.voice(of: key) }
+
+    init(_ key: Key, in list: SidebarTable.Coordinator) {
+        self.key = key
+        self.list = list
+        super.init()
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { voice?.role }
+    override func accessibilityLabel() -> String? { voice?.label }
+    override func accessibilityIdentifier() -> String { voice?.identifier ?? "" }
+    override func accessibilityValue() -> Any? { voice?.value }
+    override func accessibilityHelp() -> String? { voice?.help }
+    override func isAccessibilitySelected() -> Bool { voice?.selected ?? false }
+    override func isAccessibilityEnabled() -> Bool { voice?.enabled ?? false }
+    override func accessibilityChildren() -> [Any]? { list?.children(of: key) }
+    override func accessibilityParent() -> Any? { list?.parent(of: key) }
+    override func accessibilityWindow() -> Any? { list?.table.window }
+    override func accessibilityTopLevelUIElement() -> Any? { list?.table.window }
+
+    override func accessibilityFrame() -> NSRect {
+        guard let list, let voice else { return .zero }
+        return NSAccessibility.screenRect(fromView: list.table, rect: voice.frame)
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        voice?.actions.map { action in
+            NSAccessibilityCustomAction(name: action.name) {
+                action.run()
+                return true
+            }
+        }
+    }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        if selector == #selector(accessibilityPerformPress) { return voice?.press != nil }
+        return super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        guard let voice, voice.enabled, let press = voice.press else { return false }
+        press()
+        return true
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool { list?.showMenu(of: key) ?? false }
+
+    /// VoiceOver's cursor brings the line into view.
+    override func setAccessibilityFocused(_ focused: Bool) { if focused { list?.bringIntoView(key) } }
+}
+
+extension SidebarTable.Coordinator {
+    private func element(_ key: SidebarElement.Key) -> SidebarElement {
+        if let element = elements[key] { return element }
+        let element = SidebarElement(key, in: self)
+        elements[key] = element
+        return element
+    }
+
+    /// The controls of a line that has a view, first to last.
+    private func parts(of line: String) -> [LinePart] {
+        guard let row = tops.rows[line], let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? LineCell
+        else { return [] }
+        return cell.parts.all.values.filter { $0.line == line }
+            .map { part in
+                LinePart(id: part.id, line: line, label: part.label, value: part.value, isText: part.isText,
+                         enabled: part.enabled, frame: cell.convert(part.frame, to: table), press: part.press)
+            }
+            .sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    private func partElements(of line: String) -> [SidebarElement] {
+        parts(of: line).map { element(.part(line: line, id: $0.id)) }
+    }
+
+    fileprivate func children() -> [SidebarElement] {
+        elements = elements.filter { tops.rows[$0.key.line] != nil }
+        return lines.flatMap { line in
+            switch line.kind {
+            case .header: [element(.line(line.id))]
+            case .today: partElements(of: line.id) + [element(.newTab)]
+            case .slot, .gap: []
+            case .item: [element(.line(line.id))] + partElements(of: line.id)
+            }
+        }
+    }
+
+    fileprivate func children(of key: SidebarElement.Key) -> [SidebarElement] {
+        key == .line(SidebarLine.headerID) ? partElements(of: SidebarLine.headerID) : []
+    }
+
+    fileprivate func parent(of key: SidebarElement.Key) -> Any {
+        if case .part(SidebarLine.headerID, _) = key { return element(.line(SidebarLine.headerID)) }
+        return table
+    }
+
+    fileprivate func voice(of key: SidebarElement.Key) -> SidebarElement.Voice? {
+        guard let row = tops.rows[key.line], lines.indices.contains(row) else { return nil }
+        let line = lines[row]
+        var voice = SidebarElement.Voice()
+        voice.frame = CGRect(x: 0, y: tops.tops[row], width: table.bounds.width, height: SidebarStyle.rowHeight)
+        switch key {
+        case .newTab:
+            voice.label = "New Tab"
+            voice.help = model.keyBindings.hint("New Tab", .newTab)
+            voice.frame.origin.y += SidebarLine.dividerHeight
+            voice.press = { [browser] in browser.commandMode = .newTab }
+        case .part(_, let id):
+            guard let part = parts(of: line.id).first(where: { $0.id == id }) else { return nil }
+            voice.frame = part.frame
+            voice.identifier = id
+            if part.isText {
+                voice.role = .staticText
+                voice.value = part.label
+            } else {
+                voice.label = part.label
+                voice.value = part.value
+                voice.enabled = part.enabled
+                voice.press = part.press
+            }
+        case .line:
+            if line.kind == .header {
+                voice.role = .group
+                voice.label = looks?.space.title
+                voice.identifier = "sidebar.spaceHeader"
+                break
+            }
+            guard case .item(let item, let section, let liveFolder, _) = line.kind else { return nil }
+            let row = RowVoice(item: item, section: section, liveFolder: liveFolder, model: model, browser: browser)
+            voice.label = row.label
+            voice.value = row.value
+            voice.identifier = row.identifier
+            voice.help = row.help
+            voice.selected = browser.isOpenRow(item) || (item.kind == .tab && browser.tabSelection.ids.contains(item.id))
+            // Up to its own buttons, which are elements beside it.
+            let end = parts(of: line.id).map { $0.frame.minX - 8 }.min() ?? voice.frame.maxX - 4
+            voice.frame.size.width = max(end, 0)
+            voice.actions = row.actions
+            voice.press = { [model, browser] in
+                if item.kind == .folder {
+                    withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) }
+                } else {
+                    browser.click(item)
+                }
+            }
+        }
+        return voice
+    }
+
+    fileprivate func bringIntoView(_ key: SidebarElement.Key) {
+        if let row = tops.rows[key.line] { table.scrollRowToVisible(row) }
+    }
+
+    /// The menu a right click there opens.
+    fileprivate func showMenu(of key: SidebarElement.Key) -> Bool {
+        bringIntoView(key)
+        guard let window = table.window, let place = voice(of: key)?.frame,
+              let event = NSEvent.mouseEvent(with: .rightMouseDown, location: table.convert(CGPoint(x: place.midX, y: place.midY), to: nil),
+                                             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                             pressure: 1) else { return false }
+        // The menu runs until it closes: the one asking doesn't wait for that.
+        DispatchQueue.main.async { window.sendEvent(event) }
+        return true
+    }
+
+    fileprivate func hit(_ point: CGPoint) -> Any? {
+        for element in children() where element.accessibilityFrame().contains(point) {
+            return children(of: element.key).first { $0.accessibilityFrame().contains(point) } ?? element
+        }
+        return nil
+    }
+}
+
 /// VoiceOver jumps straight to a pinned or a Today tab, as Safari's tab rotors do, in view or not.
 extension SidebarTable.Coordinator: @MainActor NSAccessibilityCustomRotorItemSearchDelegate {
     func rotor(_ rotor: NSAccessibilityCustomRotor,
                resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
-        guard let divider = lines.firstIndex(where: { $0.id == SidebarLine.todayID }) else { return nil }
+        guard let divider = tops.rows[SidebarLine.todayID] else { return nil }
         let wanted = parameters.filterString
         let rows = lines.indices.filter { row in
-            guard lines[row].item != nil, lines[row].depth == 0, (row < divider) == (rotor.label == "Pinned") else { return false }
-            return wanted.isEmpty || (lines[row].name ?? "").localizedCaseInsensitiveContains(wanted)
+            guard let item = lines[row].item, lines[row].depth == 0, (row < divider) == (rotor.label == "Pinned") else { return false }
+            return wanted.isEmpty || title(item).localizedCaseInsensitiveContains(wanted)
         }
-        let at = row(of: parameters.currentItem?.targetElement)
+        let at = (parameters.currentItem?.targetElement as? SidebarElement).flatMap { tops.rows[$0.key.line] }
         let next = switch parameters.searchDirection {
         case .previous: at.map { at in rows.last { $0 < at } } ?? rows.last
         default: at.map { at in rows.first { $0 > at } } ?? rows.first
         }
-        guard let next, let item = lines[next].item, let cell = cell(inRow: next) else { return nil }
-        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: cell)
-        result.customLabel = item.kind == .folder && next > divider ? "\(item.title ?? Sidebar.newGroupTitle), group" : lines[next].name
+        guard let next, let item = lines[next].item else { return nil }
+        table.scrollRowToVisible(next)
+        let result = NSAccessibilityCustomRotor.ItemResult(targetElement: element(.line(lines[next].id)))
+        result.customLabel = item.kind == .folder && next > divider ? "\(item.title ?? Sidebar.newGroupTitle), group" : title(item)
         return result
     }
 
-    /// The line an element is in.
-    private func row(of element: Any?) -> Int? {
-        var next = element
-        for _ in 0..<12 {
-            if let view = next as? NSView, case let row = table.row(for: view), row >= 0 { return row }
-            next = (next as? any NSAccessibilityProtocol)?.accessibilityParent()
-        }
-        return nil
-    }
-
-    /// The row's cell, made and scrolled into view if it wasn't.
-    private func cell(inRow row: Int) -> NSView? {
-        table.scrollRowToVisible(row)
-        return table.view(atColumn: 0, row: row, makeIfNecessary: true)
+    private func title(_ item: SidebarItem) -> String {
+        RowVoice(item: item, section: nil, liveFolder: nil, model: model, browser: browser).title
     }
 }
 
 /// Rows act on their own clicks, so the table takes neither a selection nor the keyboard.
 private final class LineTable: NSTableView {
     var rotors: [NSAccessibilityCustomRotor] = []
+    weak var list: SidebarTable.Coordinator?
+
+    override var acceptsFirstResponder: Bool { false }
 
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { rotors }
-    override var acceptsFirstResponder: Bool { false }
+    // Not a table to VoiceOver, whose rows and cells would be the views: a list of tabs.
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityChildren() -> [Any]? { list?.children() }
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? { list?.hit(point) ?? self }
 }
 
-/// A row's cell: a named element for VoiceOver's rotors to land on, around the row itself.
-private final class LineCell: NSView {
-    // Left as it is: SwiftUI keeps its elements' frames through this view's own accessibility, so none of it is overridden.
-    private let content: NSHostingView<SidebarLineView>
-    var line: SidebarLine { content.rootView.line }
-    var looks: SidebarTable.Looks? { content.rootView.looks }
-    var press: (() -> Void)?
+private final class LineCell: NSHostingView<SidebarLineView> {
+    let parts: LineParts
+    var line: SidebarLine { rootView.line }
+    var looks: SidebarTable.Looks? { rootView.looks }
 
-    init(rootView: SidebarLineView) {
-        content = NSHostingView(rootView: rootView)
-        super.init(frame: .zero)
+    required init(rootView: SidebarLineView) {
+        parts = rootView.parts
+        super.init(rootView: rootView)
         // The table sizes it, wherever the window's title bar is.
-        content.sizingOptions = []
-        content.safeAreaRegions = []
-        addSubview(content)
+        sizingOptions = []
+        safeAreaRegions = []
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    override var isFlipped: Bool { true }
-
-    override func setFrameSize(_ size: NSSize) {
-        super.setFrameSize(size)
-        content.frame = bounds
-    }
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .group }
-    override func accessibilityLabel() -> String? { line.name ?? looks?.space.title }
-    // DIAGNOSTIC: where SwiftUI's elements in the cell say they are, and what brings a lost place back.
-    static let probes = true
-    private var history: [String] = []
-
-    private func ask(_ element: Any, _ name: String) -> Any? {
-        guard let object = element as? NSObject, object.responds(to: NSSelectorFromString(name)) else { return nil }
-        return object.value(forKey: name)
-    }
-
-    private func elements() -> [Any] {
-        var found: [Any] = []
-        var waiting: [Any] = content.accessibilityChildren() ?? []
-        while let next = waiting.popLast(), found.count < 30 {
-            found.append(next)
-            waiting += ask(next, "accessibilityChildren") as? [Any] ?? []
-        }
-        return found
-    }
-
-    private func places(_ elements: [Any]) -> String {
-        elements.map { element in
-            guard let frame = (ask(element, "accessibilityFrame") as? NSValue)?.rectValue else { return "?" }
-            return frame.isEmpty ? "EMPTY" : "\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width))"
-        }.joined(separator: " ")
-    }
-
-    private var known: [Any] = []
-
-    override func accessibilityIdentifier() -> String {
-        guard Self.probes, line.item == nil || line.name == "Today Tab" else { return "" }
-        var steps = "found [\(places(known))]"
-        known = elements()
-        steps += " walked [\(places(known))]"
-        if steps.contains("EMPTY") {
-            content.needsLayout = true
-            content.layoutSubtreeIfNeeded()
-            steps += " laid out [\(places(known))]"
-            content.display()
-            steps += " drawn [\(places(known))]"
-            content.rootView = content.rootView
-            content.layoutSubtreeIfNeeded()
-            steps += " set again [\(places(elements()))]"
-        }
-        let named = known.map { "\(ask($0, "accessibilityLabel") as? String ?? "-")" }.joined(separator: ",")
-        history.append("\(Int(Date().timeIntervalSince1970 * 1000) % 1_000_000) \(steps)")
-        history = history.suffix(4)
-        return "cell \(line.id) has \(named), hidden \(content.isHiddenOrHasHiddenAncestor), alpha \(content.alphaValue), "
-            + "layer \(content.layer != nil) | \(history.joined(separator: " | "))"
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        press?()
-        return press != nil
-    }
-
-    func show(_ line: SidebarLineView) { content.rootView = line }
+    func show(_ content: SidebarLineView) { rootView = content }
 }
 
 /// A line in its table cell, with what it reads of the sidebar's environment. Never the whole of it: the cell has its
@@ -444,6 +570,7 @@ struct SidebarLineView: View {
     let model: MacModel
     let browser: BrowserState
     let drag: TileDrag
+    let parts: LineParts
 
     var body: some View {
         if let looks {
@@ -453,6 +580,7 @@ struct SidebarLineView: View {
                 .environment(model)
                 .environment(browser)
                 .environment(drag)
+                .environment(\.linePlace, LinePlace(parts: parts, line: line.id))
                 .environment(\.colorScheme, looks.scheme)
                 .environment(\.pageColorScheme, looks.pageScheme)
                 .environment(\.sidebarTextSize, looks.textSize)

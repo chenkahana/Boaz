@@ -702,6 +702,7 @@ struct HoverIconButton: View {
         .buttonStyle(.plain)
         .help(hint ?? help)
         .accessibilityLabel(help)
+        .linePart(symbol, label: help, press: action)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }

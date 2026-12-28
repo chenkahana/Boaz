@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [repeated, last]
+        part: [chosen, repeated, last]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -63,7 +63,7 @@ jobs:
           if [ "${{ matrix.part }}" != chosen ]; then
             
             chosen="TabDragUITests/testTheGapShowsWhereATabLands ScreenTests/testMainWindowAtMinimumSize"; only="-test-iterations 6"
-            if [ "${{ matrix.part }}" = last ]; then chosen="LongSidebarUITests/testEveryTabIsListedAndNamedInViewOrNot"; sed -i "" "s/static let probes = true/static let probes = false/" Apps/macOS/Views/SidebarTable.swift; fi
+            if [ "${{ matrix.part }}" = last ]; then chosen="LongSidebarUITests/testEveryTabIsListedAndNamedInViewOrNot"; fi
           fi
           for t in $chosen; do
             only="$only -only-testing:BoazUITests/$t"
