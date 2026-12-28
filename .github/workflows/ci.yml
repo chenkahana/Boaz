@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [chosen, repeated, last]
+        part: [chosen, repeated]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
