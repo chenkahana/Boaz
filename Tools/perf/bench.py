@@ -638,7 +638,7 @@ def main() -> None:
     if args.ui_library:
         branch = perf.stage_isolated_copy(dmg, root / "app-branch")
         use_library(branch, args.ui_library)
-        # `old`: 0.5.31's way in this build. `links`: its rows, with links collected. `pair`: light rows, links collected.
+        # `old`: 0.5.31's way in this build. `links`: its rows, with links collected. `pair`: the native table, links collected.
         options = ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000"]
         arms |= {"old": (branch, [*options, "-BoazRowsThen", "YES", "-BoazLinksAtOnce", "YES"]),
                  "links": (branch, [*options, "-BoazRowsThen", "YES"]), "pair": (branch, options)}

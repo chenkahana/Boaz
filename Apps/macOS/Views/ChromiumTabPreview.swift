@@ -9,8 +9,6 @@ struct ChromiumTabPreview: ViewModifier {
     let title: String?
     let url: URL?
     let enabled: Bool
-    /// Whether the pointer is over the row this sits behind; nil to follow the pointer itself.
-    var rowHovered: Bool?
     @State private var hovering = false
     @State private var snapshot: Snapshot?
 
@@ -27,15 +25,9 @@ struct ChromiumTabPreview: ViewModifier {
     }
     private var actualURL: URL? { page?.state.url ?? url }
 
-    private func follow(_ inside: Bool) {
-        hovering = inside
-        if !inside { snapshot = nil }
-    }
-
     func body(content: Content) -> some View {
         content
-            .onHover { if rowHovered == nil { follow($0) } }
-            .onChange(of: rowHovered) { if let rowHovered { follow(rowHovered) } }
+            .onHover { hovering = $0; if !$0 { snapshot = nil } }
             .task(id: HoverRequest(tabID: tabID, url: actualURL, hovering: hovering)) {
                 snapshot = nil
                 guard enabled, hovering, browser.createChromiumPage != nil else { return }
