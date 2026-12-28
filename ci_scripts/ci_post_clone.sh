@@ -13,9 +13,11 @@ echo "$SHA256  $TOOLS/xcodegen.zip" | shasum -a 256 -c -
 unzip -qo "$TOOLS/xcodegen.zip" -d "$TOOLS"
 
 # Every Xcode Cloud build gets its own build number, so archives can always be uploaded.
-if [[ -n "${CI_BUILD_NUMBER:-}" ]]; then
-  sed -i '' -E "s/^(    CURRENT_PROJECT_VERSION:).*/\1 \"$CI_BUILD_NUMBER\"/" project.yml
-fi
+# Xcode Cloud's own counter restarts low, and TestFlight rejects a build number lower than one
+# already uploaded for the same version. The GitHub lane uploads UTC timestamps, so use the same
+# scheme here and the two lanes can never collide or go backwards.
+BUILD_NUMBER="$(date -u +%Y%m%d%H%M%S)"
+sed -i '' -E "s/^(    CURRENT_PROJECT_VERSION:).*/\1 \"$BUILD_NUMBER\"/" project.yml
 
 "$TOOLS/xcodegen/bin/xcodegen" generate --quiet
 
