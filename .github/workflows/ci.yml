@@ -84,5 +84,10 @@ jobs:
                       print(f"STACK {os.environ['STACK']} {test}: {n['name'][:6000]}", flush=True)
                   walk(n.get("children", []), test)
           walk(json.load(open(sys.argv[1]))["testNodes"])
+          def failed(nodes):
+              return sum((n.get("nodeType") == "Test Case" and n.get("result") != "Passed") + failed(n.get("children", [])) for n in nodes)
+          bad = failed(json.load(open(sys.argv[1]))["testNodes"])
+          print(f"STACK {bad} tests did not pass", flush=True)
+          sys.exit(1 if bad else 0)
           PY
           done
