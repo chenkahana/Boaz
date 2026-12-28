@@ -1052,15 +1052,42 @@ private func place(of aim: SidebarRows.Aim, model: MacModel) -> SidebarRows.Gap?
     return .init(parent: id, before: nil)
 }
 
+/// The part of Today near enough to the visible list to be drawn in full, in rows from its first. The rows outside it
+/// are light (`ItemRow.light`). It moves several rows at a time, so scrolling seldom redraws the list.
+@MainActor @Observable private final class TodayWindow {
+    /// The scrolled content, where `top` is.
+    nonisolated static let space = "sidebar.content"
+    /// How far the window moves at a time, and how far it reaches past the visible rows at least.
+    private static let step = 8
+    private(set) var slots = 0..<40
+    /// Where Today's first row starts.
+    @ObservationIgnored var top: CGFloat = 0 { didSet { update() } }
+    /// What the list shows of its content.
+    @ObservationIgnored var visible: CGRect = .zero { didSet { update() } }
+
+    private func update() {
+        guard visible.height > 0 else { return }
+        let row = SidebarStyle.rowHeight + SidebarStyle.rowSpacing
+        let first = Int(((visible.minY - top) / row / CGFloat(Self.step)).rounded(.down)) - 1
+        let last = Int(((visible.maxY - top) / row / CGFloat(Self.step)).rounded(.up)) + 1
+        let now = max(first * Self.step, 0)..<max(last * Self.step, 0)
+        if now != slots { slots = now }
+    }
+}
+
 /// A level of the list, with the held row taken out and the gap open where it would land.
 private struct RowList: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
     @Environment(TileDrag.self) private var drag
+    /// Only in Today.
+    @Environment(TodayWindow.self) private var window: TodayWindow?
     let items: [SidebarItem]
     let parent: String
     let depth: Int
     let tint: Color
+    /// Which row of Today the first one is.
+    var first = 0
 
     private enum Cell: Identifiable {
         case row(SidebarItem), gap
@@ -1090,19 +1117,50 @@ private struct RowList: View {
         return cells
     }
 
+    /// Which row of Today each item is, counting what shows under the open groups before it.
+    private func numbered(_ cells: [Cell]) -> [String: Int] {
+        var numbers: [String: Int] = [:]
+        var next = first
+        for cell in cells {
+            numbers[cell.id] = next
+            next += 1
+            // An empty group shows a hint in its one row.
+            if case .row(let item) = cell, item.kind == .folder, item.isExpanded {
+                next += max(model.sidebar.children(of: item.id).count, 1)
+            }
+        }
+        return numbers
+    }
+
     var body: some View {
+        let cells = cells
+        let slots = window == nil || benchRowsThen ? [:] : numbered(cells)
         let parentItem = model.item(parent)
         let section = parentItem.flatMap(model.container)?.containerKind
         ForEach(cells) { cell in
             switch cell {
             case .row(let item):
-                ItemRow(item: item, depth: depth, tint: tint, section: section,
-                        liveFolder: parentItem?.liveSource == nil ? nil : parentItem, active: isActive(item),
-                        openTabID: item.kind == .tab ? item.id : browser.activeTabID ?? item.id,
-                        focused: browser.activeTabID == item.id,
-                        picked: item.kind == .tab && browser.tabSelection.ids.contains(item.id),
-                        wandered: item.kind == .tab && section != .unpinned && browser.hasWandered(item),
-                        page: item.kind == .tab ? chromiumPage(item) : nil)
+                let slot = slots[item.id] ?? 0
+                if benchRowsThen {
+                    ItemRowThen(item: item, depth: depth, tint: tint, section: section,
+                            liveFolder: parentItem?.liveSource == nil ? nil : parentItem, active: isActive(item),
+                            openTabID: item.kind == .tab ? item.id : browser.activeTabID ?? item.id,
+                            focused: browser.activeTabID == item.id,
+                            picked: item.kind == .tab && browser.tabSelection.ids.contains(item.id),
+                            wandered: item.kind == .tab && section != .unpinned && browser.hasWandered(item),
+                            page: item.kind == .tab ? chromiumPage(item) : nil)
+                } else {
+                    ItemRow(item: item, depth: depth, tint: tint, section: section,
+                            liveFolder: parentItem?.liveSource == nil ? nil : parentItem, active: isActive(item),
+                            openTabID: item.kind == .tab ? item.id : browser.activeTabID ?? item.id,
+                            focused: browser.activeTabID == item.id,
+                            picked: item.kind == .tab && browser.tabSelection.ids.contains(item.id),
+                            wandered: item.kind == .tab && section != .unpinned && browser.hasWandered(item),
+                            page: item.kind == .tab ? chromiumPage(item) : nil,
+                            light: item.kind == .tab && !isActive(item) && window?.slots.contains(slot) == false,
+                            // Only a folder needs it: a tab above the others would redraw them all.
+                            slot: item.kind == .folder ? slot : 0)
+                }
             case .gap:
                 RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
                     // Only room, while the drop would go in a folder.
@@ -1141,19 +1199,6 @@ private struct IncomingRow: DropDelegate {
 
 // MARK: Space column
 
-/// Benchmark only: `-BoazEagerToday YES` builds every row, as 0.5.31 does, to compare on the same build.
-private struct TodayStack<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        if UserDefaults.standard.bool(forKey: "BoazEagerToday") {
-            VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) { content() }
-        } else {
-            LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) { content() }
-        }
-    }
-}
-
 private struct SpaceColumn: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
@@ -1169,6 +1214,7 @@ private struct SpaceColumn: View {
     @State private var moreBelow = false
     /// Kept out of the view's updates: it changes with every frame of a scroll.
     private final class Scrolled { var y: CGFloat = 0, end: CGFloat = 0 }
+    @State private var window = TodayWindow()
     private static let laneInset = EdgeInsets(top: 0, leading: -4, bottom: 0, trailing: -4)
 
     init(space: Space, tint: Color) {
@@ -1199,8 +1245,7 @@ private struct SpaceColumn: View {
                 .background { LaneHighlight(tint: tint, on: drag.lane == .pinned, inset: Self.laneInset) }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.pinned = $0 }
 
-                // Lazy: Today can hold hundreds of tabs, and a tab switch lays out and draws every row that exists.
-                TodayStack {
+                VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
                     // Clear shows while there's a tab to archive, not for empty groups alone.
                     TodayDivider(space: space,
                                  hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)
@@ -1208,8 +1253,12 @@ private struct SpaceColumn: View {
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TileDrag.space)).maxY } action: {
                             drag.todayTop = $0 + SidebarStyle.rowSpacing
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(TodayWindow.space)).maxY } action: {
+                            window.top = $0 + SidebarStyle.rowSpacing
+                        }
                     LaneSlot(lane: .today)
                     RowList(items: today, parent: todayBox?.id ?? "", depth: 0, tint: tint)
+                        .environment(window)
                     // Room to drop a tab last.
                     Color.clear.frame(height: 80)
                 }
@@ -1218,6 +1267,7 @@ private struct SpaceColumn: View {
             }
             .animation(SidebarStyle.motion, value: pinned.map(\.id) + today.map(\.id))
             .animation(drag.motion, value: drag.lane)
+            .coordinateSpace(.named(TodayWindow.space))
         }
         .scrollPosition($scroll)
         .scrollIndicators(.never)
@@ -1251,6 +1301,11 @@ private struct SpaceColumn: View {
         } action: { _, now in
             scrolled.y = now.minY
             scrolled.end = now.height
+        }
+        .onScrollGeometryChange(for: CGRect.self) { geometry in
+            CGRect(origin: CGPoint(x: 0, y: geometry.contentOffset.y), size: geometry.containerSize)
+        } action: { _, now in
+            window.visible = now
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.list = $0 }
         // The 80 pt drop area under the last row doesn't count as more.
@@ -1455,8 +1510,33 @@ private struct RowTabMenu: View {
     }
 }
 
+/// Where a row is, for a press to pick it up (`TileDrag.rows`). One no longer drawn in full is out of the list's view,
+/// and a press where it was must not pick it up.
+private struct RowPlace: View {
+    @Environment(TileDrag.self) private var drag
+    let id: String
+    let indent: CGFloat
+    /// Kept out of the view's updates: it changes with every frame of a scroll.
+    @State private var last = Last()
+    private final class Last { var frame: CGRect? }
+
+    var body: some View {
+        Color.clear
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { frame in
+                let row = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
+                drag.rows[id] = row
+                last.frame = row
+            }
+            // One that went to another list is already recorded there.
+            .onDisappear { if drag.rows[id] == last.frame { drag.rows[id] = nil } }
+    }
+}
+
+/// Benchmark only: `-BoazRowsThen YES` draws the rows with 0.5.31's code, to compare on the same build.
+let benchRowsThen = UserDefaults.standard.bool(forKey: "BoazRowsThen")
+
 /// A pinned or Today row; folders expand in place. Drop between rows inserts there, on a folder moves inside.
-struct ItemRow: View {
+struct ItemRowThen: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
     @Environment(TileDrag.self) private var drag
@@ -1485,9 +1565,6 @@ struct ItemRow: View {
     /// The selection is on its way to this row: its ink waits for it, then crossfades.
     @State private var awaitingSelection = false
     @State private var choosingIcon = false
-    /// Where this row last was. Kept out of the view's updates: it changes with every frame of a scroll.
-    @State private var place = Place()
-    private final class Place { var frame: CGRect? }
 
     /// A folder under the pointer that a drop would go in.
     private var targeted: Bool { drag.into == item.id }
@@ -1547,13 +1624,8 @@ struct ItemRow: View {
             // Where a press can pick the row up: not on its buttons.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { frame in
                 let indent = CGFloat(depth) * 14
-                let row = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
-                drag.rows[item.id] = row
-                place.frame = row
+                drag.rows[item.id] = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
             }
-            // A row scrolled away no longer moves with the list: a press where it was must not pick it up. One that went
-            // to another list is already recorded there.
-            .onDisappear { if drag.rows[item.id] == place.frame { drag.rows[item.id] = nil } }
             .sidebarPress(onMouseDown: mouseDown, onRelease: release, action: open)
             .accessibilityLabel(spokenTitle)
             .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
@@ -1704,6 +1776,281 @@ struct ItemRow: View {
                 }
         } else if let status = liveStatus {
             LivePullIcon(status: status).frame(width: 18)
+        } else {
+            SiteMonogram(url: item.url, tint: tint, size: 18)
+        }
+    }
+
+    private var title: String {
+        if item.kind == .folder { return item.title ?? "Folder" }
+        let live = browser.isPrivate(item) ? nil : item.title
+        return live ?? item.url?.host() ?? "New Tab"
+    }
+}
+
+/// A pinned or Today row; folders expand in place. Drop between rows inserts there, on a folder moves inside.
+struct ItemRow: View {
+    @Environment(MacModel.self) private var model
+    @Environment(BrowserState.self) private var browser
+    @Environment(TileDrag.self) private var drag
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sidebarTextSize) private var textSize
+    @Environment(\.selectionMergesIntoPage) private var merges
+    @Environment(\.pageColorScheme) private var pageScheme
+    let item: SidebarItem
+    let depth: Int
+    let tint: Color
+    // What a tab's row shows of the window and the library comes from its list. Read here, each would redraw every row
+    // on every change: the library and the open tab are one value each.
+    let section: SidebarItem.ContainerKind?
+    let liveFolder: SidebarItem?
+    /// Drawn as the open tab: it, its Split View companion, or a collapsed group holding it.
+    let active: Bool
+    /// The tab whose site colors the row's selection: its own, or a collapsed group's open tab.
+    let openTabID: String
+    /// The open tab itself.
+    let focused: Bool
+    let picked: Bool
+    let wandered: Bool
+    let page: ChromiumRowPage?
+    /// Far from the visible part of the list. The row keeps its place, its title and all VoiceOver has of it, and goes
+    /// without its icon and what follows the pointer. What differs sits inside or behind the row, never around it:
+    /// the row stays one element as it comes into view, so VoiceOver doesn't lose its place.
+    let light: Bool
+    /// Which row of Today a folder is; 0 for a tab.
+    let slot: Int
+    @State private var hovering = false
+    /// The selection is on its way to this row: its ink waits for it, then crossfades.
+    @State private var awaitingSelection = false
+    @State private var choosingIcon = false
+
+    /// A folder under the pointer that a drop would go in.
+    private var targeted: Bool { drag.into == item.id }
+
+    /// This tab's status in its live folder, if it is one of a live folder's tabs.
+    private var liveStatus: LiveFolderState.ItemStatus?? {
+        guard item.kind == .tab, let liveFolder else { return nil }
+        return .some(LiveFolderRefresher.shared.state(of: liveFolder)?.items[item.id])
+    }
+
+    /// A folder in Today (`MacModel.isGroup`).
+    private var isGroup: Bool { item.kind == .folder && model.isGroup(item) }
+    /// A pinned or favorite tab: closing it only unloads it.
+    private var pinned: Bool { section == .pinned || section == .favorites }
+
+
+    var body: some View {
+        let _ = BurstStages.count("SidebarRowBuilt")
+        VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+            row
+            if item.kind == .folder && item.isExpanded {
+                let children = model.sidebar.children(of: item.id)
+                RowList(items: children, parent: item.id, depth: depth + 1, tint: tint, first: slot + 1)
+                if isGroup && children.isEmpty { EmptyGroupRow(depth: depth + 1) }
+            }
+        }
+    }
+
+    /// "<name>, group, N tabs" for a group; the title otherwise.
+    private var spokenTitle: String {
+        guard isGroup else { return title }
+        let count = model.sidebar.children(of: item.id).count { $0.kind == .tab }
+        return count == 0 ? "\(title), group, empty" : String(inflecting: "\(title), group, ^[\(count) tab](inflect: true)")
+    }
+
+    private var row: some View {
+        let inked = active && !awaitingSelection
+        // A collapsed group's tab count; none for an empty one.
+        let collapsedCount = isGroup && !item.isExpanded ? model.sidebar.children(of: item.id).count(where: { $0.kind == .tab }) : 0
+        return HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                leadingIcon
+                Text(title).font(SidebarStyle.rowFont(size: textSize, selected: active)).lineLimit(1)
+                Spacer(minLength: 0)
+                if collapsedCount > 0 {
+                    Text("\(collapsedCount)")
+                        .font(SidebarStyle.sectionFont(size: textSize))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 4)
+                }
+            }
+            // A draft's status glyph says so; on the open tab's fill its title stays opaque, as its ink was measured.
+            .opacity(liveStatus??.isDraft == true && !active ? 0.55 : 1)
+            .padding(.leading, 8 + CGFloat(depth) * 14)
+            .frame(maxHeight: .infinity)
+            // Where a press can pick the row up: not on its buttons.
+            .background { if !light { RowPlace(id: item.id, indent: CGFloat(depth) * 14) } }
+            .sidebarPress(onMouseDown: light ? nil : mouseDown, onRelease: release, action: open)
+            .accessibilityLabel(spokenTitle)
+            .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
+                                : liveStatus.map { LivePullIcon.label($0) } ?? "")
+            .accessibilityAddTraits(active || picked ? .isSelected : [])
+            .accessibilityIdentifier(isGroup ? "sidebar.group.\(title)" : item.kind == .folder ? "sidebar.folder.\(title)"
+                                     : liveStatus.map { LivePullIcon.identifier($0) } ?? "")
+            // The row's everyday actions in VoiceOver's Actions rotor, not only behind the context menu.
+            .accessibilityActions {
+                if item.kind == .tab {
+                    Button(pinned ? "Unload" : "Archive") { browser.close(item) }
+                    if pinned, liveFolder == nil { Button("Remove") { browser.remove(item) } }
+                    if !browser.isPrivate(item) {
+                        Button(section == .pinned ? "Unpin Tab" : "Pin Tab") { browser.togglePin(item) }
+                        Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
+                    }
+                    Button("Open in Split View") { browser.openInSplit(item) }
+                    Button(picked ? "Remove from Selection" : "Add to Selection") { browser.toggleSelected(item) }
+                } else if isGroup {
+                    Button(item.isExpanded ? "Collapse" : "Expand") { withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) } }
+                    Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
+                    Button("Ungroup") { model.ungroup(item) }
+                    Button("Archive Group") { withAnimation(SidebarStyle.motion) { model.archiveGroup(item) } }
+                }
+            }
+            .help(liveStatus??.detail ?? "")
+            if wandered {
+                HoverIconButton(symbol: "arrow.uturn.backward", help: "Back to Pinned Page", size: 20) {
+                    browser.returnToPinnedPage(item)
+                }
+                .foregroundStyle(hovering || active ? .primary : .secondary)
+                .transition(.opacity)
+            }
+            #if BOAZ_CHROMIUM
+            if let page { ChromiumAudioButton(page: page) }
+            #endif
+            if hovering, item.kind == .tab {
+                HoverIconButton(symbol: pinned ? "minus" : "xmark", help: pinned ? "Unload" : "Archive",
+                                hint: pinned ? "Unload" : model.keyBindings.hint("Archive", .closeTab), size: 20) {
+                    browser.close(item)
+                }
+            }
+        }
+        .padding(.trailing, 4)
+        .frame(height: SidebarStyle.rowHeight)
+        // The open tab wears its site's color and flows into the page's card; floating over the page, it's a pill.
+        // The sidebar draws it (`OpenTabIndicator`), so it can run past the list's edge and travel between rows.
+        // Other rows stay flat, with a faint wash under the pointer.
+        // The site's fill from the moment the row opens, before its ink arrives, so the ink never fades in from white.
+        .selectedInk(inked, on: active ? SiteColor.openTab(browser.siteEdges[openTabID]?.left, merges: merges,
+                                                          pageScheme: pageScheme) : .white)
+        .anchorPreference(key: OpenTabAnchors.self, value: .bounds) {
+            active ? OpenTabAnchors(tabs: [.init(id: item.id, tabID: openTabID, bounds: $0)]) : OpenTabAnchors()
+        }
+        .background { wash(picked: picked && !focused, active: active) }
+        // Going along with the one held.
+        .opacity(drag.carries(item.id) ? 0.4 : 1)
+        .onChange(of: active) { _, active in awaitingSelection = active && !reduceMotion }
+        .background { behind }
+        .overlay {
+            if targeted { RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(tint, lineWidth: 2) }
+        }
+        .contentShape(Rectangle())
+        .onHover { inside in withAnimation(SidebarStyle.motion) { hovering = inside } }
+        .animation(SidebarStyle.motion, value: active)
+        .contextMenu {
+            if item.kind == .folder {
+                FolderMenu(folder: item) { choosingIcon = true }
+            } else {
+                RowTabMenu(tab: item)
+            }
+        }
+    }
+
+    /// What the row does besides showing itself, behind it so that a row without it is the same view.
+    @ViewBuilder private var behind: some View {
+        if !light {
+            // Closes as the row's own button does: a Today tab goes to the Archive, a pinned one unloads, and one
+            // already unloaded leaves Pinned.
+            MiddleClickReader(action: item.kind == .tab && browser.commandMode == nil ? { browser.middleClick(item) } : nil)
+            #if BOAZ_CHROMIUM
+            Color.clear
+                .modifier(ChromiumTabPreview(tabID: item.id, page: page, title: item.title, url: item.url,
+                                             enabled: item.kind == .tab && drag.held == nil, rowHovered: hovering))
+            #endif
+        }
+        if item.kind == .folder {
+            Color.clear.popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item) }
+        }
+        // As the selection arrives.
+        if awaitingSelection {
+            Color.clear
+                .task {
+                    try? await Task.sleep(for: .milliseconds(120))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.18)) { awaitingSelection = false }
+                }
+                .transition(.identity)
+        }
+        // Spring-loaded, as in Finder: a dragged tab held over a closed folder opens it.
+        if targeted, item.kind == .folder, !item.isExpanded {
+            Color.clear
+                .task {
+                    try? await Task.sleep(for: .milliseconds(700))
+                    guard !Task.isCancelled, targeted else { return }
+                    withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) }
+                }
+                .transition(.identity)
+        }
+    }
+
+    /// The fill of a tab picked with ⌘ or ⇧ (the open one already wears its site's color), or the one under the pointer.
+    @ViewBuilder private func wash(picked: Bool, active: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: SidebarStyle.selectionRadius, style: .continuous)
+        if picked {
+            shape.fill(SidebarStyle.selection(increasedContrast: contrast == .increased))
+        } else if hovering && !active {
+            shape.fill(SidebarStyle.hover)
+        }
+    }
+
+    /// What a press does as the button goes down; nil for a folder, or under the command bar.
+    private var mouseDown: (() -> Void)? {
+        guard item.kind == .tab, browser.commandMode == nil else { return nil }
+        return { press() }
+    }
+
+    private func open() {
+        if item.kind == .folder {
+            // Not the release that dropped it.
+            guard drag.acceptsClicks else { return }
+            withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) }
+        } else {
+            browser.click(item)
+        }
+    }
+
+    /// A tab opens as the button goes down. A plain press on one of several picked waits for the release, as in Finder:
+    /// it may be about to drag them all.
+    private func press() {
+        let plain = NSEvent.modifierFlags.isDisjoint(with: [.command, .shift, .option])
+        browser.pressedSelectedTabID = plain && browser.selection(around: item).count > 1 ? item.id : nil
+        if browser.pressedSelectedTabID == nil { open() }
+    }
+
+    private func release() {
+        guard browser.pressedSelectedTabID == item.id else { return }
+        browser.pressedSelectedTabID = nil
+        if drag.acceptsClicks { open() }
+    }
+
+    @ViewBuilder private var leadingIcon: some View {
+        if item.kind == .folder {
+            FolderGlyph(folder: item)
+                .frame(width: 18)
+                .overlay(alignment: .leading) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: ChromeType(base: textSize).scaled(8), weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(item.isExpanded ? 90 : 0))
+                        // Reduce Motion: the chevron turns without spinning.
+                        .transaction { if reduceMotion { $0.animation = nil } }
+                        .offset(x: -12)
+                        .opacity(hovering ? 1 : 0)
+                }
+        } else if let status = liveStatus {
+            LivePullIcon(status: status).frame(width: 18)
+        } else if light {
+            Color.clear.frame(width: 18, height: 18)
         } else {
             SiteMonogram(url: item.url, tint: tint, size: 18)
         }

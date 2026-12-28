@@ -515,8 +515,7 @@ def summary(rounds: dict[str, list[dict]]) -> dict:
             continue
         entry: dict = {arm: {"median": round(statistics.median(values), 1), "min": min(values), "max": max(values)}
                        for arm, values in taken.items()}
-        for arm, base in (("branch", "released"), ("signposts", "branch"), ("signposts", "old"), ("whole", "old"),
-                          ("lazy", "old"), ("signposts", "whole"), ("signposts", "lazy"), ("whole", "lazy")):
+        for arm, base in (("pair", "old"), ("pair", "released"), ("pair", "links"), ("links", "old"), ("old", "released")):
             if arm in taken and base in taken:
                 gaps = [round(a - b, 1) for a, b in zip(taken[arm], taken[base])]
                 entry[f"{arm} - {base}"] = {"median": round(statistics.median(gaps), 1), "rounds": gaps,
@@ -547,11 +546,10 @@ def main() -> None:
     if args.ui_library:
         branch = perf.stage_isolated_copy(dmg, root / "app-branch")
         use_library(branch, args.ui_library)
-        arms |= {"branch": (branch, []), "signposts": (branch, ["-BoazPerformanceSignposts", "YES"]),
-                 "old": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000", "-BoazLinksAtOnce", "YES",
-                                  "-BoazEagerToday", "YES"]),
-                 "lazy": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000", "-BoazLinksAtOnce", "YES"]),
-                 "whole": (branch, ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000"])}
+        # `old`: 0.5.31's way in this build. `links`: its rows, with links collected. `pair`: light rows, links collected.
+        options = ["-BoazPerformanceSignposts", "YES", "-BoazLinkSlice", "10000"]
+        arms |= {"old": (branch, [*options, "-BoazRowsThen", "YES", "-BoazLinksAtOnce", "YES"]),
+                 "links": (branch, [*options, "-BoazRowsThen", "YES"]), "pair": (branch, options)}
     before, preferences = perf.run_precheck_guards(released)
     results: dict = {"build": args.dmg_tag, "machine": machine(), "started": datetime.now(timezone.utc).isoformat(), "rows": {}}
     failed = []
