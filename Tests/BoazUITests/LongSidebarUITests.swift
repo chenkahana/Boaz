@@ -52,13 +52,16 @@ final class LongSidebarUITests: BoazUITestCase {
         // The other end: the first tabs are out of view now, and the last one, light until now, opens on a click.
         let last = try XCTUnwrap(before.last).label
         let row = sidebar.buttons[last].firstMatch
+        explain("last row", row)
         for _ in 0..<30 where !list.frame.contains(row.frame) { list.scroll(byDeltaX: 0, deltaY: -600) }
         let inView = list.frame.contains(row.frame)
         XCTAssertTrue(inView, "\(last) never scrolled into view")
         let after = try listed()
         XCTAssertEqual(after.map(\.label).sorted(), expected, "Scrolling changed which tabs are listed")
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).click()
-        XCTAssertTrue(mainWindow.webViews.firstMatch.waitForExistence(timeout: 10), "\(last) didn't open a page")
+        let opened = mainWindow.webViews.firstMatch.waitForExistence(timeout: 10)
+        if !opened { explain("last row after its click", row) }
+        XCTAssertTrue(opened, "\(last) didn't open a page; row \(row.frame), list \(list.frame), selected \(row.isSelected)")
         XCTAssertTrue(row.isSelected, "\(last) isn't the open tab")
     }
 

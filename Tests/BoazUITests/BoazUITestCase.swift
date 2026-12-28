@@ -313,9 +313,10 @@ class BoazUITestCase: XCTestCase {
         let all = sidebar.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND label == %@", id, label))
             .allElementsBoundByIndex.map { "\($0.elementType.rawValue) \($0.frame)" }
         let cells = sidebar.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cell '"))
-            .allElementsBoundByIndex.map { "\($0.label)=\($0.identifier)@\(Int($0.frame.minY))" }
+            .allElementsBoundByIndex.filter { $0.label == label || $0.label == "Work" }.map { "\($0.label)=\($0.identifier)@\(Int($0.frame.minY))" }
+        let read = Int(Date().timeIntervalSince1970 * 1000) % 1_000_000
         while element.exists, element.frame.isEmpty, Date().timeIntervalSince(start) < 8 { usleep(100_000) }
-        XCTFail("EMPTY \(name) for \(Date().timeIntervalSince(start)) s; matches \(all); cells \(cells); path \(path.suffix(1500))")
+        XCTFail("EMPTY \(name) for \(Date().timeIntervalSince(start)) s; matches \(all); read by \(read); cells \(cells); path \(path.suffix(1500))")
     }
 
     /// Waits until the sidebar shows the space named `title`.

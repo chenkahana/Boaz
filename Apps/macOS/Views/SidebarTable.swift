@@ -378,6 +378,48 @@ private final class LineCell: NSView {
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
     override func accessibilityLabel() -> String? { line.name ?? looks?.space.title }
+    // DIAGNOSTIC: what SwiftUI's elements in the cell are and where they say they are, each time the cell is read.
+    static let holds = false
+    private struct Seen { weak var element: AnyObject?; let name: String }
+    private var seen: [Seen] = []
+    private var held: [AnyObject] = []
+    private var history: [String] = []
+
+    private func elements() -> [AnyObject] {
+        var found: [AnyObject] = []
+        var waiting = content.accessibilityChildren() ?? []
+        while let next = waiting.popLast(), found.count < 30 {
+            found.append(next as AnyObject)
+            waiting += (next as? any NSAccessibilityProtocol)?.accessibilityChildren() ?? []
+        }
+        return found
+    }
+
+    private func place(_ element: AnyObject) -> String {
+        guard let element = element as? any NSAccessibilityProtocol else { return "?" }
+        let frame = element.accessibilityFrame()
+        return frame.isEmpty ? "EMPTY" : "\(Int(frame.minX)),\(Int(frame.minY))"
+    }
+
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren()
+        if Self.holds { held = elements() }
+        return children
+    }
+
+    override func accessibilityIdentifier() -> String {
+        let before = seen.map { old in old.element.map { "\(old.name) \(place($0))" } ?? "\(old.name) GONE" }
+        let now = elements()
+        let same = now.filter { element in seen.contains { $0.element === element } }.count
+        history.append("\(Int(Date().timeIntervalSince1970 * 1000) % 1_000_000): before [\(before.joined(separator: "; "))]"
+            + " after [\(now.map(place).joined(separator: "; "))] same \(same) of \(now.count)")
+        history = history.suffix(4)
+        seen = now.map { element in
+            Seen(element: element, name: "\(type(of: element)):\((element as? any NSAccessibilityProtocol)?.accessibilityLabel() ?? "")")
+        }
+        return "cell \(line.id) in window \(window != nil) needs layout \(content.needsLayout) | \(history.joined(separator: " | "))"
+    }
+
     override func accessibilityPerformPress() -> Bool {
         press?()
         return press != nil
