@@ -5,17 +5,15 @@ import SwiftUI
 /// One line of a space's list, top to bottom. An open folder's tabs are lines of their own.
 struct SidebarLine: Identifiable, Equatable {
     enum Kind: Equatable {
-        case header, newTab
-        case divider(hasTabs: Bool)
+        case header
+        /// The line between Pinned and Today, and the New Tab row under it.
+        case today(hasTabs: Bool)
         /// Where a held favorite lands at the top of Pinned or Today.
         case slot
         /// Where a held row lands.
         case gap
-        /// An empty group's "Drag tabs here".
-        case hint
-        /// Room to drop a tab last.
-        case room
-        case item(SidebarItem, section: SidebarItem.ContainerKind?, liveFolder: SidebarItem?)
+        /// `hint`: an open empty group, with its "Drag tabs here" under it.
+        case item(SidebarItem, section: SidebarItem.ContainerKind?, liveFolder: SidebarItem?, hint: Bool)
     }
 
     let id: String
@@ -24,14 +22,15 @@ struct SidebarLine: Identifiable, Equatable {
 
     /// With the space under it.
     var height: CGFloat {
-        switch kind {
-        case .divider: 40 + SidebarStyle.rowSpacing
-        case .room: 80
-        default: SidebarStyle.rowHeight + SidebarStyle.rowSpacing
+        let row = SidebarStyle.rowHeight + SidebarStyle.rowSpacing
+        return switch kind {
+        case .today: Self.dividerHeight + row
+        case .item(_, _, _, hint: true): row * 2
+        default: row
         }
     }
 
-    var item: SidebarItem? { if case .item(let item, _, _) = kind { item } else { nil } }
+    var item: SidebarItem? { if case .item(let item, _, _, _) = kind { item } else { nil } }
 }
 
 /// Where a list's lines are, from its top.
@@ -110,11 +109,6 @@ struct SidebarTable: NSViewRepresentable {
                                  animated: !looks.reduceMotion && !context.transaction.disablesAnimations)
     }
 
-    /// As tall as it's offered, as a scrolling list is: left to itself the table asks for room for every line.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        proposal.replacingUnspecifiedDimensions(by: .zero)
-    }
-
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) { coordinator.stop() }
 
     @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -156,6 +150,7 @@ struct SidebarTable: NSViewRepresentable {
             scrollView.hasHorizontalScroller = false
             scrollView.horizontalScrollElasticity = .none
             scrollView.automaticallyAdjustsContentInsets = false
+            scrollView.contentInsets.bottom = SidebarLine.room
             scrollView.contentView.postsBoundsChangedNotifications = true
             scrollView.contentView.postsFrameChangedNotifications = true
             let center = NotificationCenter.default
@@ -206,6 +201,9 @@ struct SidebarTable: NSViewRepresentable {
                         table.endUpdates()
                     }
                 }
+                let heights = Dictionary(old.map { ($0.id, $0.height) }, uniquingKeysWith: { first, _ in first })
+                let resized = IndexSet(new.indices.filter { heights[new[$0].id].map { height in height != new[$0].height } == true })
+                if !resized.isEmpty { table.noteHeightOfRows(withIndexesChanged: resized) }
                 table.enumerateAvailableRowViews { rowView, row in
                     guard let cell = rowView.view(atColumn: 0) as? LineCell, self.lines.indices.contains(row) else { return }
                     if redraws || cell.line != self.lines[row] { cell.show(self.content(row)) }
@@ -252,14 +250,14 @@ struct SidebarTable: NSViewRepresentable {
             guard place.table === self else { return }
             let shown = scrollView.contentView.bounds
             if place.scrolled != shown.minY { place.scrolled = shown.minY }
-            let more = shown.maxY < tops.height - 80
+            let more = shown.maxY < tops.height
             if place.moreBelow != more { place.moreBelow = more }
-            guard let divider = tops.top(of: SidebarLine.dividerID), let newTab = tops.top(of: SidebarLine.newTabID) else { return }
+            guard let divider = tops.top(of: SidebarLine.todayID) else { return }
             let row = SidebarStyle.rowHeight + SidebarStyle.rowSpacing
             drag.pinnedTop = frame(at: row).minY
-            drag.todayTop = frame(at: newTab + row).minY
+            drag.todayTop = frame(at: divider + SidebarLine.dividerHeight + row).minY
             drag.pinned = frame(at: 0, height: divider - SidebarStyle.rowSpacing)
-            drag.today = frame(at: divider, height: tops.height - divider)
+            drag.today = frame(at: divider, height: tops.height + SidebarLine.room - divider)
             if let slot = lines.firstIndex(where: { $0.kind == .gap || $0.kind == .slot }) {
                 drag.slot = frame(at: tops.tops[slot], indent: CGFloat(lines[slot].depth) * 14)
             }
@@ -267,7 +265,7 @@ struct SidebarTable: NSViewRepresentable {
 
         func scroll(by step: CGFloat) -> Bool {
             let clip = scrollView.contentView
-            let y = min(max(clip.bounds.minY + step, 0), max(tops.height - clip.bounds.height, 0))
+            let y = min(max(clip.bounds.minY + step, 0), max(tops.height + SidebarLine.room - clip.bounds.height, 0))
             guard y != clip.bounds.minY else { return false }
             clip.scroll(to: CGPoint(x: 0, y: y))
             scrollView.reflectScrolledClipView(clip)
@@ -278,15 +276,18 @@ struct SidebarTable: NSViewRepresentable {
 
 extension SidebarLine {
     static let headerID = "sidebar.line.header"
-    static let dividerID = "sidebar.line.divider"
-    static let newTabID = "sidebar.line.newTab"
+    static let todayID = "sidebar.line.today"
+    /// The divider, with the space under it.
+    static let dividerHeight = 40 + SidebarStyle.rowSpacing
+    /// Room under the last line to drop a tab last.
+    static let room: CGFloat = 80
 }
 
 /// VoiceOver jumps straight to a pinned or a Today tab, as Safari's tab rotors do, in view or not.
 extension SidebarTable.Coordinator: @MainActor NSAccessibilityCustomRotorItemSearchDelegate {
     func rotor(_ rotor: NSAccessibilityCustomRotor,
                resultFor parameters: NSAccessibilityCustomRotor.SearchParameters) -> NSAccessibilityCustomRotor.ItemResult? {
-        guard let divider = lines.firstIndex(where: { $0.id == SidebarLine.dividerID }) else { return nil }
+        guard let divider = lines.firstIndex(where: { $0.id == SidebarLine.todayID }) else { return nil }
         let wanted = parameters.filterString
         let rows = lines.indices.filter { row in
             guard let item = lines[row].item, lines[row].depth == 0, (row < divider) == (rotor.label == "Pinned") else { return false }
@@ -329,7 +330,7 @@ extension SidebarTable.Coordinator: @MainActor NSAccessibilityCustomRotorItemSea
             if element.accessibilityRole() == .button { return next as? any NSAccessibilityElementProtocol }
             waiting += element.accessibilityChildren() ?? []
         }
-        return cell
+        return NSAccessibility.unignoredDescendant(of: cell) as? any NSAccessibilityElementProtocol ?? cell
     }
 }
 
@@ -383,13 +384,18 @@ struct SidebarLineView: View {
     @ViewBuilder private func content(_ looks: SidebarTable.Looks) -> some View {
         switch line.kind {
         case .header: SpaceHeader(space: looks.space)
-        case .divider(let hasTabs): TodayDivider(space: looks.space, hasTabs: hasTabs)
-        case .newTab: NewTabRow()
-        case .slot, .room: Color.clear.accessibilityHidden(true)
-        case .hint: EmptyGroupRow(depth: line.depth)
+        case .today(let hasTabs):
+            VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                TodayDivider(space: looks.space, hasTabs: hasTabs)
+                NewTabRow()
+            }
+        case .slot: Color.clear.accessibilityHidden(true)
         case .gap: RowGap(depth: line.depth, tint: looks.tint)
-        case .item(let item, let section, let liveFolder):
-            ListedRow(item: item, depth: line.depth, tint: looks.tint, section: section, liveFolder: liveFolder)
+        case .item(let item, let section, let liveFolder, let hint):
+            VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                ListedRow(item: item, depth: line.depth, tint: looks.tint, section: section, liveFolder: liveFolder)
+                if hint { EmptyGroupRow(depth: line.depth + 1) }
+            }
         }
     }
 }

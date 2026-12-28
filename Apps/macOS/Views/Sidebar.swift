@@ -1345,11 +1345,9 @@ private struct SpaceColumn: View {
         add(pinned, in: model.sidebar.container(.pinned, in: space.id)?.id ?? "", depth: 0, to: &lines)
         // Clear shows while there's a tab to archive, not for empty groups alone.
         let hasTabs = !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty
-        lines.append(SidebarLine(id: SidebarLine.dividerID, kind: .divider(hasTabs: hasTabs)))
-        lines.append(SidebarLine(id: SidebarLine.newTabID, kind: .newTab))
+        lines.append(SidebarLine(id: SidebarLine.todayID, kind: .today(hasTabs: hasTabs)))
         if drag.lane == .today { lines.append(SidebarLine(id: "sidebar.line.slot.today", kind: .slot)) }
         add(today, in: model.sidebar.container(.unpinned, in: space.id)?.id ?? "", depth: 0, to: &lines)
-        lines.append(SidebarLine(id: "sidebar.line.room", kind: .room))
         return lines
     }
 
@@ -1364,13 +1362,11 @@ private struct SpaceColumn: View {
                 lines.append(gap)
                 open = nil
             }
-            lines.append(SidebarLine(id: item.id, kind: .item(item, section: section, liveFolder: liveFolder), depth: depth))
-            guard item.kind == .folder, item.isExpanded else { continue }
-            let children = model.sidebar.children(of: item.id)
-            add(children, in: item.id, depth: depth + 1, to: &lines)
-            if children.isEmpty, model.isGroup(item) {
-                lines.append(SidebarLine(id: "\(item.id).hint", kind: .hint, depth: depth + 1))
-            }
+            let children = item.kind == .folder && item.isExpanded ? model.sidebar.children(of: item.id) : nil
+            let hint = children?.isEmpty == true && model.isGroup(item)
+            lines.append(SidebarLine(id: item.id, kind: .item(item, section: section, liveFolder: liveFolder, hint: hint),
+                                     depth: depth))
+            if let children { add(children, in: item.id, depth: depth + 1, to: &lines) }
         }
         if open != nil { lines.append(gap) }
     }
@@ -1389,7 +1385,8 @@ private struct SpaceColumn: View {
         }
         ZStack(alignment: .top) {
             // Pinned and Today are the lanes a held favorite can land in (`TileDrag`).
-            LaneWells(tint: tint, divider: tops.top(of: SidebarLine.dividerID) ?? 0, height: tops.height,
+            LaneWells(tint: tint, divider: tops.top(of: SidebarLine.todayID) ?? 0,
+                      height: tops.height + SidebarLine.room,
                       inset: Self.laneInset, place: table)
             OpenRowMarks(marks: marks, place: table)
             SidebarTable(space: space, tint: tint, lines: lines, tops: tops, place: table, drag: drag)
@@ -1438,6 +1435,11 @@ private struct LaneWells: View {
     let place: SidebarTablePlace
 
     var body: some View {
+        // Over a clear view: the wells are as tall as the list, and must not make the sidebar so.
+        Color.clear.overlay(alignment: .top) { wells }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var wells: some View {
         ZStack(alignment: .top) {
             LaneHighlight(tint: tint, on: drag.lane == .pinned, inset: inset)
                 .frame(height: max(divider - SidebarStyle.rowSpacing, 0))
@@ -1446,9 +1448,6 @@ private struct LaneWells: View {
                 .offset(y: divider)
         }
         .offset(y: -place.scrolled)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
