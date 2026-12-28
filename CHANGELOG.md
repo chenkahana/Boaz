@@ -4,6 +4,13 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Mac: A long Today list is quicker to redraw. Tabs far out of view leave out their icon and pointer effects until you
+  scroll near them. Every tab stays listed for VoiceOver.
+
 ## [0.5.31] - 2026-12-27
 
 ### Fixed
