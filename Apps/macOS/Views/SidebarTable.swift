@@ -121,6 +121,8 @@ struct SidebarTable: NSViewRepresentable {
         private let drag: TileDrag
         fileprivate var lines: [SidebarLine] = []
         fileprivate var elements: [SidebarElement.Key: SidebarElement] = [:]
+        /// A line's menu while it's open. AppKit hangs it under the row's own view, which accessibility doesn't see.
+        fileprivate var openMenu: NSMenu?
         private var tops = SidebarLineTops()
         private var looks: Looks?
         private let model: MacModel
@@ -164,6 +166,8 @@ struct SidebarTable: NSViewRepresentable {
             let center = NotificationCenter.default
             center.addObserver(self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
             center.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scrollView.contentView)
+            center.addObserver(self, selector: #selector(menuOpened), name: NSMenu.didBeginTrackingNotification, object: nil)
+            center.addObserver(self, selector: #selector(menuClosed), name: NSMenu.didEndTrackingNotification, object: nil)
             place.table = self
             drag.placed = { [weak self] in self?.frame(of: $0) }
         }
@@ -171,6 +175,19 @@ struct SidebarTable: NSViewRepresentable {
         func stop() { NotificationCenter.default.removeObserver(self) }
 
         @objc private func moved() { publish() }
+
+        @objc private func menuOpened(_ note: Notification) {
+            guard let menu = note.object as? NSMenu, menu !== NSApp.mainMenu, let event = NSApp.currentEvent,
+                  event.type == .rightMouseDown || event.type == .leftMouseDown, let window = table.window,
+                  event.window === window,
+                  scrollView.contentView.bounds.contains(scrollView.contentView.convert(event.locationInWindow, from: nil))
+            else { return }
+            openMenu = menu
+        }
+
+        @objc private func menuClosed(_ note: Notification) {
+            if note.object as? NSMenu === openMenu { openMenu = nil }
+        }
 
         @objc private func resized() {
             let width = scrollView.contentView.bounds.width
@@ -558,7 +575,20 @@ private final class LineTable: NSTableView {
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { rotors }
     // Not a table to VoiceOver, whose rows and cells would be the views: a list of tabs.
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
-    override func accessibilityChildren() -> [Any]? { list?.children() }
+    override func accessibilityChildren() -> [Any]? {
+        guard let list else { return nil }
+        return list.children() + (list.openMenu.map { [$0] } ?? [])
+    }
+    /// The table's own rows and columns are only how it draws: offered too, each is an element without a name.
+    nonisolated override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
+    }
+    nonisolated private static let drawing: Set<String> = [
+        "accessibilityRows", "accessibilityVisibleRows", "accessibilitySelectedRows", "accessibilityColumns",
+        "accessibilityVisibleColumns", "accessibilitySelectedColumns", "accessibilityVisibleCells", "accessibilitySelectedCells",
+        "accessibilityVisibleChildren", "accessibilitySelectedChildren", "accessibilityContents", "accessibilityHeader",
+        "accessibilityRowCount", "accessibilityColumnCount",
+    ]
     nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
         nonisolated(unsafe) var found: Any?
         MainActor.assumeIsolated { found = list?.hit(point) ?? self }
@@ -581,6 +611,10 @@ private final class LineCell: NSHostingView<SidebarLineView> {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    // The table speaks for its lines.
+    override func isAccessibilityElement() -> Bool { false }
+    override func accessibilityChildren() -> [Any]? { nil }
 
     func show(_ content: SidebarLineView) { rootView = content }
 }
