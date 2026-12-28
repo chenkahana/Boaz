@@ -1245,7 +1245,8 @@ private struct SpaceColumn: View {
                       height: tops.height + SidebarLine.room,
                       inset: Self.laneInset, place: table)
             OpenRowMarks(marks: marks, place: table)
-            SidebarTable(space: space, tint: tint, lines: lines, tops: tops, place: table, drag: drag)
+            SidebarTable(space: space, tint: tint, lines: lines, tops: tops, place: table, drag: drag,
+                         model: model, browser: browser)
         }
         .onDrop(of: [SidebarDrag.itemType, .plainText, .url], delegate: IncomingRow(drag: drag) { providers, aim in
             if let held = drag.held {
@@ -1316,6 +1317,10 @@ struct SpaceHeader: View {
     @State private var hovering = false
     @State private var switching = false
 
+    private var probe: String {
+        UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : ""
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             // As wide as a row's icon, so the title lines up with the titles below it.
@@ -1324,6 +1329,7 @@ struct SpaceHeader: View {
                 .onTapGesture(count: 2) { browser.spaceEditor = .init(spaceID: space.id) }
                 .help("Double-click to customize")
                 .accessibilityAddTraits(.isHeader)
+                .linePart("title", label: space.title, isText: true)
             Button { switching.toggle() } label: {
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: ChromeType(base: textSize).scaled(9), weight: .semibold))
@@ -1336,9 +1342,10 @@ struct SpaceHeader: View {
             .accessibilityLabel("Switch Space")
             .accessibilityIdentifier("sidebar.switchSpace")
             // UI tests read the tint the sidebar is drawing from here.
-            .accessibilityValue(UITestMode.isActive ? SidebarTintProbe.value(SpaceStyle(space, scheme: scheme).tintRGBA) : "")
+            .accessibilityValue(probe)
+            .linePart("sidebar.switchSpace", label: "Switch Space", value: probe) { switching.toggle() }
             .popover(isPresented: $switching, arrowEdge: .trailing) {
-                SpaceSwitcher { switching = false }.environment(model).environment(browser)
+                SpaceSwitcher { switching = false }.environment(model).environment(browser).environment(\.linePlace, nil)
             }
             .onChange(of: browser.spaceID) { switching = false }
             Spacer()
@@ -1411,6 +1418,7 @@ struct TodayDivider: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
+                .linePart("clear", label: "Clear") { withAnimation(SidebarStyle.motion) { model.clearToday(in: space) } }
                 .transition(.opacity)
             }
         }
@@ -1542,12 +1550,7 @@ struct ItemRow: View {
         }
     }
 
-    /// "<name>, group, N tabs" for a group; the title otherwise.
-    private var spokenTitle: String {
-        guard isGroup else { return title }
-        let count = model.sidebar.children(of: item.id).count { $0.kind == .tab }
-        return count == 0 ? "\(title), group, empty" : String(inflecting: "\(title), group, ^[\(count) tab](inflect: true)")
-    }
+    private var voice: RowVoice { RowVoice(item: item, section: section, liveFolder: liveFolder, model: model, browser: browser) }
 
     private var row: some View {
         let inked = active && !awaitingSelection
@@ -1576,29 +1579,12 @@ struct ItemRow: View {
                 drag.rows[item.id] = CGRect(x: frame.minX + indent, y: frame.minY, width: frame.width - indent, height: frame.height)
             }
             .sidebarPress(onMouseDown: mouseDown, onRelease: release, action: open)
-            .accessibilityLabel(spokenTitle)
-            .accessibilityValue(item.kind == .folder ? (item.isExpanded ? "Expanded" : "Collapsed")
-                                : liveStatus.map { LivePullIcon.label($0) } ?? "")
+            .accessibilityLabel(voice.label)
+            .accessibilityValue(voice.value)
             .accessibilityAddTraits(active || picked ? .isSelected : [])
-            .accessibilityIdentifier(isGroup ? "sidebar.group.\(title)" : item.kind == .folder ? "sidebar.folder.\(title)"
-                                     : liveStatus.map { LivePullIcon.identifier($0) } ?? "")
-            // The row's everyday actions in VoiceOver's Actions rotor, not only behind the context menu.
+            .accessibilityIdentifier(voice.identifier)
             .accessibilityActions {
-                if item.kind == .tab {
-                    Button(pinned ? "Unload" : "Archive") { browser.close(item) }
-                    if pinned, liveFolder == nil { Button("Remove") { browser.remove(item) } }
-                    if !browser.isPrivate(item) {
-                        Button(section == .pinned ? "Unpin Tab" : "Pin Tab") { browser.togglePin(item) }
-                        Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
-                    }
-                    Button("Open in Split View") { browser.openInSplit(item) }
-                    Button(picked ? "Remove from Selection" : "Add to Selection") { browser.toggleSelected(item) }
-                } else if isGroup {
-                    Button(item.isExpanded ? "Collapse" : "Expand") { withAnimation(SidebarStyle.motion) { model.toggleExpanded(item) } }
-                    Button("Rename") { browser.rename = .init(target: .item(item), text: item.title ?? "") }
-                    Button("Ungroup") { model.ungroup(item) }
-                    Button("Archive Group") { withAnimation(SidebarStyle.motion) { model.archiveGroup(item) } }
-                }
+                ForEach(voice.actions, id: \.name) { action in Button(action.name, action: action.run) }
             }
             .help(liveStatus??.detail ?? "")
             if wandered {
@@ -1666,7 +1652,7 @@ struct ItemRow: View {
                 RowTabMenu(tab: item)
             }
         }
-        .popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item) }
+        .popover(isPresented: $choosingIcon, arrowEdge: .trailing) { FolderIconPicker(folder: item).environment(\.linePlace, nil) }
     }
 
     /// The fill of a tab picked with ⌘ or ⇧ (the open one already wears its site's color), or the one under the pointer.
@@ -1730,11 +1716,7 @@ struct ItemRow: View {
         }
     }
 
-    private var title: String {
-        if item.kind == .folder { return item.title ?? "Folder" }
-        let live = browser.isPrivate(item) ? nil : item.title
-        return live ?? item.url?.host() ?? "New Tab"
-    }
+    private var title: String { voice.title }
 }
 
 /// "Always Open github.com in Work", or "Stop Opening…" when that is already the rule.
