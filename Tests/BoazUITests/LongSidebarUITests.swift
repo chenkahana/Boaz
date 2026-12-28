@@ -3,10 +3,10 @@ import XCTest
 /// Today with more tabs than the sidebar shows. The tabs out of view are drawn light (`ItemRow.light`), and VoiceOver
 /// still reaches every one, by the title and role it has in view.
 final class LongSidebarUITests: BoazUITestCase {
-    private func title(_ number: Int) -> String { String(format: "Listed %03d", number) }
+    private nonisolated func title(_ number: Int) -> String { String(format: "Listed %03d", number) }
 
     /// The standard fixture's shape, with `count` tabs in Today and nothing else.
-    private func launchWithToday(_ count: Int, arguments: [String] = []) throws {
+    @MainActor private func launchWithToday(_ count: Int, arguments: [String] = []) throws {
         let today = (1...count).map { number in
             ["id": "listed-\(number)", "title": title(number),
              "url": "data:text/html,<title>\(title(number))</title><h1>\(title(number))</h1>"]
@@ -23,7 +23,7 @@ final class LongSidebarUITests: BoazUITestCase {
     }
 
     /// The Today tabs in the accessibility tree, top to bottom.
-    private func listed() throws -> [(label: String, frame: CGRect)] {
+    @MainActor private func listed() throws -> [(label: String, frame: CGRect)] {
         var found: [(label: String, frame: CGRect)] = []
         var waiting: [any XCUIElementSnapshot] = [try sidebar.snapshot()]
         while let element = waiting.popLast() {
@@ -33,18 +33,19 @@ final class LongSidebarUITests: BoazUITestCase {
         return found.sorted { $0.frame.minY < $1.frame.minY }
     }
 
-    private var list: XCUIElement {
+    @MainActor private var list: XCUIElement {
         sidebar.scrollViews.allElementsBoundByIndex.max { $0.frame.height < $1.frame.height } ?? sidebar.scrollViews.firstMatch
     }
 
-    func testEveryTabIsListedAndNamedInViewOrNot() throws {
+    @MainActor func testEveryTabIsListedAndNamedInViewOrNot() throws {
         try launchWithToday(150)
         XCTAssertTrue(sidebar.buttons[title(1)].firstMatch.waitForExistence(timeout: 10), "No Today tabs")
         let expected = (1...150).map { title($0) }
 
         let before = try listed()
         XCTAssertEqual(before.map(\.label).sorted(), expected, "Not every tab is listed by its title, once")
-        let below = before.filter { $0.frame.minY > list.frame.maxY }
+        let bottom = list.frame.maxY
+        let below = before.filter { $0.frame.minY > bottom }
         XCTAssertGreaterThan(below.count, 100, "The list shows too much of itself to test what is out of view")
         XCTAssertTrue(before.allSatisfy { !$0.frame.isEmpty }, "A tab out of view has no place in the list")
 
@@ -52,18 +53,21 @@ final class LongSidebarUITests: BoazUITestCase {
         let last = try XCTUnwrap(before.last).label
         let row = sidebar.buttons[last].firstMatch
         for _ in 0..<30 where !list.frame.contains(row.frame) { list.scroll(byDeltaX: 0, deltaY: -600) }
-        XCTAssertTrue(list.frame.contains(row.frame), "\(last) never scrolled into view")
-        XCTAssertEqual(try listed().map(\.label).sorted(), expected, "Scrolling changed which tabs are listed")
+        let inView = list.frame.contains(row.frame)
+        XCTAssertTrue(inView, "\(last) never scrolled into view")
+        let after = try listed()
+        XCTAssertEqual(after.map(\.label).sorted(), expected, "Scrolling changed which tabs are listed")
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).click()
         XCTAssertTrue(mainWindow.webViews.firstMatch.waitForExistence(timeout: 10), "\(last) didn't open a page")
         XCTAssertTrue(row.isSelected, "\(last) isn't the open tab")
     }
 
     /// Enough tabs that some are light at the minimum window size, through the same checks as every screen.
-    func testLightRowsPassTheScreenChecks() throws {
+    @MainActor func testLightRowsPassTheScreenChecks() throws {
         try launchWithToday(40, arguments: ["-BoazUITestWindowSize", "720x460"])
         XCTAssertTrue(sidebar.buttons[title(1)].firstMatch.waitForExistence(timeout: 10), "No Today tabs")
-        XCTAssertEqual(try listed().count, 40)
+        let count = try listed().count
+        XCTAssertEqual(count, 40)
         assertScreenIntact(element("screen.browser"), name: "browser-long-today")
     }
 }
