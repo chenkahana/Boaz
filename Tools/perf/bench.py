@@ -665,7 +665,7 @@ def main() -> None:
             # One row that can't be measured doesn't lose the others, but the run still fails.
             try:
                 if row == "why":
-                    app, options = arms["whole"]
+                    app, options = arms["pair"]
                     explained: list[dict] = []
                     for turn in range(args.rounds):
                         where = root / f"why-links-{turn}"
