@@ -394,7 +394,7 @@ private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessi
 
     /// VoiceOver's cursor brings the line into view.
     nonisolated override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { answer { $0.list?.bringIntoView($0.key) } }
+        if focused { answer { element in element.list?.bringIntoView(element.key) ?? () } }
     }
 }
 
@@ -424,7 +424,7 @@ extension SidebarTable.Coordinator {
 
     fileprivate func children() -> [SidebarElement] {
         elements = elements.filter { tops.rows[$0.key.line] != nil }
-        return lines.flatMap { line in
+        return lines.flatMap { line -> [SidebarElement] in
             switch line.kind {
             case .header: [element(.line(line.id))]
             case .today: partElements(of: line.id) + [element(.newTab)]
@@ -509,7 +509,7 @@ extension SidebarTable.Coordinator {
                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                                              pressure: 1) else { return false }
         // The menu runs until it closes: the one asking doesn't wait for that.
-        DispatchQueue.main.async { window.sendEvent(event) }
+        Task { @MainActor in window.sendEvent(event) }
         return true
     }
 
