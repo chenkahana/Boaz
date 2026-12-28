@@ -378,6 +378,15 @@ final class ChromiumRuntime {
         ChromiumRuntime.callbackOwner = self
     }
 
+    /// Whether `page` is its window's active one now. A page's state is copied when it changes and arrives a few main
+    /// queue turns later: by then the window may show another tab, and following the old word would take it back.
+    private func isStillActive(_ page: BoazHostPage, in window: BoazHostWindow) -> Bool {
+        var layout = BoazHostWindowLayout()
+        layout.size = MemoryLayout<BoazHostWindowLayout>.size
+        guard let read = api.get_window_layout, read(window, &layout) == BOAZ_HOST_OK, layout.active != 0 else { return true }
+        return layout.active == page
+    }
+
     private func receivePage(_ event: BoazHostPageEvent, _ copied: CopiedPageState) {
         guard !stopped, !closedWindows.contains(copied.window) else { return }
         guard let profile = windowProfiles[copied.window] else {
@@ -404,7 +413,7 @@ final class ChromiumRuntime {
             if event != BOAZ_HOST_PAGE_CLOSING && event != BOAZ_HOST_PAGE_CLOSED &&
                 !closingPages.contains(copied.page) {
                 if copied.active {
-                    if activePages[copied.window] != copied.page {
+                    if activePages[copied.window] != copied.page, isStillActive(copied.page, in: copied.window) {
                         activePages[copied.window] = copied.page
                         pageActivated?(copied.window, copied.page)
                     }

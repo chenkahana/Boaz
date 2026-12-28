@@ -4,6 +4,12 @@ All notable changes to Boaz are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Mac: Switching quickly between tabs, or opening several at once, no longer sends you back to a tab you just left.
+
 ## [0.5.31] - 2026-12-27
 
 ### Fixed

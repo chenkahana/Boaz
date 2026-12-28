@@ -1,3 +1,4 @@
+import BoazKit
 import UIKit
 import WebKit
 
@@ -52,10 +53,14 @@ struct BoazNavigationDecider: WebPage.NavigationDeciding {
                    let store = Self.appStoreURL(for: url), await UIApplication.shared.open(store) {
                     return .cancel
                 }
-                // A tapped link may leave Boaz for the site's app (a universal link) only when the
-                // destination's settings allow it; otherwise Boaz loads the page itself.
+                // A tapped link may leave Boaz for the site's app (a universal link) only when it leaves the
+                // site the page is on and the destination's settings allow it; otherwise Boaz loads the page
+                // itself. A site's own navigation stays here: Google's "did you mean" is a link to /search on
+                // the page's own host, and the Google app claims that path, so handing it over opened the app
+                // instead of running the search (#353).
                 if action.navigationType == .linkActivated,
                    PageSettings.settings(for: url, isPrivate: isPrivate).appLinks == .allow,
+                   !SiteIdentity.isSameSite(url, page()?.url),
                    await UIApplication.shared.open(url, options: [.universalLinksOnly: true]) {
                     return .cancel
                 }
