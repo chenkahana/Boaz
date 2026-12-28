@@ -6,16 +6,23 @@ final class SidebarTrialUITests: BoazUITestCase {
     private func trial(_ name: String) {
         launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestTrial", name])
         openSidebarTab("Today Tab")
-        for (kind, type) in [("description", XCUIAccessibilityAuditType.sufficientElementDescription),
-                             ("all", [.elementDetection, .hitRegion, .sufficientElementDescription, .action, .parentChild])] {
-            var missing = 0, other = 0
-            let start = Date()
-            try? app.performAccessibilityAudit(for: type) { issue in
-                if issue.element == nil, issue.auditType == .sufficientElementDescription { missing += 1 } else { other += 1 }
+        let every: XCUIAccessibilityAuditType = [.elementDetection, .hitRegion, .sufficientElementDescription, .action, .parentChild]
+        audit(name, "description", .sufficientElementDescription)
+        audit(name, "all", every)
+    }
+
+    private final class Count { var missing = 0, other = 0 }
+
+    private func audit(_ name: String, _ kind: String, _ type: XCUIAccessibilityAuditType) {
+        let count = Count()
+        let start = Date()
+        do {
+            try app.performAccessibilityAudit(for: type) { issue in
+                if issue.element == nil, issue.auditType == .sufficientElementDescription { count.missing += 1 } else { count.other += 1 }
                 return true
             }
-            print("TRIAL \(name) \(kind): unnamed \(missing), other \(other), \(Date().timeIntervalSince(start)) s")
-        }
+        } catch { print("TRIAL \(name) \(kind) threw \(error)") }
+        print("TRIAL \(name) \(kind): unnamed \(count.missing), other \(count.other), \(Date().timeIntervalSince(start)) s")
     }
 
     func testTrialNow() { trial("now") }
