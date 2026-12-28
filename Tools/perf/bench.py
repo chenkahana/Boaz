@@ -18,8 +18,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
+import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -34,7 +37,7 @@ import perf
 COUNTS = (10, 50, 150)
 #: Rounds that must all agree: by chance, six do for one difference in 32.
 ROUNDS = 6
-ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "links", "why", "fetches", "map")
+ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "links", "late", "why", "fetches", "map")
 #: A count and a live page, not timings to compare: the first round is enough.
 ONCE = ("fetches", "map")
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
@@ -92,28 +95,44 @@ def spread(samples: list[float]) -> dict:
     return {"median": ms(statistics.median(ordered)), "min": ms(ordered[0]), "max": ms(ordered[-1]), "n": len(ordered)}
 
 
-def ping(control) -> tuple[float, float] | None:
-    """One turn of the app's main actor: an unknown command is refused there. When the app got it and when its main
-    thread did (`time.time()`), from a build that says so."""
-    try:
-        control.call("ping")
-    except RuntimeError as error:
-        if found := re.search(r"\[([\d.]+) ([\d.]+)\]", str(error)):
-            return float(found[1]) / 1000, float(found[2]) / 1000
-    return None
+STEPS = ("connect", "send", "app wakes", "app reads", "to main", "on main and back", "to us", "we parse")
+
+
+def ping(control) -> list[float]:
+    """One turn of the app's main actor: an unknown command is refused there. How long each of STEPS took in ms, from a
+    build that says so. The same exchange as `Control.call`, with the time taken at every step."""
+    marks = [time.time()]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(control.timeout)
+        sock.connect(control.path)
+        marks.append(time.time())
+        sock.sendall(b'{"command": "ping"}\n')
+        marks.append(time.time())
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                return []
+            data += chunk
+        back = time.time()
+    reply = json.loads(data)
+    found = re.search(r"\[([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)\]", str(reply.get("error")))
+    if not found:
+        return []
+    marks += [float(one) / 1000 for one in found.groups()] + [back, time.time()]
+    return [ms(later - earlier) for earlier, later in zip(marks, marks[1:])]
 
 
 def settle(control, since: float, quiet: float = 0.25, limit: float = 10, late: list | None = None) -> tuple[float, float]:
     """Seconds from `since` until the main thread last held a ping for more than a frame, and the longest hold.
-    `late` gets each late ping: when, how long, and how much of it was before, for and after the main thread."""
+    `late` gets each late ping: its wall time, when, how long, and how long each of STEPS took."""
     busy, longest = time.monotonic(), 0.0
     while True:
         asked, sent = time.monotonic(), time.time()
         handled = ping(control)
-        now, back = time.monotonic(), time.time()
+        now = time.monotonic()
         if late is not None and now - asked > FRAME:
-            parts = [handled[0] - sent, handled[1] - handled[0], back - handled[1]] if handled else []
-            late.append([ms(asked - since), ms(now - asked), *(ms(part) for part in parts)])
+            late.append([round(sent * 1000, 1), ms(asked - since), ms(now - asked), *handled])
         longest = max(longest, now - asked)
         if now - asked > FRAME:
             busy = now
@@ -672,7 +691,7 @@ def main() -> None:
             return tabs(app, where, options, pages, int(row[5:]), args.samples, first)
         if row == "burst":
             return burst(app, where, options, pages)
-        if row == "links":
+        if row in ("links", "late"):
             return burst(app, where, options, pages, ("links",))
         return fetches(app, where, options, pages) if row == "fetches" else map_page(app, where, options)
 
@@ -691,6 +710,12 @@ def main() -> None:
                         shutil.rmtree(where / "homes", ignore_errors=True)
                     print(shown_why(explained), flush=True)
                     continue
+                witness = None
+                if row == "late":
+                    # To find out why, not to compare: the witness takes some of the Mac for itself.
+                    witness = subprocess.Popen([sys.executable, str(Path(__file__).with_name("witness.py")),
+                                                f"/tmp/boaz-witness-{os.getpid()}.sock", str(root / "witness.jsonl")],
+                                               start_new_session=True)
                 for turn in range(1 if row in ONCE else args.rounds):
                     order = list(arms)[turn % len(arms):] + list(arms)[:turn % len(arms)]
                     for arm in order:
@@ -700,6 +725,10 @@ def main() -> None:
                         rounds[arm].append(measure(row, app, where, options, turn == 0))
                         shutil.rmtree(where / "homes", ignore_errors=True)
                         print(f"ROUND {turn} {row} {arm} {json.dumps(rounds[arm][-1])}", flush=True)
+                if witness:
+                    os.killpg(witness.pid, signal.SIGTERM)
+                    for line in (root / "witness.jsonl").read_text().splitlines():
+                        print(f"WITNESS {line}", flush=True)
                 if row == "burst" and "signposts" in arms:
                     app, options = arms["branch"]
                     for route in ("links", "socket"):

@@ -254,6 +254,7 @@ final class AutomationControl {
         { @Sendable in
             let client = accept(listener, nil, nil)
             guard client >= 0 else { return }
+            let accepted = BurstStages.now
             var uid = uid_t.max, gid = gid_t.max
             guard getpeereid(client, &uid, &gid) == 0, uid == getuid() else { close(client); return }
             _ = fcntl(client, F_SETFD, FD_CLOEXEC)
@@ -267,7 +268,7 @@ final class AutomationControl {
             }
             let received = BurstStages.now
             Task { @MainActor in
-                let (reply, after) = await AutomationControl.shared.handle(line, received: received)
+                let (reply, after) = await AutomationControl.shared.handle(line, received: (accepted, received))
                 respond(client, reply, after: after, on: queue)
             }
         }
@@ -278,6 +279,10 @@ final class AutomationControl {
     private nonisolated static func respond(_ client: Int32, _ reply: Data, after: (@MainActor @Sendable () -> Void)?,
                                             on queue: DispatchQueue) {
         queue.async {
+            var reply = reply
+            if BurstStages.isOn, let mark = reply.range(of: Data("@written".utf8)) {
+                reply.replaceSubrange(mark, with: Data("\(BurstStages.now)".utf8))
+            }
             AutomationControlProtocol.write(client, reply, until: .now() + 5)
             close(client)
             if let after { Task { @MainActor in after() } }
@@ -288,7 +293,7 @@ final class AutomationControl {
         ["id": tab.id, "url": tab.url?.absoluteString ?? "", "title": tab.title ?? "", "selected": tab.id == active]
     }
 
-    private func handle(_ line: Data, received: Double) async -> (Data, (@MainActor @Sendable () -> Void)?) {
+    private func handle(_ line: Data, received: (accepted: Double, read: Double)) async -> (Data, (@MainActor @Sendable () -> Void)?) {
         func failure(_ message: String) -> (Data, (@MainActor @Sendable () -> Void)?) {
             (AutomationControlProtocol.reply(["ok": false, "error": message]), nil)
         }
@@ -296,7 +301,7 @@ final class AutomationControl {
         let command: AutomationControlProtocol.Command
         do { command = try AutomationControlProtocol.parse(line) } catch {
             // Benchmark only: when a ping came, and when the main thread got to it.
-            return failure(BurstStages.isOn ? "\(error.message) [\(received) \(BurstStages.now)]" : error.message)
+            return failure(BurstStages.isOn ? "\(error.message) [\(received.accepted) \(received.read) \(BurstStages.now) @written]" : error.message)
         }
         if command == .quit {
             // The ⌘Q path, so the saved windows restore on the next launch as they do for a user.
