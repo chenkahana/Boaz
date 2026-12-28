@@ -1141,6 +1141,22 @@ private struct IncomingRow: DropDelegate {
 
 // MARK: Space column
 
+/// Diagnostic only: how each stack reads to the accessibility audit.
+private struct TodayStack<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        switch UserDefaults.standard.integer(forKey: "BoazTodayStack") {
+        case 1: lazy.accessibilityElement(children: .contain).accessibilityLabel("Today")
+        case 2: VStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) { content() }
+        case 3: lazy.accessibilityElement(children: .contain)
+        default: lazy
+        }
+    }
+
+    private var lazy: some View { LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) { content() } }
+}
+
 private struct SpaceColumn: View {
     @Environment(MacModel.self) private var model
     @Environment(BrowserState.self) private var browser
@@ -1186,7 +1202,7 @@ private struct SpaceColumn: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TileDrag.space)) } action: { drag.pinned = $0 }
 
                 // Lazy: Today can hold hundreds of tabs, and a tab switch lays out and draws every row that exists.
-                LazyVStack(alignment: .leading, spacing: SidebarStyle.rowSpacing) {
+                TodayStack {
                     // Clear shows while there's a tab to archive, not for empty groups alone.
                     TodayDivider(space: space,
                                  hasTabs: !model.sidebar.clearable(in: space.id, onDevice: model.deviceID).tabs.isEmpty)

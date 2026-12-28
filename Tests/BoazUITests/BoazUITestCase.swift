@@ -50,6 +50,7 @@ class BoazUITestCase: XCTestCase {
         // `UITestMode.applyAppearanceIfNeeded()`: either appearance on any Mac, a Dark one included.
         launchArguments += ["-BoazUITestAppearance", appearance.rawValue]
         launchArguments += arguments
+        launchArguments += ["-BoazTodayStack", ProcessInfo.processInfo.environment["BOAZ_TODAY_STACK"] ?? "0"]
 
         var launchEnvironment = environment
         launchEnvironment["BOAZ_UITEST_FIXTURES"] = fixtureURL.path
