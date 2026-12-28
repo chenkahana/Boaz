@@ -11,7 +11,7 @@ final class SidebarTrialUITests: BoazUITestCase {
         audit(name, "all", every)
     }
 
-    private final class Count { var missing = 0, other = 0 }
+    private final class Count: @unchecked Sendable { var missing = 0, other = 0 }
 
     private func audit(_ name: String, _ kind: String, _ type: XCUIAccessibilityAuditType) {
         let count = Count()
