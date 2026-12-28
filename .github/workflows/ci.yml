@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [chosen, repeated]
+        part: [chosen, repeated, plain]
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -61,7 +61,7 @@ jobs:
           chosen="LongSidebarUITests ScreenTests/testMainWindowAtMinimumSize ScreenTests/testMainWindowLight SmokeTests/testEverydayFlow TabGroupUITests TabDragUITests TabSelectionUITests LiveFolderUITests/testChangeIconOpensThePicker"
           # The two that failed once with rows briefly missing, over and over.
           if [ "${{ matrix.part }}" != chosen ]; then
-            [ "${{ matrix.part }}" = unnamed ] && sed -i "" "s/static let isNamed = true/static let isNamed = false/" Apps/macOS/Views/SidebarTable.swift
+            if [ "${{ matrix.part }}" = plain ]; then python3 .github/plain.py plain; fi
             chosen="TabDragUITests/testTheGapShowsWhereATabLands ScreenTests/testMainWindowAtMinimumSize"; only="-test-iterations 6"
           fi
           for t in $chosen; do
