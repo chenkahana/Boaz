@@ -315,7 +315,7 @@ extension SidebarTable.Coordinator: @MainActor NSAccessibilityCustomRotorItemSea
     /// The row's own element, made and scrolled into view if it wasn't.
     private func button(inRow row: Int) -> (any NSAccessibilityElementProtocol)? {
         table.scrollRowToVisible(row)
-        guard let cell = table.view(atColumn: 0, row: row, makeIfNeeded: true) else { return nil }
+        guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) else { return nil }
         cell.layoutSubtreeIfNeeded()
         var waiting: [Any] = [cell]
         while !waiting.isEmpty {
