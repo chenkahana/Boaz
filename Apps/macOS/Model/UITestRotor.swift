@@ -11,6 +11,7 @@ import AppKit
     static let clicks = UITestMode.isActive && UserDefaults.standard.bool(forKey: "BoazUITestClicks")
     static let probes = name != nil || names || clicks || SidebarTrial.traces
     private(set) var result = ""
+    var shown: String { SidebarTrial.traces ? SidebarTrial.gaps() : result }
     private var monitor: Any?
 
     private func watchClicks() {

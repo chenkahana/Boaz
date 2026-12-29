@@ -18,6 +18,7 @@ final class SidebarTrialUITests: BoazUITestCase {
         let start = Date()
         do {
             try app.performAccessibilityAudit(for: type) { issue in
+                print("TRIAL \(name) finding: \(BoazUITestCase.describe(issue))")
                 if issue.element == nil, issue.auditType == .sufficientElementDescription { count.missing += 1 } else { count.other += 1 }
                 return true
             }
@@ -27,13 +28,15 @@ final class SidebarTrialUITests: BoazUITestCase {
 
     func testTrialNow() { trial("now") }
     func testTrialOld() { trial("old") }
+    func testTrialOldrole() { trial("oldrole") }
+    func testTrialOldkids() { trial("oldkids") }
+    func testTrialOldselectors() { trial("oldselectors") }
+    func testTrialOldhit() { trial("oldhit") }
+    func testTrialOldcell() { trial("oldcell") }
+    func testTrialOldview() { trial("oldview") }
+    func testTrialRowoff() { trial("rowoff") }
+    func testTrialRowgone() { trial("rowgone") }
     func testTrialNokids() { trial("nokids") }
-    func testTrialNoparts() { trial("noparts") }
-    func testTrialNorotors() { trial("norotors") }
-    func testTrialNoactions() { trial("noactions") }
-    func testTrialAllselectors() { trial("allselectors") }
-    func testTrialNohit() { trial("nohit") }
-    func testTrialStock() { trial("stock") }
 
     private func row(_ title: String) -> XCUIElement { sidebar.buttons[title].firstMatch }
     private func point(_ element: XCUIElement, down: CGFloat = 0.5) -> XCUICoordinate {

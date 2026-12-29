@@ -14,12 +14,24 @@ enum SidebarTrial {
         calls.append((ProcessInfo.processInfo.systemUptime, "\(call) of \(of)"))
     }
 
+    /// The old design, whole, or with only this part of it as in the new one (`oldrole`).
+    nonisolated static func old(_ part: String) -> Bool { name.hasPrefix("old") && name != "old" + part }
+
+    private static var askers: [String: [String]] = [:]
+    /// Who asks: the first few different ways here.
+    static func asked(_ what: String) {
+        guard traces, askers[what, default: []].count < 3 else { return }
+        let stack = Thread.callStackSymbols.dropFirst(2).prefix(14).map { line in
+            String(line.split(separator: " ", omittingEmptySubsequences: true).dropFirst(3).joined(separator: " ").prefix(70))
+        }.joined(separator: " < ")
+        if !askers[what, default: []].contains(stack) { askers[what, default: []].append(stack) }
+    }
+
     static func gaps() -> String {
-        let found = calls.indices.dropFirst().filter { calls[$0].at - calls[$0 - 1].at > 0.8 }.suffix(12)
-        return "\(calls.count) calls; " + found.map { next in
-            let before = calls[max(next - 3, 0)..<next].map { $0.what }.joined(separator: ", ")
-            return "[\(before)] \(String(format: "%.1f", calls[next].at - calls[next - 1].at)) s [\(calls[next].what)]"
-        }.joined(separator: " ")
+        let long = calls.indices.dropFirst().count { calls[$0].at - calls[$0 - 1].at > 0.8 }
+        return "\(calls.count) calls, \(long) silences" + askers.sorted { $0.key < $1.key }.map { what, stacks in
+            " ## \(what): " + stacks.joined(separator: " || ")
+        }.joined()
     }
 
     static func start(table: AnyClass, cell: AnyClass) {

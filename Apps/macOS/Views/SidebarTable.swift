@@ -261,6 +261,8 @@ struct SidebarTable: NSViewRepresentable {
             return cell
         }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { LineRow() }
+
         func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
             if SidebarTrial.name == "rowlabel" { rowView.setAccessibilityLabel("ROW") }
         }
@@ -505,7 +507,7 @@ extension SidebarTable.Coordinator {
                 voice.value = part.label
             } else {
                 voice.label = part.label
-                voice.value = id == "sidebar.switchSpace" && UITestRotor.probes ? (SidebarTrial.traces ? SidebarTrial.gaps() : UITestRotor.shared.result) : part.value
+                voice.value = id == "sidebar.switchSpace" && UITestRotor.probes ? UITestRotor.shared.shown : part.value
                 voice.enabled = part.enabled
                 voice.press = part.press
             }
@@ -620,10 +622,10 @@ private final class LineTable: NSTableView {
     override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { SidebarTrial.name == "norotors" ? [] : rotors }
     // Not a table to VoiceOver, whose rows and cells would be the views: a list of tabs.
     override func accessibilityRole() -> NSAccessibility.Role? {
-        SidebarTrial.name == "old" ? super.accessibilityRole() : .group
+        SidebarTrial.old("role") ? super.accessibilityRole() : .group
     }
     override func accessibilityChildren() -> [Any]? {
-        if SidebarTrial.name == "old" { return super.accessibilityChildren() }
+        if SidebarTrial.old("kids") { return super.accessibilityChildren() }
         SidebarTrial.note("children", "table")
         if SidebarTrial.name == "nokids" { return [] }
         guard let list else { return nil }
@@ -636,9 +638,17 @@ private final class LineTable: NSTableView {
         }
         return all
     }
+    nonisolated override func accessibilityCell(forColumn column: Int, row: Int) -> Any? {
+        nonisolated(unsafe) var found: Any?
+        MainActor.assumeIsolated {
+            SidebarTrial.asked("table's cell")
+            found = SidebarTrial.name == "rowgone" ? nil : super.accessibilityCell(forColumn: column, row: row)
+        }
+        return found
+    }
     /// The table's own rows and columns are only how it draws: offered too, each is an element without a name.
     nonisolated override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        SidebarTrial.name != "old" && SidebarTrial.name != "allselectors" && Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
+        !SidebarTrial.old("selectors") && SidebarTrial.name != "allselectors" && Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
     }
     nonisolated private static let drawing: Set<String> = [
         "accessibilityRows", "accessibilityVisibleRows", "accessibilitySelectedRows", "accessibilityColumns",
@@ -647,10 +657,37 @@ private final class LineTable: NSTableView {
         "accessibilityRowCount", "accessibilityColumnCount",
     ]
     nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        if SidebarTrial.name == "old" || SidebarTrial.name == "nohit" { return super.accessibilityHitTest(point) }
+        if SidebarTrial.old("hit") || SidebarTrial.name == "nohit" { return super.accessibilityHitTest(point) }
         nonisolated(unsafe) var found: Any?
         MainActor.assumeIsolated { SidebarTrial.note("hit \(point)", "table"); found = list?.hit(point) ?? self }
         return found
+    }
+}
+
+/// Diagnostic: says who asks a row view, and with `rowoff` and `rowgone` is not there to accessibility.
+private final class LineRow: NSTableRowView {
+    private var off: Bool { ["rowoff", "rowgone"].contains(SidebarTrial.name) }
+
+    override func isAccessibilityElement() -> Bool {
+        SidebarTrial.asked("row is element")
+        return off ? false : super.isAccessibilityElement()
+    }
+    nonisolated override func isAccessibilityHidden() -> Bool {
+        MainActor.assumeIsolated { off ? true : super.isAccessibilityHidden() }
+    }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        SidebarTrial.asked("row role")
+        return super.accessibilityRole()
+    }
+    nonisolated override func accessibilityLabel() -> String? {
+        MainActor.assumeIsolated {
+            SidebarTrial.asked("row label")
+            return super.accessibilityLabel()
+        }
+    }
+    override func accessibilityChildren() -> [Any]? {
+        SidebarTrial.asked("row children")
+        return off ? [] : super.accessibilityChildren()
     }
 }
 
@@ -673,10 +710,22 @@ private final class LineCell: NSHostingView<SidebarLineView> {
 
     // The table speaks for its lines.
     override func isAccessibilityElement() -> Bool {
-        SidebarTrial.name == "old" ? super.isAccessibilityElement() : false
+        SidebarTrial.asked("cell is element")
+        return SidebarTrial.old("cell") ? super.isAccessibilityElement() : false
+    }
+    nonisolated override func accessibilityLabel() -> String? {
+        MainActor.assumeIsolated {
+            SidebarTrial.asked("cell label")
+            return super.accessibilityLabel()
+        }
+    }
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        SidebarTrial.asked("cell role")
+        return super.accessibilityRole()
     }
     override func accessibilityChildren() -> [Any]? {
-        SidebarTrial.name == "old" ? super.accessibilityChildren() : nil
+        SidebarTrial.asked("cell children")
+        return SidebarTrial.old("cell") ? super.accessibilityChildren() : nil
     }
     func show(_ content: SidebarLineView) { rootView = content }
 }
@@ -700,7 +749,7 @@ struct SidebarLineView: View {
                 .environment(browser)
                 .environment(drag)
                 // The table speaks for the line. Its own elements, in no list, were still found, without a name.
-                .accessibilityHidden(SidebarTrial.name != "shown" && SidebarTrial.name != "old")
+                .accessibilityHidden(SidebarTrial.name != "shown" && !SidebarTrial.old("view"))
                 .coordinateSpace(.named(LinePlace.space))
                 .environment(\.linePlace, LinePlace(parts: parts, line: line.id))
                 .environment(\.colorScheme, looks.scheme)
