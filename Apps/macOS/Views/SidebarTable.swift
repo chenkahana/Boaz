@@ -528,6 +528,15 @@ extension SidebarTable.Coordinator {
         return voice
     }
 
+    /// What a line's own view is called.
+    fileprivate func name(of line: SidebarLine) -> String {
+        switch line.kind {
+        case .today: "Today"
+        case .slot, .gap: "Drop here"
+        case .header, .item: voice(of: .line(line.id))?.label ?? ""
+        }
+    }
+
     fileprivate func bringIntoView(_ key: SidebarElement.Key) {
         if let row = tops.rows[key.line] { table.scrollRowToVisible(row) }
     }
@@ -639,8 +648,20 @@ private final class LineCell: NSHostingView<SidebarLineView> {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    // The table speaks for its lines.
-    override func isAccessibilityElement() -> Bool { false }
+    // The table speaks for its lines (`SidebarElement`), and lists those, not the cells. AppKit keeps a cell element of
+    // its own for every row in view all the same, and accessibility checks find that one: it takes the name of the row's
+    // view, if the view is an element.
+    private var list: SidebarTable.Coordinator? {
+        var view = superview
+        while let next = view, !(next is LineTable) { view = next.superview }
+        return (view as? LineTable)?.list
+    }
+    override func isAccessibilityElement() -> Bool { true }
+    nonisolated override func accessibilityLabel() -> String? {
+        MainActor.assumeIsolated { list?.name(of: line) }
+    }
+    // Not a group: "Work, group" would say it twice.
+    override func accessibilityRole() -> NSAccessibility.Role? { .cell }
     override func accessibilityChildren() -> [Any]? { nil }
     func show(_ content: SidebarLineView) { rootView = content }
 }
