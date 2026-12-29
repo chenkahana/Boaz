@@ -4,9 +4,10 @@ import XCTest
 /// each drag.
 final class SidebarTrialUITests: BoazUITestCase {
     private func trial(_ name: String) {
-        launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestTrial", name, "-BoazUITestTrace", "YES"])
+        launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestTrial", name])
         Thread.sleep(forTimeInterval: 4)
         audit(name, "description", .sufficientElementDescription)
+        audit(name, "all", [.elementDetection, .hitRegion, .sufficientElementDescription, .action, .parentChild])
         let value = sidebar.descendants(matching: .any)["sidebar.switchSpace"].firstMatch
         print("TRIAL \(name) asked: \(value.exists ? "\(value.value ?? "nothing")" : "not there")")
     }
@@ -26,17 +27,10 @@ final class SidebarTrialUITests: BoazUITestCase {
         print("TRIAL \(name) \(kind): unnamed \(count.missing), other \(count.other), \(Date().timeIntervalSince(start)) s")
     }
 
-    func testTrialNow() { trial("now") }
+    func testTrialFixed() { trial("fixed") }
+    func testTrialUnnamed() { trial("unnamed") }
+    func testTrialMixed() { trial("mixed") }
     func testTrialOld() { trial("old") }
-    func testTrialOldrole() { trial("oldrole") }
-    func testTrialOldkids() { trial("oldkids") }
-    func testTrialOldselectors() { trial("oldselectors") }
-    func testTrialOldhit() { trial("oldhit") }
-    func testTrialOldcell() { trial("oldcell") }
-    func testTrialOldview() { trial("oldview") }
-    func testTrialRowoff() { trial("rowoff") }
-    func testTrialRowgone() { trial("rowgone") }
-    func testTrialNokids() { trial("nokids") }
 
     private func row(_ title: String) -> XCUIElement { sidebar.buttons[title].firstMatch }
     private func point(_ element: XCUIElement, down: CGFloat = 0.5) -> XCUICoordinate {

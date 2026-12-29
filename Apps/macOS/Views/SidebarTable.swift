@@ -261,7 +261,7 @@ struct SidebarTable: NSViewRepresentable {
             return cell
         }
 
-        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { LineRow() }
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { SidebarTrial.traces ? LineRow() : nil }
 
         func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
             if SidebarTrial.name == "rowlabel" { rowView.setAccessibilityLabel("ROW") }
@@ -554,6 +554,24 @@ extension SidebarTable.Coordinator {
         return children().compactMap { stocks[$0.key] }
     }
 
+    /// What a line's own view is called.
+    fileprivate func name(of line: SidebarLine) -> String {
+        switch line.kind {
+        case .today: "Today"
+        case .slot, .gap: "Drop here"
+        case .header, .item: voice(of: .line(line.id))?.label ?? ""
+        }
+    }
+
+    /// Diagnostic: the lines in view as their own views.
+    fileprivate func mixed() -> [Any] {
+        children().map { element in
+            guard case .line(let id) = element.key, let row = tops.rows[id],
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? LineCell else { return element }
+            return cell
+        }
+    }
+
     fileprivate func bringIntoView(_ key: SidebarElement.Key) {
         if let row = tops.rows[key.line] { table.scrollRowToVisible(row) }
     }
@@ -630,6 +648,7 @@ private final class LineTable: NSTableView {
         if SidebarTrial.name == "nokids" { return [] }
         guard let list else { return nil }
         if SidebarTrial.name == "stock" { return list.stock() }
+        if SidebarTrial.name == "mixed" { return list.mixed() }
         var all: [Any] = list.children()
         if SidebarTrial.name == "noparts" { all = list.children().filter { if case .part = $0.key { false } else { true } } }
         if let menu = list.openMenu { all.append(menu) }
@@ -708,24 +727,24 @@ private final class LineCell: NSHostingView<SidebarLineView> {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    // The table speaks for its lines.
+    // The table speaks for its lines (`SidebarElement`), and lists those, not the cells. AppKit keeps a cell element of
+    // its own for every row all the same, and offers that one, without a name, unless the row's view is an element.
+    private var list: SidebarTable.Coordinator? {
+        var view = superview
+        while let next = view, !(next is LineTable) { view = next.superview }
+        return (view as? LineTable)?.list
+    }
     override func isAccessibilityElement() -> Bool {
-        SidebarTrial.asked("cell is element")
-        return SidebarTrial.old("cell") ? super.isAccessibilityElement() : false
+        SidebarTrial.name == "unnamed" ? false : SidebarTrial.old("cell") ? super.isAccessibilityElement() : true
     }
     nonisolated override func accessibilityLabel() -> String? {
-        MainActor.assumeIsolated {
-            SidebarTrial.asked("cell label")
-            return super.accessibilityLabel()
-        }
+        MainActor.assumeIsolated { list?.name(of: line) }
     }
     override func accessibilityRole() -> NSAccessibility.Role? {
-        SidebarTrial.asked("cell role")
-        return super.accessibilityRole()
+        SidebarTrial.old("cell") ? super.accessibilityRole() : .group
     }
     override func accessibilityChildren() -> [Any]? {
-        SidebarTrial.asked("cell children")
-        return SidebarTrial.old("cell") ? super.accessibilityChildren() : nil
+        SidebarTrial.old("cell") ? super.accessibilityChildren() : nil
     }
     func show(_ content: SidebarLineView) { rootView = content }
 }
