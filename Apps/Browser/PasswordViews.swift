@@ -105,12 +105,15 @@ struct SavePasswordPrompt: View {
     }
 }
 
-/// Settings › Passwords: the saved sign-ins, shown once the user authenticates, with import from another browser.
+/// Settings › Passwords: the saved sign-ins, shown once the user authenticates, with import from another browser. Each
+/// password asks again (`PasswordGate`), and the page locks when it's left alone or the app is left. Importing only
+/// adds passwords, so it needs no unlocking.
 struct PasswordsSettings: View {
     /// Signed out of iCloud on this device, so new passwords can't sync (`LibrarySync.Status.signedOut`).
     var signedOutOfICloud = false
 
     @State private var unlocked = false
+    @State private var gate = PasswordGate(owner: PasswordAutofill.DeviceOwner())
     @State private var search = ""
     @State private var revealed: (id: SavedPassword.ID, password: String)?
     @Environment(\.accessibilityReduceMotion) private var reduceImportMotion
@@ -132,15 +135,15 @@ struct PasswordsSettings: View {
             #if AUTOFILL_EXTENSION
             AutoFillSection()
             #endif
+            Section {
+                PasswordImportPill(phase: importPhase, fileName: importFileName,
+                                   choose: { importing = true }, dropFile: { startImport($0) },
+                                   cancel: { importTask?.cancel() })
+                if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
+            } footer: {
+                Text("Export your passwords as a CSV file from Chrome, Edge, Brave, Arc, Firefox, Safari or the Passwords app, then choose it here. The file isn't encrypted: delete it once it's imported.")
+            }
             if unlocked {
-                Section {
-                    PasswordImportPill(phase: importPhase, fileName: importFileName,
-                                       choose: { importing = true }, dropFile: { startImport($0) },
-                                       cancel: { importTask?.cancel() })
-                    if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
-                } footer: {
-                    Text("Export your passwords as a CSV file from Chrome, Edge, Brave, Arc, Firefox, Safari or the Passwords app, then choose it here. The file isn't encrypted: delete it once it's imported.")
-                }
                 Section {
                     #if os(macOS)
                     TextField("Search", text: $search)
@@ -153,6 +156,7 @@ struct PasswordsSettings: View {
                 } header: {
                     Text("Saved Passwords")
                 } footer: {
+                    if noPasscode { noPasscodeNote }
                     syncFooter
                 }
             } else {
@@ -160,6 +164,7 @@ struct PasswordsSettings: View {
                     Label("Passwords are locked", systemImage: "lock.fill")
                     Button("Unlock…") { Task { await unlock() } }
                 } footer: {
+                    if noPasscode { noPasscodeNote }
                     #if AUTOFILL_EXTENSION
                     Text("Boaz offers saved passwords on the sites they belong to. To use them in other apps, turn on Use Boaz Passwords in Other Apps.")
                     #else
@@ -184,15 +189,51 @@ struct PasswordsSettings: View {
         .fileImporter(isPresented: $importing, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             if case .success(let url) = result { _ = startImport(url) }
             else if case .failure(let error as CocoaError) = result, error.code == .userCancelled { }
-            else if unlocked, importTask == nil { importPhase = .result(.unreadableFile) }
+            else if importTask == nil { importPhase = .result(.unreadableFile) }
         }
         // Not under UI tests (`-BoazUITest YES`): a system authentication prompt would wait for whoever is at the Mac.
         .task { if !UserDefaults.standard.bool(forKey: "BoazUITest") { await unlock() } }
         .onDisappear {
             importTask?.cancel()
-            unlocked = false
-            revealed = nil
+            lock()
         }
+        .onReceive(NotificationCenter.default.publisher(for: Self.appLeft)) { _ in
+            // On the Mac the Touch ID prompt itself takes the front.
+            if !gate.isAsking { lock() }
+        }
+        .onChange(of: search) { gate.touch() }
+        .onScrollPhaseChange { _, _ in gate.touch() }
+        #if os(macOS)
+        .onContinuousHover { _ in gate.touch() }
+        #endif
+        .task(id: unlocked) {
+            while unlocked, !Task.isCancelled {
+                guard gate.timeLeft > 0 else { return lock() }
+                try? await Task.sleep(for: .seconds(gate.timeLeft))
+            }
+        }
+    }
+
+    #if os(iOS)
+    private static let appLeft = UIApplication.didEnterBackgroundNotification
+    #else
+    private static let appLeft = NSApplication.didResignActiveNotification
+    #endif
+
+    private func lock() {
+        gate.lock()
+        unlocked = false
+        revealed = nil
+    }
+
+    private var noPasscode: Bool { PasswordAutofill.hasNoPasscode }
+
+    private var noPasscodeNote: Text {
+        #if os(iOS)
+        Text("This iPhone has no passcode, so nothing protects your saved passwords here. Set one in the Settings app.")
+        #else
+        Text("Your Mac account has no password, so nothing protects your saved passwords here. Set one in System Settings.")
+        #endif
     }
 
     /// Boaz can't see whether iCloud Keychain is on, so it states the rule instead of a status.
@@ -226,8 +267,8 @@ struct PasswordsSettings: View {
             Button {
                 if revealed?.id == entry.id {
                     revealed = nil
-                } else if let password = try? SavedPasswords.password(for: entry) {
-                    revealed = (entry.id, password)
+                } else {
+                    Task { await reveal(entry) }
                 }
             } label: {
                 Image(systemName: revealed?.id == entry.id ? "eye.slash" : "eye")
@@ -243,9 +284,14 @@ struct PasswordsSettings: View {
     }
 
     private func unlock() async {
-        guard !unlocked else { return }
-        unlocked = await PasswordAutofill.authenticate("show your saved passwords")
-        if unlocked { autofill.reload() }
+        guard !unlocked, await gate.open() else { return }
+        unlocked = true
+        autofill.reload()
+    }
+
+    private func reveal(_ entry: SavedPassword) async {
+        guard await gate.reveal(entry), unlocked, let password = try? SavedPasswords.password(for: entry) else { return }
+        revealed = (entry.id, password)
     }
 
     private func confirmDelete(_ entry: SavedPassword) {
@@ -264,7 +310,7 @@ struct PasswordsSettings: View {
 
     @discardableResult
     private func startImport(_ url: URL) -> Bool {
-        guard unlocked, importTask == nil, url.isFileURL else { return false }
+        guard importTask == nil, url.isFileURL else { return false }
         guard ["csv", "txt"].contains(url.pathExtension.lowercased()) else {
             importPhase = .result(.unreadableFile)
             return false

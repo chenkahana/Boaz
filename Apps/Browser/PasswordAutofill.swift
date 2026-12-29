@@ -110,6 +110,17 @@ import WebKit
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) == true
     }
 
+    /// Nothing guards a saved password on this device: it has no passcode to ask for.
+    static var hasNoPasscode: Bool {
+        var error: NSError?
+        return !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+            && (error as? LAError)?.code == .passcodeNotSet
+    }
+
+    struct DeviceOwner: DeviceOwnerAuthenticating {
+        func authenticate(_ reason: String) async -> Bool { await PasswordAutofill.authenticate(reason) }
+    }
+
     // MARK: Messages
 
     private func receive(_ body: [String: Any], from origin: WKSecurityOrigin, tabID: String, offersToSave: Bool) {
