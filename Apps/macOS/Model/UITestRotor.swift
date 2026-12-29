@@ -9,7 +9,7 @@ import AppKit
     static let names = UITestMode.isActive && UserDefaults.standard.bool(forKey: "BoazUITestNames")
     /// `-BoazUITestClicks YES`: what each right click landed on.
     static let clicks = UITestMode.isActive && UserDefaults.standard.bool(forKey: "BoazUITestClicks")
-    static let probes = name != nil || names || clicks
+    static let probes = name != nil || names || clicks || SidebarTrial.traces
     private(set) var result = ""
     private var monitor: Any?
 

@@ -121,6 +121,7 @@ struct SidebarTable: NSViewRepresentable {
         private let drag: TileDrag
         fileprivate var lines: [SidebarLine] = []
         fileprivate var elements: [SidebarElement.Key: SidebarElement] = [:]
+        fileprivate var stocks: [SidebarElement.Key: NSAccessibilityElement] = [:]
         /// A line's menu while it's open. AppKit hangs it under the row's own view, which accessibility doesn't see.
         fileprivate var openMenu: NSMenu?
         /// The lines, and the room under them.
@@ -366,10 +367,13 @@ private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessi
     nonisolated override init() { fatalError("init() has not been implemented") }
 
     /// AppKit declares some of these for the main actor and some for none; it asks all of them there.
-    nonisolated private func answer<Answer>(_ work: @MainActor (SidebarElement) -> Answer) -> Answer {
+    nonisolated private func answer<Answer>(_ call: String = #function, _ work: @MainActor (SidebarElement) -> Answer) -> Answer {
         nonisolated(unsafe) let element = self
         nonisolated(unsafe) var answer: Answer?
-        MainActor.assumeIsolated { answer = work(element) }
+        MainActor.assumeIsolated {
+            SidebarTrial.note(call, "\(element.key)")
+            answer = work(element)
+        }
         return answer!
     }
 
@@ -395,7 +399,7 @@ private final class SidebarElement: NSAccessibilityElement, @MainActor NSAccessi
 
     nonisolated override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         answer { element in
-            element.voice?.actions.map { action in
+            SidebarTrial.name == "noactions" ? nil : element.voice?.actions.map { action in
                 NSAccessibilityCustomAction(name: action.name) {
                     action.run()
                     return true
@@ -472,7 +476,7 @@ extension SidebarTable.Coordinator {
     }
 
     fileprivate func children(of key: SidebarElement.Key) -> [SidebarElement] {
-        key == .line(SidebarLine.headerID) ? partElements(of: SidebarLine.headerID) : []
+        key == .line(SidebarLine.headerID) && SidebarTrial.name != "noparts" ? partElements(of: SidebarLine.headerID) : []
     }
 
     fileprivate func parent(of key: SidebarElement.Key) -> Any {
@@ -501,7 +505,7 @@ extension SidebarTable.Coordinator {
                 voice.value = part.label
             } else {
                 voice.label = part.label
-                voice.value = id == "sidebar.switchSpace" && UITestRotor.probes ? UITestRotor.shared.result : part.value
+                voice.value = id == "sidebar.switchSpace" && UITestRotor.probes ? (SidebarTrial.traces ? SidebarTrial.gaps() : UITestRotor.shared.result) : part.value
                 voice.enabled = part.enabled
                 voice.press = part.press
             }
@@ -532,6 +536,20 @@ extension SidebarTable.Coordinator {
             }
         }
         return voice
+    }
+
+    /// Diagnostic: the same list in AppKit's own elements, each told what to say.
+    fileprivate func stock() -> [NSAccessibilityElement] {
+        let new = children().filter { stocks[$0.key] == nil }
+        for element in new {
+            let voice = self.voice(of: element.key), plain = NSAccessibilityElement()
+            plain.setAccessibilityRole(voice?.role)
+            plain.setAccessibilityLabel(voice?.label)
+            plain.setAccessibilityParent(table)
+            plain.setAccessibilityFrame(NSAccessibility.screenRect(fromView: table, rect: voice?.frame ?? .zero))
+            stocks[element.key] = plain
+        }
+        return children().compactMap { stocks[$0.key] }
     }
 
     fileprivate func bringIntoView(_ key: SidebarElement.Key) {
@@ -599,16 +617,19 @@ private final class LineTable: NSTableView {
         super.setFrameSize(NSSize(width: newSize.width, height: max(newSize.height, list?.height ?? 0)))
     }
 
-    override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { rotors }
+    override func accessibilityCustomRotors() -> [NSAccessibilityCustomRotor] { SidebarTrial.name == "norotors" ? [] : rotors }
     // Not a table to VoiceOver, whose rows and cells would be the views: a list of tabs.
     override func accessibilityRole() -> NSAccessibility.Role? {
         SidebarTrial.name == "old" ? super.accessibilityRole() : .group
     }
     override func accessibilityChildren() -> [Any]? {
         if SidebarTrial.name == "old" { return super.accessibilityChildren() }
+        SidebarTrial.note("children", "table")
         if SidebarTrial.name == "nokids" { return [] }
         guard let list else { return nil }
+        if SidebarTrial.name == "stock" { return list.stock() }
         var all: [Any] = list.children()
+        if SidebarTrial.name == "noparts" { all = list.children().filter { if case .part = $0.key { false } else { true } } }
         if let menu = list.openMenu { all.append(menu) }
         enumerateAvailableRowViews { row, _ in
             if let popover = (row.view(atColumn: 0) as? LineCell)?.parts.popover, popover.isVisible { all.append(popover) }
@@ -617,7 +638,7 @@ private final class LineTable: NSTableView {
     }
     /// The table's own rows and columns are only how it draws: offered too, each is an element without a name.
     nonisolated override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        SidebarTrial.name != "old" && Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
+        SidebarTrial.name != "old" && SidebarTrial.name != "allselectors" && Self.drawing.contains(NSStringFromSelector(selector)) ? false : super.isAccessibilitySelectorAllowed(selector)
     }
     nonisolated private static let drawing: Set<String> = [
         "accessibilityRows", "accessibilityVisibleRows", "accessibilitySelectedRows", "accessibilityColumns",
@@ -626,9 +647,9 @@ private final class LineTable: NSTableView {
         "accessibilityRowCount", "accessibilityColumnCount",
     ]
     nonisolated override func accessibilityHitTest(_ point: NSPoint) -> Any? {
-        if SidebarTrial.name == "old" { return super.accessibilityHitTest(point) }
+        if SidebarTrial.name == "old" || SidebarTrial.name == "nohit" { return super.accessibilityHitTest(point) }
         nonisolated(unsafe) var found: Any?
-        MainActor.assumeIsolated { found = list?.hit(point) ?? self }
+        MainActor.assumeIsolated { SidebarTrial.note("hit \(point)", "table"); found = list?.hit(point) ?? self }
         return found
     }
 }

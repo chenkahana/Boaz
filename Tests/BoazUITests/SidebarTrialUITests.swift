@@ -4,13 +4,11 @@ import XCTest
 /// each drag.
 final class SidebarTrialUITests: BoazUITestCase {
     private func trial(_ name: String) {
-        launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestTrial", name])
-        XCTAssertTrue(row("Today Tab").waitForExistence(timeout: 10))
-        point(row("Today Tab")).click()
-        XCTAssertTrue(mainWindow.webViews.firstMatch.waitForExistence(timeout: 10))
-        let every: XCUIAccessibilityAuditType = [.elementDetection, .hitRegion, .sufficientElementDescription, .action, .parentChild]
+        launch(arguments: ["-BoazUITestWindowSize", "720x460", "-BoazUITestTrial", name, "-BoazUITestTrace", "YES"])
+        Thread.sleep(forTimeInterval: 4)
         audit(name, "description", .sufficientElementDescription)
-        audit(name, "all", every)
+        let value = sidebar.descendants(matching: .any)["sidebar.switchSpace"].firstMatch
+        print("TRIAL \(name) asked: \(value.exists ? "\(value.value ?? "nothing")" : "not there")")
     }
 
     private final class Count: @unchecked Sendable { var missing = 0, other = 0 }
@@ -29,8 +27,13 @@ final class SidebarTrialUITests: BoazUITestCase {
 
     func testTrialNow() { trial("now") }
     func testTrialOld() { trial("old") }
-    func testTrialShown() { trial("shown") }
-    func testTrialCellHidden() { trial("cellhidden") }
+    func testTrialNokids() { trial("nokids") }
+    func testTrialNoparts() { trial("noparts") }
+    func testTrialNorotors() { trial("norotors") }
+    func testTrialNoactions() { trial("noactions") }
+    func testTrialAllselectors() { trial("allselectors") }
+    func testTrialNohit() { trial("nohit") }
+    func testTrialStock() { trial("stock") }
 
     private func row(_ title: String) -> XCUIElement { sidebar.buttons[title].firstMatch }
     private func point(_ element: XCUIElement, down: CGFloat = 0.5) -> XCUICoordinate {
