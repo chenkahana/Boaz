@@ -6,6 +6,10 @@ All notable changes to Boaz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Mac: Saving a password no longer asks for Touch ID. Filling a saved password still does.
+
 ### Fixed
 
 - Mac: Switching quickly between tabs, or opening several at once, no longer sends you back to a tab you just left.

@@ -55,8 +55,7 @@ final class ChromiumPasswordSave {
             let response = await prompt.beginSheetModal(for: window)
             guard response == .alertFirstButtonReturn, !Task.isCancelled,
                   self.isCurrent(current, page: page) else { return }
-            guard await PasswordAutofill.authenticate("save your password for \(entry.site)"),
-                  !Task.isCancelled, self.isCurrent(current, page: page) else { return }
+            // Saving is free: the sheet is the only question. Reading a saved password back is what needs Touch ID.
             do {
                 let valid = try await page.executeTrusted(on: target, function: "() => true", arguments: [:])
                 guard valid == .bool(true), !Task.isCancelled,

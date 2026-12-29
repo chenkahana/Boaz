@@ -696,7 +696,7 @@ def passwords(run):
     run.check(any(e['path'] == '/signed-in' and e['time'] >= since for e in run.logged()), 'the login form submitted')
     if shown:
         run.note('P3 probe: Boaz offered to save the sign-in on this runner, so the offer (and none in private) is '
-                 'automated. Saving needs Touch ID or the login password, so Save, fill and iCloud sync stay manual.')
+                 'automated. Saving is free; fill needs Touch ID or the login password. Save, fill and iCloud sync stay manual.')
     else:
         run.note('P3 probe: no save offer on this runner, so P3 stays manual.')
     quit_app(run, 'passwords')
