@@ -57,8 +57,8 @@ jobs:
 
       - name: Compare the stacks
         run: |
-          only=""
-          chosen="SidebarTrialUITests LongSidebarUITests TabGroupUITests ScreenTests/testMainWindowAtMinimumSize LiveFolderUITests/testChangeIconOpensThePicker TabDragUITests"
+          only="-test-iterations 6"
+          chosen="LongSidebarUITests/testEveryTabIsListedAndNamedInViewOrNot LongSidebarUITests/testTheLowestTabInViewHasItsMenu TabGroupUITests/testCreateCollapseRelaunchUngroupArchive TabDragUITests/testTheGapShowsWhereATabLands ScreenTests/testMainWindowAtMinimumSize"
           for t in $chosen; do
             only="$only -only-testing:BoazUITests/$t"
           done

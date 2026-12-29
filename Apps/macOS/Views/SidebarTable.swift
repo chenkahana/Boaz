@@ -741,7 +741,7 @@ private final class LineCell: NSHostingView<SidebarLineView> {
         MainActor.assumeIsolated { list?.name(of: line) }
     }
     override func accessibilityRole() -> NSAccessibility.Role? {
-        SidebarTrial.old("cell") ? super.accessibilityRole() : .group
+        SidebarTrial.old("cell") ? super.accessibilityRole() : .cell
     }
     override func accessibilityChildren() -> [Any]? {
         SidebarTrial.old("cell") ? super.accessibilityChildren() : nil
