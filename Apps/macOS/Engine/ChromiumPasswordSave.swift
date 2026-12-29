@@ -34,9 +34,10 @@ final class ChromiumPasswordSave {
         self.window = window
         let current = generation
         let prompt = NSAlert()
-        prompt.messageText = "Save the password for \(entry.site)?"
+        let isUpdate = (try? SavedPasswords.all())?.contains { $0.id == entry.id } ?? false
+        prompt.messageText = isUpdate ? "Update the password for \(entry.site)?" : "Save the password for \(entry.site)?"
         prompt.informativeText = "Boaz keeps it in your iCloud Keychain and offers it when you sign in again."
-        prompt.addButton(withTitle: "Save Password")
+        prompt.addButton(withTitle: isUpdate ? "Update Password" : "Save Password")
         prompt.addButton(withTitle: "Not Now")
         alert = prompt
         task = Task { @MainActor [weak self] in
