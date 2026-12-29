@@ -42,8 +42,8 @@ public final class PasswordGate {
         return true
     }
 
-    /// The page was used.
-    public func touch() { used = now() }
+    /// The page was used. Too late once its time is up: it locks.
+    public func touch() { if timeLeft > 0 { used = now() } }
 
     /// Until the page locks by itself. Zero or less: now.
     public var timeLeft: TimeInterval { used.addingTimeInterval(Self.idle).timeIntervalSince(now()) }
@@ -60,7 +60,7 @@ public final class PasswordGate {
         let allowed = await owner.authenticate(reason)
         isAsking = false
         guard allowed, locks == before else { return false }
-        touch()
+        used = now()
         return true
     }
 }

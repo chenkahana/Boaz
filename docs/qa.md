@@ -118,7 +118,10 @@ and error states look intentional. Check RTL text too (for example ynet.co.il).
   actual password export for screenshots. Check picker on Mac and iPhone, and file drop on Mac: enter/leave,
   read, measured row progress, done, unsupported file, and cancellation before and after the first write.
   Previously saved rows must be reported, never rolled back silently. Repeat with VoiceOver and Reduce Motion;
-  the form must remain locked until the existing authentication succeeds.
+  importing works while the page is locked, and shows no saved sign-in.
+- [ ] **Settings › Passwords locks:** unlock, show a password, then each of: leave Boaz; leave it while Touch ID or Face
+  ID asks for a second password; close the window (⌘W) and open it again; leave the page alone for two minutes. Each
+  time the page is locked and no password shows.
 - [ ] **Mac iCloud push (#210):** use a signed Chromium candidate, with the Mac already active and the same
   iCloud account on a test iPhone. Verify the `cloud-push` log reports a registration request and result, then
   a received CloudKit push when changing a synced tab. Check that the change arrives before the 120-second

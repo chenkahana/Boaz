@@ -8,11 +8,11 @@ struct PasswordGateTests {
     @MainActor private final class Owner: DeviceOwnerAuthenticating {
         var answer = true
         var asked: [String] = []
-        var meanwhile: () -> Void = {}
+        var meanwhile: () async -> Void = {}
 
         func authenticate(_ reason: String) async -> Bool {
             asked.append(reason)
-            meanwhile()
+            await meanwhile()
             return answer
         }
     }
@@ -93,12 +93,18 @@ struct PasswordGateTests {
         #expect(gate.timeLeft == 1)
         clock.now += 1
         #expect(gate.timeLeft == 0)
+        gate.touch()
+        #expect(gate.timeLeft == 0)
     }
 
     @Test("One prompt at a time")
     func oneAtATime() async {
-        owner.meanwhile = { [gate] in #expect(gate.isAsking) }
+        owner.meanwhile = { [gate, other] in
+            #expect(gate.isAsking)
+            #expect(await !gate.reveal(other))
+        }
         #expect(await gate.open())
+        #expect(owner.asked.count == 1)
         #expect(!gate.isAsking)
     }
 }

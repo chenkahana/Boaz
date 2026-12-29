@@ -10,6 +10,7 @@ All notable changes to Boaz are recorded here. The format follows
 
 - Settings › Passwords asks for Touch ID, Face ID or your passcode each time you show a password. The same password can be
   shown again for a minute. The page locks after two minutes unused, or when you leave Boaz.
+  Importing passwords no longer needs unlocking.
 - Settings › Passwords says so when the device has no passcode to protect your passwords.
 
 ### Fixed

@@ -117,8 +117,8 @@ import WebKit
             && (error as? LAError)?.code == .passcodeNotSet
     }
 
-    struct DeviceOwner: DeviceOwnerAuthenticating {
-        func authenticate(_ reason: String) async -> Bool { await PasswordAutofill.authenticate(reason) }
+    nonisolated struct DeviceOwner: DeviceOwnerAuthenticating {
+        @MainActor func authenticate(_ reason: String) async -> Bool { await PasswordAutofill.authenticate(reason) }
     }
 
     // MARK: Messages

@@ -114,6 +114,10 @@ struct PasswordsSettings: View {
 
     @State private var unlocked = false
     @State private var gate = PasswordGate(owner: PasswordAutofill.DeviceOwner())
+    @State private var noPasscode = PasswordAutofill.hasNoPasscode
+    #if os(macOS)
+    @State private var window: NSWindow?
+    #endif
     @State private var search = ""
     @State private var revealed: (id: SavedPassword.ID, password: String)?
     @Environment(\.accessibilityReduceMotion) private var reduceImportMotion
@@ -156,20 +160,24 @@ struct PasswordsSettings: View {
                 } header: {
                     Text("Saved Passwords")
                 } footer: {
-                    if noPasscode { noPasscodeNote }
-                    syncFooter
+                    VStack(alignment: .leading, spacing: 8) {
+                        if noPasscode { noPasscodeNote }
+                        syncFooter
+                    }
                 }
             } else {
                 Section {
                     Label("Passwords are locked", systemImage: "lock.fill")
                     Button("Unlock…") { Task { await unlock() } }
                 } footer: {
-                    if noPasscode { noPasscodeNote }
-                    #if AUTOFILL_EXTENSION
-                    Text("Boaz offers saved passwords on the sites they belong to. To use them in other apps, turn on Use Boaz Passwords in Other Apps.")
-                    #else
-                    Text("Boaz offers saved passwords on the sites they belong to.")
-                    #endif
+                    VStack(alignment: .leading, spacing: 8) {
+                        if noPasscode { noPasscodeNote }
+                        #if AUTOFILL_EXTENSION
+                        Text("Boaz offers saved passwords on the sites they belong to. To use them in other apps, turn on Use Boaz Passwords in Other Apps.")
+                        #else
+                        Text("Boaz offers saved passwords on the sites they belong to.")
+                        #endif
+                    }
                 }
             }
         }
@@ -198,13 +206,22 @@ struct PasswordsSettings: View {
             lock()
         }
         .onReceive(NotificationCenter.default.publisher(for: Self.appLeft)) { _ in
-            // On the Mac the Touch ID prompt itself takes the front.
-            if !gate.isAsking { lock() }
+            #if os(macOS)
+            // The Touch ID prompt itself takes the front: `isBack` looks again once it's gone.
+            if gate.isAsking { return }
+            #endif
+            lock()
         }
+        .onReceive(NotificationCenter.default.publisher(for: Self.appBack)) { _ in noPasscode = PasswordAutofill.hasNoPasscode }
         .onChange(of: search) { gate.touch() }
         .onScrollPhaseChange { _, _ in gate.touch() }
         #if os(macOS)
         .onContinuousHover { _ in gate.touch() }
+        // A closed window's views can stay, unlocked, for the next time it opens.
+        .background { WindowAccessor { if window !== $0 { window = $0 } } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if let closing = note.object as? NSWindow, closing === window { lock() }
+        }
         #endif
         .task(id: unlocked) {
             while unlocked, !Task.isCancelled {
@@ -216,17 +233,29 @@ struct PasswordsSettings: View {
 
     #if os(iOS)
     private static let appLeft = UIApplication.didEnterBackgroundNotification
+    private static let appBack = UIApplication.didBecomeActiveNotification
     #else
     private static let appLeft = NSApplication.didResignActiveNotification
+    private static let appBack = NSApplication.didBecomeActiveNotification
     #endif
 
     private func lock() {
         gate.lock()
         unlocked = false
         revealed = nil
+        confirmingDelete = false
     }
 
-    private var noPasscode: Bool { PasswordAutofill.hasNoPasscode }
+    /// Whether Boaz is in front after a prompt. Left during it, the page locks instead of opening.
+    private func isBack() async -> Bool {
+        #if os(macOS)
+        for _ in 0..<10 where !NSApp.isActive { try? await Task.sleep(for: .milliseconds(100)) }
+        if !NSApp.isActive { lock() }
+        return NSApp.isActive
+        #else
+        return true
+        #endif
+    }
 
     private var noPasscodeNote: Text {
         #if os(iOS)
@@ -284,13 +313,16 @@ struct PasswordsSettings: View {
     }
 
     private func unlock() async {
-        guard !unlocked, await gate.open() else { return }
+        guard !unlocked else { return }
+        let allowed = await gate.open()
+        guard await isBack(), allowed else { return }
         unlocked = true
         autofill.reload()
     }
 
     private func reveal(_ entry: SavedPassword) async {
-        guard await gate.reveal(entry), unlocked, let password = try? SavedPasswords.password(for: entry) else { return }
+        let allowed = await gate.reveal(entry)
+        guard await isBack(), allowed, unlocked, let password = try? SavedPasswords.password(for: entry) else { return }
         revealed = (entry.id, password)
     }
 
