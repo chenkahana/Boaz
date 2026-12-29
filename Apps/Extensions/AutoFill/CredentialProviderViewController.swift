@@ -55,15 +55,15 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
                 cancel(.credentialIdentityNotFound)
                 return
             }
-            guard await DeviceOwner.authenticate("fill your password for \(entry.site)") else {
-                cancel(.userCanceled)
-                return
-            }
-            guard let password = try? SavedPasswords.password(for: entry) else {
+            do {
+                guard let password = try await PasswordAccess(owner: DeviceOwner()).fill(entry) else {
+                    cancel(.userCanceled)
+                    return
+                }
+                model.fill(entry, password)
+            } catch {
                 cancel(.credentialIdentityNotFound)
-                return
             }
-            model.fill(entry, password)
         }
     }
 
@@ -80,8 +80,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
 
 /// Touch ID, Face ID or the device's passcode, as in the app (`PasswordAutofill.authenticate`). A device with no
 /// passcode has nothing to ask for.
-enum DeviceOwner {
-    static func authenticate(_ reason: String) async -> Bool {
+nonisolated struct DeviceOwner: DeviceOwnerAuthenticating {
+    @MainActor func authenticate(_ reason: String) async -> Bool {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {

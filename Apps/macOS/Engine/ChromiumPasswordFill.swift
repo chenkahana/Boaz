@@ -49,10 +49,9 @@ enum ChromiumPasswordFill {
             guard let entry = await choose(entries, site: target.origin.host() ?? "this site", window: window) else { return }
             try Task.checkCancellation()
             guard unchanged() else { report("The page changed. Select the sign-in field and try again."); return }
-            guard await PasswordAutofill.authenticate("fill your password for \(entry.site)") else { return }
+            guard let password = try await PasswordAutofill.access.fill(entry) else { return }
             try Task.checkCancellation()
             guard unchanged() else { report("The page changed. Select the sign-in field and try again."); return }
-            let password = try SavedPasswords.password(for: entry)
             let result = try await page.executeTrusted(on: target, function: """
                 ({key, origin, username, password}) => {
                     const fill = window.__boazManualPasswordFills?.[key];

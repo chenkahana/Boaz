@@ -13,6 +13,7 @@ import SwiftUI
     var urls: [URL] = []
     var search = ""
     private(set) var authenticating = false
+    @ObservationIgnored private var access: PasswordAccess.Unlocked?
 
     @ObservationIgnored var fill: (SavedPassword, String) -> Void = { _, _ in }
     @ObservationIgnored var cancel: () -> Void = {}
@@ -27,7 +28,8 @@ import SwiftUI
         guard !authenticating, case .locked = passwords else { return }
         authenticating = true
         defer { authenticating = false }
-        guard await DeviceOwner.authenticate("show your saved passwords") else { return }
+        guard let access = await PasswordAccess(owner: DeviceOwner()).unlock() else { return }
+        self.access = access
         do {
             let all = try SavedPasswords.all()
             passwords = .unlocked(all)
@@ -38,7 +40,7 @@ import SwiftUI
     }
 
     func pick(_ entry: SavedPassword) {
-        guard let password = try? SavedPasswords.password(for: entry) else {
+        guard let password = try? access?.password(for: entry) else {
             passwords = .unreadable
             return
         }

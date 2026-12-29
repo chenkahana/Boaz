@@ -321,8 +321,8 @@ struct PasswordsSettings: View {
     }
 
     private func reveal(_ entry: SavedPassword) async {
-        let allowed = await gate.reveal(entry)
-        guard await isBack(), allowed, unlocked, let password = try? SavedPasswords.password(for: entry) else { return }
+        let password = try? await gate.reveal(entry)
+        guard await isBack(), unlocked, let password else { return }
         revealed = (entry.id, password)
     }
 

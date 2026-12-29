@@ -72,8 +72,7 @@ import WebKit
     func fill(_ entry: SavedPassword, on page: WebPage) async {
         guard let field else { return }
         hide()
-        guard await Self.authenticate("fill your password for \(entry.site)"),
-              let password = try? SavedPasswords.password(for: entry) else { return }
+        guard let password = try? await Self.access.fill(entry) else { return }
         _ = try? await page.callJavaScript("return window.__boazPasswords?.fill(origin, username, password) ?? false;",
                                            arguments: ["origin": field.origin, "username": entry.username,
                                                        "password": password],
@@ -116,6 +115,8 @@ import WebKit
         return !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
             && (error as? LAError)?.code == .passcodeNotSet
     }
+
+    static let access = PasswordAccess(owner: DeviceOwner())
 
     nonisolated struct DeviceOwner: DeviceOwnerAuthenticating {
         @MainActor func authenticate(_ reason: String) async -> Bool { await PasswordAutofill.authenticate(reason) }
@@ -169,7 +170,7 @@ import WebKit
         lastSubmit = (key, .now)
         if !loaded { reload() }
         let existing = saved.first { $0.id == entry.id }
-        if let existing, (try? SavedPasswords.password(for: existing)) == password { return }
+        if let existing, PasswordAccess.isSaved(password, for: existing) { return }
         offer = SaveOffer(tabID: tabID, entry: entry, password: password, isUpdate: existing != nil)
     }
 

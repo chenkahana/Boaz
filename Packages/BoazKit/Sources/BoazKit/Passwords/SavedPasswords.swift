@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// A site's sign-in that Boaz keeps: who for, and where. The password itself stays in the Keychain until it is asked
-/// for (`SavedPasswords.password(for:)`).
+/// for (`PasswordAccess`).
 public struct SavedPassword: Identifiable, Hashable, Sendable {
     public var host: String
     /// Nil for the scheme's own port.
@@ -77,7 +77,8 @@ public enum SavedPasswords {
         }
     }
 
-    public static func password(for entry: SavedPassword) throws -> String {
+    /// BoazKit's own: the apps read through `PasswordAccess` and `PasswordGate`, which ask first.
+    static func password(for entry: SavedPassword) throws -> String {
         var query = item(entry)
         query[kSecMatchLimit] = kSecMatchLimitOne
         query[kSecReturnData] = true
