@@ -37,7 +37,7 @@ import perf
 COUNTS = (10, 50, 150)
 #: Rounds that must all agree: by chance, six do for one difference in 32.
 ROUNDS = 6
-ROWS_TAKEN = ("launch", *(f"tabs_{count}" for count in COUNTS), "burst", "links", "late", "why", "fetches", "map")
+ROWS_TAKEN = ("links", "launch", *(f"tabs_{count}" for count in COUNTS), "burst", "late", "why", "fetches", "map")
 #: A count and a live page, not timings to compare: the first round is enough.
 ONCE = ("fetches", "map")
 #: Tabs whose pages are loaded and switched between: fewer than the ten pages Boaz keeps running.
@@ -697,7 +697,10 @@ def main() -> None:
 
     try:
         for row in rows:
-            rounds: dict[str, list[dict]] = {arm: [] for arm in arms}
+            # Launch and tabs: only what is out against this branch as it would ship (no signposts), to fit in one job.
+            taking = {"released": (released, []), "pair": (arms["pair"][0], [])} \
+                if "pair" in arms and (row == "launch" or row.startswith("tabs_")) else arms
+            rounds: dict[str, list[dict]] = {arm: [] for arm in taking}
             # One row that can't be measured doesn't lose the others, but the run still fails.
             try:
                 if row == "why":
@@ -717,9 +720,9 @@ def main() -> None:
                                                 f"/tmp/boaz-witness-{os.getpid()}.sock", str(root / "witness.jsonl")],
                                                start_new_session=True)
                 for turn in range(1 if row in ONCE else args.rounds):
-                    order = list(arms)[turn % len(arms):] + list(arms)[:turn % len(arms)]
+                    order = list(taking)[turn % len(taking):] + list(taking)[:turn % len(taking)]
                     for arm in order:
-                        app, options = arms[arm]
+                        app, options = taking[arm]
                         where = root / f"{arm}-{row}-{turn}"
                         where.mkdir(parents=True, exist_ok=True)
                         rounds[arm].append(measure(row, app, where, options, turn == 0))
