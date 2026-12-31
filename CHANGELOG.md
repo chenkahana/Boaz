@@ -6,6 +6,11 @@ All notable changes to Boaz are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Mac: Links that arrive together from another app open together, so the window is ready sooner. A single link opens 0.05
+  seconds later.
+
 ### Fixed
 
 - Mac: Switching quickly between tabs, or opening several at once, no longer sends you back to a tab you just left.
