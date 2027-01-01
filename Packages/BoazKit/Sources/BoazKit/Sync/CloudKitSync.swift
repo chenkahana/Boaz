@@ -223,6 +223,8 @@ public final class CloudKitSync {
                 try? store.setSyncSetting(data.base64EncodedString(), for: BoazStore.directFetchTokenKey)
             }
         }
+        // Everything the server has is here now. A failure leaves the library as it was, so the upload still goes ahead.
+        do { try await store.repairSpaces() } catch { report(error) }
     }
 
     /// After the user deleted Boaz's iCloud data, sync stays off until they ask; this uploads this device's whole
