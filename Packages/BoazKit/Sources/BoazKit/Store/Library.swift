@@ -333,7 +333,8 @@ extension BoazStore {
         }
     }
 
-    static func archive(_ tab: SidebarItem, reason: String, at date: Date, in db: Database) throws -> ArchiveOutcome {
+    static func archive(_ tab: SidebarItem, reason: String, entryID: String = UUID().uuidString, at date: Date,
+                        in db: Database) throws -> ArchiveOutcome {
         // One archive entry is enough.
         guard try SidebarItem.fetchOne(db, key: tab.id)?.deletedAt == nil else { return .alreadyArchived }
         var tab = tab
@@ -341,9 +342,9 @@ extension BoazStore {
         tab.modifiedAt = date
         try tab.save(db)
         guard let url = tab.url else { return .archived(nil) }
-        let item = ArchiveItem(id: UUID().uuidString, profileID: tab.profileID, spaceID: tab.spaceID,
+        let item = ArchiveItem(id: entryID, profileID: tab.profileID, spaceID: tab.spaceID,
                                title: tab.title, url: url, archivedAt: date, reason: reason, modifiedAt: date)
-        try item.insert(db)
+        try item.save(db)
         return .archived(item)
     }
 }

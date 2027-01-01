@@ -235,7 +235,8 @@ struct FolderSyncPass: Sendable {
             if try readPeer(peer, touched: &touched) { outcome.waitingForDownloads = true }
         }
         try store.rebalanceFolderParents(touched)
-        // Remote changes may have queued local edits (rebalancing): send them now rather than next pass.
+        if !outcome.waitingForDownloads { try store.writer.write { db in try BoazStore.repairSpaces(at: .now, in: db) } }
+        // Remote changes may have queued local edits (rebalancing, repairs): send them now rather than next pass.
         try store.flushToFolderLog(device: device) { file in
             try write(try JSONEncoder().encode(file), to: own.appendingPathComponent(Self.logName(file.seq)))
         }

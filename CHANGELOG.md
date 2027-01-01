@@ -9,6 +9,10 @@ All notable changes to Boaz are recorded here. The format follows
 ### Fixed
 
 - Mac: Switching quickly between tabs, or opening several at once, no longer sends you back to a tab you just left.
+- Sync: A tab added to a space you deleted on another device goes to the Archive, instead of being in no space at all.
+- Sync: A space you rename on one device and delete on another comes back with its Pinned and Today sections, so it can
+  hold tabs.
+- Sync: Deleting a different one of your last two spaces on each of two devices keeps one of them.
 
 ## [0.5.31] - 2026-12-27
 

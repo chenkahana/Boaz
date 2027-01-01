@@ -81,6 +81,9 @@ sequenceDiagram
 - **Conflicts.** `SyncMerge` does a per-field three-way merge against the last server copy (`SyncRecordMeta`). A field
   changed on one side keeps that change; a field changed on both sides goes to the newer edit. The folder transport
   uses per-field timestamps (`RecordState`) so devices converge without a server.
+- **Repairs.** Merging record by record can part a space from its sections and tabs when one device deletes it while
+  another uses it. Once a fetch has brought everything, `repairSpaces` archives such tabs, gives a live space its
+  sections back and never leaves the library without a space.
 - **Deletes** are kept as tombstones for 30 days so slower devices learn about them, then purged; the purge is
   queued like any change, so the CloudKit record goes too. Arc-imported rows keep their tombstones, so re-importing
   from Arc doesn't bring back what was removed in Boaz.
